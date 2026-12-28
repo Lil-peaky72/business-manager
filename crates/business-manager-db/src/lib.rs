@@ -228,7 +228,8 @@ impl Database {
         let mut foreign_key_statement = self.connection.prepare("PRAGMA foreign_key_check")?;
         let foreign_key_violations = foreign_key_statement
             .query_map([], |_| Ok(()))?
-            .count();
+            .collect::<Result<Vec<_>, _>>()?
+            .len();
 
         Ok(IntegrityReport {
             sqlite_version,
@@ -317,7 +318,10 @@ mod tests {
 
     #[test]
     fn rejects_non_32_byte_key() {
-        let error = Database::open_in_memory(&[1, 2, 3]).unwrap_err();
+        let error = match Database::open_in_memory(&[1, 2, 3]) {
+            Err(error) => error,
+            Ok(_) => panic!("short encryption key unexpectedly succeeded"),
+        };
         assert!(matches!(error, DatabaseError::InvalidKeyLength));
     }
 
