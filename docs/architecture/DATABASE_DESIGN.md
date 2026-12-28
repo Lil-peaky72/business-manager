@@ -39,7 +39,7 @@ erDiagram
 
 | Table | Key columns | Constraints |
 |---|---|---|
-| `business` | name, contacts, currency, time_zone, locale, owner_user_id | owner must be an active user of this business |
+| `business` | name, contacts, currency, time_zone, locale, status(provisioning/active), owner_user_id (nullable only while provisioning) | active business must have an active member as owner |
 | `branch` | name, code, active | unique `(business_id, code)` |
 | `location` | branch_id, kind(warehouse/shopfloor), name | unique `(business_id, branch_id, name)`; belongs to one branch |
 | `register` | branch_id, name, method(cash/bank/mobile) | unique `(business_id, branch_id, name)` |
@@ -50,6 +50,8 @@ erDiagram
 | `device` | branch_id, kind(hub/terminal), public_key, number_prefix, epoch, status | unique `(business_id, number_prefix)` |
 
 The **owner** is `business.owner_user_id`, not a separate user table. **Employees** are `app_user` rows; HR data is out of scope.
+
+**Bootstrap transaction:** create the business in `provisioning` state with `owner_user_id = NULL`; create the initial `app_user` row with that `business_id`; create the default owner role and its `user_role` assignment; set `business.owner_user_id` to the new user and transition the business to `active`; commit all steps atomically. The owner reference is a composite `(business_id, owner_user_id)` foreign key to `app_user(business_id, id)`, deferred until commit where supported. A database trigger rejects any transition to `active` unless the referenced user exists, is active and belongs to the same business. Provisioning rows are never exposed to normal application queries. A failed bootstrap rolls back the whole transaction; no orphaned active business or owner is permitted.
 
 ## 3. Catalogue and prices
 
@@ -108,11 +110,12 @@ erDiagram
 | `sale` | customer_id, subtotal, discount, tax, total (all minor), header | total = sum of lines; unique `(business_id, doc_number)` |
 | `sale_line` | product_id, product_unit_id, location_id, qty_unit, qty_base, factor snapshot, unit_price_minor, discount_minor, tax_code snapshot, tax_rate_bp, tax_minor, line_total_minor, unit_cost_minor | immutable once posted |
 | `payment` | direction(in/out), party_type, customer_id, supplier_id, register_id, method, amount_minor, external_reference, sale_return_id, header | amount > 0; exactly the party matching party_type; warn on repeated `(method, external_reference)` |
-| `allocation` | payment_id or credit_note_id or supplier_credit_id (exactly one); sale_id or supplier_invoice_id or opening_item_id (exactly one); amount_minor | amount > 0; hub rejects over-allocation; reversed by a linked negative row |
+| `allocation` | payment_id or credit_note_id or supplier_credit_id (exactly one); sale_id or supplier_invoice_id or opening_item_id (exactly one); amount_minor | positive amount only; hub rejects over-allocation; immutable after posting |
+| `allocation_reversal` | allocation_id, amount_minor, reason, actor, header | positive amount; linked to one original allocation; cumulative reversals cannot exceed the original amount; append-only |
 | `sale_return` / `_line` | sale_id, reason / sale_line_id, qty_base, condition, disposition(restock/damaged/quarantine) | cumulative quantity <= sold, checked in transaction |
 | `credit_note` | sale_return_id, customer_id, amount_minor, header | posted only |
 
-Paid status is **derived** from allocations. A refund is a `payment` with direction out. A void is a document with `reverses_id` set, unique per reversed document.
+Paid status is **derived** from net allocations: original allocation amounts less linked `allocation_reversal` amounts. Both amounts are stored as positive integers; no negative allocation rows are permitted. A reversal is a separate immutable record linked to exactly one original allocation, and the hub checks the cumulative reversed amount in the same transaction. A refund is a `payment` with direction out and is not itself an allocation reversal unless the related receivable allocation is separately reversed. A void is a document with `reverses_id` set, unique per reversed document.
 
 ## 6. Purchasing and suppliers
 
@@ -157,7 +160,7 @@ Licensing service (separate database): `licensed_business`, `licence` (limits, m
 
 ## 9. Immutability
 
-- Drafts are editable. On posting, triggers reject `UPDATE` and `DELETE` on documents, lines, movements, payments, allocations, cash entries and audit rows.
+- Drafts are editable. On posting, triggers reject `UPDATE` and `DELETE` on documents, lines, movements, payments, allocations, allocation reversals, cash entries and audit rows.
 - In PostgreSQL the application role has no `UPDATE` or `DELETE` grant on those tables.
 - Corrections are new linked rows.
 - Master data is editable, uses `version` for conflict detection, and is deactivated rather than deleted. Documents snapshot the values they depend on.
@@ -172,18 +175,18 @@ Licensing service (separate database): `licensed_business`, `licence` (limits, m
 
 ## 11. Indexes
 
-Every index starts with `business_id`.
+Every index used by tenant-scoped application queries starts with `business_id`. Global operational indexes are permitted only when they are explicitly justified, contain no tenant data, and cannot bypass tenant authorization. Unique constraints and indexes must preserve tenant scope.
 
 | Query | Index |
 |---|---|
-| Stock history | movement `(location_id, product_id, occurred_at)` |
-| Sales list | sale `(branch_id, business_date, id)` |
-| Customer statement | sale `(customer_id, business_date)`; payment `(customer_id, business_date)` |
-| Open amounts | allocation `(sale_id)`, `(supplier_invoice_id)`, `(payment_id)` |
-| Product search | product `(lower(sku))`, `(lower(name))`; full-text only if measured need |
-| Outbox | partial on unsent `(next_attempt_at)` |
-| Audit | `(entity_type, entity_id)`, `(actor, occurred_at)` |
-| Foreign keys | every referencing column |
+| Stock history | movement `(business_id, location_id, product_id, occurred_at)` |
+| Sales list | sale `(business_id, branch_id, business_date, id)` |
+| Customer statement | sale `(business_id, customer_id, business_date)`; payment `(business_id, customer_id, business_date)` |
+| Open amounts | allocation `(business_id, sale_id)`, `(business_id, supplier_invoice_id)`, `(business_id, payment_id)`; allocation reversal `(business_id, allocation_id)` |
+| Product search | product `(business_id, lower(sku))`, `(business_id, lower(name))`; full-text only if measured need |
+| Outbox | partial on `(business_id, state, next_attempt_at)` for unsent states |
+| Audit | `(business_id, entity_type, entity_id)`, `(business_id, actor, occurred_at)` |
+| Foreign keys | every referencing column, beginning with `business_id` where the reference is tenant-scoped |
 
 Add others only after measuring with pilot-sized data.
 
