@@ -274,3 +274,25 @@ BEGIN
         THEN RAISE(ABORT, 'active business requires an active owner')
     END;
 END;
+
+CREATE TRIGGER business_active_owner_on_insert
+BEFORE INSERT ON business
+WHEN NEW.status = 'active'
+BEGIN
+    SELECT RAISE(ABORT, 'business must be provisioned before activation');
+END;
+
+CREATE TRIGGER owner_must_remain_active
+BEFORE UPDATE OF status ON app_user
+WHEN NEW.status <> 'active'
+BEGIN
+    SELECT CASE
+        WHEN EXISTS (
+            SELECT 1 FROM business
+            WHERE id = OLD.business_id
+              AND owner_user_id = OLD.id
+              AND status = 'active'
+        )
+        THEN RAISE(ABORT, 'transfer business ownership before disabling the owner')
+    END;
+END;
