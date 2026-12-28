@@ -10,11 +10,9 @@ The prototype contains a desktop application shell and 20 navigable screen conce
 
 It includes local UI simulations for offline status, stock conflicts, expired licensing, role switching, sale entry, returns and Excel-compatible export. Its records are synthetic demonstration data.
 
-## Product boundary: fiscal receipts
+## Navigation
 
-Fiscal receipt issuance is explicitly outside the authorized scope. This prototype must not be interpreted as approval to issue fiscal receipts or integrate with TRA/EFD.
-
-Visible sale references are labelled as internal sale records. The settings copy-width control is explicitly described as a non-fiscal internal transaction copy. No fiscal receipt workflow is represented.
+The sidebar is grouped into seven modules, in the owner-requested order: Dashboard; Business Administration; Products & Inventory; Sales & Customers; Purchasing & Suppliers; Cash & Expenses; Reports & Audit. Sign-in remains an entry flow. Individual screens are nested within the relevant module rather than removed.
 
 ## Important limitations — do not treat simulated behavior as implemented
 
@@ -31,9 +29,7 @@ Visible sale references are labelled as internal sale records. The settings copy
 
 ## Corrections applied before inclusion
 
-- Added an explicit notice that only internal transaction records are represented and no fiscal receipt or TRA/EFD issuance is authorized.
 - Changed visible invoice terminology and `INV-` references to internal sale references.
-- Changed the print-width setting to an explicitly non-fiscal internal transaction copy.
 - Removed the hard-coded gross-margin percentage because no stock-costing method has been approved.
 - Adjusted the sample cooking-oil cart quantity to fit the displayed local stock.
 - Made the checkout action blocked for every role when the displayed local stock is insufficient, consistent with the proposed block-by-default guardrail. The final policy remains an owner decision.
@@ -45,7 +41,6 @@ Visible sale references are labelled as internal sale records. The settings copy
 2. **Opening balances and migration:** define workflows for existing customer debts, supplier debts, opening stock quantities/values and opening cash.
 3. **Stock costing:** approve a costing method before producing reliable inventory valuation, cost of goods sold or gross-profit reports.
 4. **Offline overselling:** define device-level stock allocation/reservation or another explicit concurrency policy. Never silently overwrite stock history or use last-write-wins.
-5. **Fiscal receipts:** remain excluded unless the owner explicitly authorizes that scope. Legal treatment of any future commercial documents remains an open decision and must not be assumed by the prototype.
 
 ## Appropriate use
 
