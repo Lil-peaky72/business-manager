@@ -20,9 +20,9 @@ Business owner, business administrator, branch manager, salesperson, cashier, st
 Desktop-first Windows experience; keyboard/mouse workflows, clear business/branch context, dense operational records, readable large amounts and Windows scaling are important. Initial copy is proposed English-first with localization readiness; Kiswahili launch scope remains open.
 
 ## 3. Product boundary
-**In scope:** business setup; branches/warehouses; users and permissions; product catalogue; units/conversions; wholesale prices and quantity breaks; inventory receipts/transfers/counts/adjustments; customers; sales/invoices/receipts; credit and payment allocation; returns/refunds; suppliers/purchasing; supplier balances/payments; cash/expenses; operational reports; audit history; offline persistence/sync status; backup/export; business-level licensing.
+**In scope:** business setup; branches/warehouses; users and permissions; product catalogue; units/conversions; wholesale prices and quantity breaks; inventory receipts/transfers/counts/adjustments; customers; sales and transaction documents; credit and payment allocation; returns/refunds; suppliers/purchasing; supplier balances/payments; cash/expenses; operational reports; audit history; offline persistence/sync status; backup/export; business-level licensing.
 
-**Not assumed for MVP:** payroll; full statutory accounting/GL; tax filing or EFD/TRA integration; bank/mobile-money gateway integrations; customer/supplier portals; ecommerce/delivery; manufacturing; advanced warehouse automation; multi-currency accounting; AI forecasting; vendor access to customer records. These require separate approval.
+**Not assumed for MVP:** payroll; full statutory accounting/GL; external regulatory filings or government-system integrations; bank/mobile-money gateway integrations; customer/supplier portals; ecommerce/delivery; manufacturing; advanced warehouse automation; multi-currency accounting; AI forecasting; vendor access to customer records. These require separate approval.
 
 ## 4. Functional requirements
 - **FR-01 Business identity:** owner creates business profile, contact details, base currency, locale/time zone and configured settings.
@@ -54,11 +54,21 @@ Desktop-first Windows experience; keyboard/mouse workflows, clear business/branc
 **Usability:** visible offline/pending/syncing/synced/failed/conflict states; accessible keyboard focus; preserved form input; confirmation for consequential actions.  
 **Maintainability:** domain logic separated from UI/infrastructure; avoid unnecessary dependencies and paid services.
 
-## 6. Screen/navigation inventory
-Home and operational alerts; Sales; Customers; Inventory; Purchasing and Suppliers; Cash & Expenses; Reports; People & Access; Business Settings; System Status (sync, conflicts, backup/export, device and licence); Help. Navigation may be permission-aware, but backend/local authorization remains mandatory.
+## 6. Navigation and screen structure
+The primary navigation is grouped into seven modules, in this order:
+
+1. **Dashboard** — business overview, daily activity and operational alerts.
+2. **Business Administration** — business setup, branches, employees and roles, devices, synchronization, backups, licensing and application settings.
+3. **Products & Inventory** — product catalogue, units, prices, stock ledger, counts, adjustments and warehouses.
+4. **Sales & Customers** — sales workspace, new sale/checkout, sales history, customer accounts, credit, payments, returns and refunds.
+5. **Purchasing & Suppliers** — supplier directory, purchase orders, goods receiving and supplier balances.
+6. **Cash & Expenses** — payment records, cash registers, closing/reconciliation and expenses.
+7. **Reports & Audit** — operational reports, exports and audit history.
+
+Sign-in is an entry flow, not a primary navigation module. The existing individual screens remain available as nested pages, tabs or actions within these modules; grouping is not permission to remove required workflows. Navigation may be permission-aware, but backend/local authorization remains mandatory.
 
 ## 7. Data conventions
-TZS and Africa/Dar_es_Salaam are proposed defaults, not universal hard-coded assumptions. Currency, time zone, quantity precision, unit conversions, tax treatment and rounding must be explicit. Do not invent tax rates or claim TRA/EFD compliance without verified requirements. Distinguish actual, pending, estimated, forecast and demo data.
+TZS and Africa/Dar_es_Salaam are proposed defaults, not universal hard-coded assumptions. Currency, time zone, quantity precision, unit conversions, tax treatment and rounding must be explicit. Do not invent tax rates or make unverified legal or compliance claims. Distinguish actual, pending, estimated, forecast and demo data.
 
 ## 8. Technical boundary
 This is a product specification, not a final architecture. Tauri, SQLite, PostgreSQL, API framework, sync transport, hosting, backup provider and signing approach are Milestone 2 decisions. No paid service is approved here.
