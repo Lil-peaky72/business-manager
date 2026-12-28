@@ -67,7 +67,7 @@ It does not post sales on a hub's behalf, rewrite accepted events, or act as a p
 
 The licensing service is a separate deployable unit with its own database and credentials. It stores business identity and licence metadata only.
 
-**OPEN — OWNER DECISION REQUIRED:** hosting, cost and location (ADR-09). No paid service is approved. Tax Administration Act s.44(7) to (9) refers to a primary data server in Tanzania for electronic records; obtain legal advice before choosing a host.
+**OPEN — OWNER DECISION REQUIRED:** hosting provider, cost, data location and operating model (ADR-09). No paid service or hosting region is approved. Obtain qualified Tanzanian legal and accounting review of applicable requirements before selecting hosting, processing real customer data or finalizing transaction-document content. This architecture makes no claim of legal compliance and does not interpret legislation.
 
 ## 4. Authentication and authorization boundaries
 
