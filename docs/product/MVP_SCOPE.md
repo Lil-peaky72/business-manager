@@ -1,6 +1,6 @@
 # Business Manager — MVP Scope
 
-**Status:** Proposed baseline; owner approval required.
+**Status:** Owner-approved MVP planning baseline; Milestone 1 closed 2026-12-28. Individual scope choices marked open remain subject to the decision register.
 
 ## 1. MVP objective
 Deliver a dependable local-first wholesale operations product suitable for a real pilot. It is not a complete ERP. Ordinary local operations must continue without internet.

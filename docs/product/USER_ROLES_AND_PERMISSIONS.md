@@ -1,6 +1,6 @@
 # Business Manager — User Roles and Permissions
 
-**Status:** Milestone 1 baseline; pending review and owner approval.
+**Status:** Owner-approved roles and permissions baseline; Milestone 1 closed 2026-12-28.
 
 ## 1. Authority boundary
 The customer business owner controls the customer's business, branches, staff, roles, devices, products, stock, sales, purchasing, cash, financial records and reports. The vendor issues and controls software licences and provides support; vendor authority does not grant routine access to customer records or operational control.

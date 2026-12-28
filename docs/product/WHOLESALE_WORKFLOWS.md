@@ -1,6 +1,6 @@
 # Business Manager — Wholesale Workflows
 
-**Status:** Milestone 1 baseline; pending review and owner approval.
+**Status:** Owner-approved workflow baseline; Milestone 1 closed 2026-12-28.
 
 ## Workflow rules
 Drafts may be edited by authorized users. Posted events are immutable. Corrections use linked reversals, returns, refunds, credit notes or adjustments. Local commit precedes synchronization. Every event identifies business, branch/location, actor, device and time.

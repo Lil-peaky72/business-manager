@@ -1,6 +1,6 @@
 # Business Manager — Open Decisions
 
-**Status:** Active Milestone 1 decision register. Do not silently convert proposals into approved behavior. Product decisions belong to the owner; legal/accounting claims require reliable evidence and appropriate review.
+**Status:** Active product decision register carried forward after Milestone 1 closure. Open items remain unresolved until explicitly decided; do not silently convert proposals into approved behavior. Product decisions belong to the owner; legal/accounting claims require reliable evidence and appropriate review.
 
 Statuses: Open, Proposed, Decided, Deferred.
 

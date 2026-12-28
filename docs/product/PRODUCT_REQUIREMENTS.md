@@ -1,6 +1,6 @@
 # Business Manager — Product Requirements
 
-**Status:** Milestone 1 baseline; pending Claude review and owner approval  
+**Status:** Owner-approved requirements baseline; Milestone 1 closed 2026-12-28  
 **Initial market:** Tanzania | **Initial segment:** Wholesale | **Platform:** Windows desktop
 
 ## 1. Purpose and principles

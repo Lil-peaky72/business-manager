@@ -1,6 +1,6 @@
 # Business Manager — Acceptance Criteria
 
-**Status:** Draft; pending independent review and owner approval. Criteria are observable outcomes to become automated or manual tests in later milestones.
+**Status:** Owner-approved acceptance baseline; Milestone 1 closed 2026-12-28. Criteria define future verification outcomes and do not claim that implementation or testing has occurred.
 
 ## Business and organization
 - **AC-01** Owner creates business profile with required identity and base currency.
