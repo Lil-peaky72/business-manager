@@ -71,6 +71,27 @@ The code is short-lived and single-use. Pairing must use a protocol that binds t
 - Escape all exported and printed text; neutralise spreadsheet formula prefixes in CSV.
 - Secrets: never in the repository, logs or installer. Licence signing and update signing keys are separate from each other and from server credentials, held only by the vendor, with offline backups. The app contains public keys only.
 
+
+
+## 7A. Key and certificate lifecycle
+
+**Database encryption key and Windows DPAPI**
+- Generate a random data-encryption key per business database. Protect it with two independent wrappers: Windows DPAPI scoped to the dedicated Windows account on the hub, and a key-encryption key derived from the owner's recovery passphrase using a memory-hard KDF with a unique salt and recorded parameters. Store wrappers and KDF metadata, never the plaintext key or passphrase.
+- Normal startup unwraps through DPAPI. A move to a replacement PC or Windows account requires the recovery passphrase to unwrap the recovery copy, then creates a new DPAPI wrapper on that machine. Do not copy DPAPI-protected material and assume it will work under another account or PC.
+- Passphrase change requires an authenticated owner session plus either the current passphrase or a working DPAPI-unwrapped database key. Re-wrap the same database key with a newly derived key, verify the new wrapper, then retire the old wrapper. This is not database re-encryption.
+- Database-key rotation generates a new random key, performs an online-safe full database re-encryption under an exclusive maintenance lock, writes new DPAPI and recovery wrappers, verifies database integrity and a test read, then retires the old key. Keep the pre-rotation encrypted backup until the new backup and restore path are verified.
+- If both the DPAPI recovery path and the owner's recovery passphrase are unavailable, encrypted backups cannot be promised recoverable. State this plainly; do not provide a vendor bypass.
+
+**Device and TLS certificates**
+- Each hub and terminal has a distinct private key generated on that device and protected by the OS. Private keys never leave the device. Certificates carry device identity, business, branch, key identifier, validity and issuer.
+- Renew before expiry while online. The server issues a replacement certificate after authenticating the current device; trust both old and new certificates during a bounded overlap, confirm successful use of the new certificate, then revoke the old one. The exact renewal window and offline grace are owner decisions; never silently disable certificate validation.
+- LAN hub certificate rotation is announced to paired terminals over the existing authenticated channel. Terminals pin the new certificate/key only after proof of possession and an audited rotation event. If the old key is unavailable, require owner-authorized re-pairing with a one-time code bound to the TLS session.
+
+**Compromise response**
+- On suspected device compromise, mark the device revoked at the hub immediately; publish revocation to the server at next connectivity; terminate its sessions; reject new commands; quarantine its future sync uploads for owner review; and preserve its already accepted events.
+- If a hub key or database key may be exposed, isolate the hub, revoke its certificate, rotate affected credentials/keys, restore from a verified backup to a clean device, replay accepted events and reconcile stock/cash before reopening. Record the incident and all recovery actions in the audit log.
+- Vendor licence-signing and update-signing keys have separate offline backups, key IDs and rotation schedules. Publish a signed trust bundle containing current and retiring public keys; issue new signatures with the new key; retain old public keys to verify still-valid historical artefacts until the owner-approved retirement date. If a private signing key is compromised, revoke its key ID in a signed trust update and reissue affected licences/updates. Never place a private key in the client.
+
 ## 8. Audit
 
 Audited: sign-in failures, user and role changes, price and discount overrides, credit overrides, reversals, returns, refunds, adjustments, shift close, settings, export, backup, restore, device changes, support grants. Entries are append-only and hash-chained; the chain head is included in backups and sync, so later rewriting is detectable against an earlier copy. Reading the audit log needs `audit.view`.
