@@ -13,7 +13,6 @@ CREATE TABLE business (
     owner_user_id   TEXT,
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
-    UNIQUE (id, owner_user_id),
     FOREIGN KEY (id, owner_user_id)
         REFERENCES app_user (business_id, id)
         DEFERRABLE INITIALLY DEFERRED
@@ -68,12 +67,12 @@ CREATE TABLE role_permission (
 ) STRICT;
 
 CREATE TABLE user_role (
+    id              TEXT PRIMARY KEY NOT NULL,
     business_id     TEXT NOT NULL,
     user_id         TEXT NOT NULL,
     role_id         TEXT NOT NULL,
     scope_branch_id TEXT,
     created_at      TEXT NOT NULL,
-    PRIMARY KEY (business_id, user_id, role_id, scope_branch_id),
     FOREIGN KEY (business_id, user_id)
         REFERENCES app_user (business_id, id) ON DELETE RESTRICT,
     FOREIGN KEY (business_id, role_id)
@@ -81,6 +80,9 @@ CREATE TABLE user_role (
     FOREIGN KEY (business_id, scope_branch_id)
         REFERENCES branch (business_id, id) ON DELETE RESTRICT
 ) STRICT;
+
+CREATE UNIQUE INDEX idx_user_role_scope
+    ON user_role (business_id, user_id, role_id, ifnull(scope_branch_id, ''));
 
 CREATE TABLE device (
     id              TEXT NOT NULL,
