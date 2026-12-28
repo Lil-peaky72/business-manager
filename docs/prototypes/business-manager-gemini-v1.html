@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Manager — Gemini Desktop Prototype v1 (Provisional)</title>
+  <link rel="stylesheet" href="business-manager-gemini-v1.css" />
+</head>
+<body>
+  <!-- Persistent Synthetic Demo Data Banner -->
+  <div class="demo-banner">
+    <div><span class="tag">SYNTHETIC DEMO DATA</span> Provisional UX Prototype v1 — Synthetic data only. Internal transaction records only; no fiscal receipt or TRA/EFD issuance.</div>
+    <div>Shortcuts: <strong>F2</strong> New Sale · <strong>Alt+S</strong> Sync Centre</div>
+  </div>
+  <div class="app-shell">
+    <nav class="sidebar" id="sidebar" aria-label="Primary Navigation"></nav>
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="branch-pill">Msimbazi Wholesale · Main Branch</span>
+          <span id="syncStatusBadge" class="badge badge-green">● Online · Synced</span>
+        </div>
+        <div class="sim-bar" title="Toggle operational states to inspect UX behavior">
+          <button class="sim-toggle" id="togOffline" onclick="toggleState('offline')">Offline Mode</button>
+          <button class="sim-toggle" id="togConflict" onclick="toggleState('hasConflict')">Stock Conflict</button>
+          <button class="sim-toggle" id="togExpired" onclick="toggleState('expired')">Expired Licence</button>
+          <button class="sim-toggle" id="togCashier" onclick="toggleState('cashierRole')">Role: <span id="roleLabel">Admin</span></button>
+        </div>
+      </header>
+      <div id="globalBanners"></div>
+      <div id="toastRoot"></div>
+      <main class="workspace" id="workspace"></main>
+    </div>
+  </div>
+  <div id="modalRoot"></div>
+  <script src="business-manager-gemini-v1-core.js" defer></script>
+  <script src="business-manager-gemini-v1-screens.js" defer></script>
+</body>
+</html>
