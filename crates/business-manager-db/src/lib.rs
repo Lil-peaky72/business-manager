@@ -312,8 +312,7 @@ fn migration_checksum(sql: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::params;
-
+    
     const KEY: [u8; 32] = [0x5a; 32];
 
     #[test]
