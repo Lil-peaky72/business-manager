@@ -7,8 +7,8 @@ Statuses: Open, Proposed, Decided, Deferred.
 | ID | Decision required | Options / impact | Proposed default or guardrail | Status |
 |---|---|---|---|---|
 | D-01 | Base currency | TZS-only or configurable per business; affects money/reporting | TZS default, currency explicit; no multi-currency accounting in MVP | Proposed |
-| D-02 | Tax and statutory invoices | Configurable tax labels vs verified local compliance; affects invoice/legal exposure | Never invent rates or claim TRA/EFD compliance; research exact requirements | Open |
-| D-03 | Offline invoice numbering | Device-prefixed sequence, preallocated ranges, global ID, single issuer | Global internal ID plus approved human reference strategy | Open |
+| D-02 | Tax configuration and required transaction-document content | Configurable charges/labels and the fields a business needs; affects document design and reporting | Do not invent rates or make unverified legal claims | Open |
+| D-03 | Offline transaction-document numbering | Device-prefixed sequence, preallocated ranges, global ID, single issuer | Global internal ID plus approved human reference strategy | Open |
 | D-04 | Negative stock | Block, override, flag, backorder | Block by default; exception only by explicit policy | Open |
 | D-05 | Concurrent offline sales | Device allocation, provisional oversell, conflict workflow | No silent overwrite; explicit allocation/conflict resolution | Open |
 | D-06 | Pilot branch count | Single active branch or multi-branch pilot | Model multi-branch from start; pilot count owner decision | Open |
@@ -30,6 +30,9 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-22 | Retention/deletion | Owner archive/export/delete and legal retention | Never delete solely due to licence expiry; seek legal review | Open |
 | D-23 | Demo data | No demo or isolated labelled demo tenant | Sample data visibly labelled and isolated | Proposed |
 | D-24 | Pilot validation | Owner test, consenting pilot customer, structured interviews | Validate real wholesale workflows with consent | Open |
+| D-25 | Multiple PCs in one location without internet | Independent local databases, local-network host/server, or another coordination model; affects availability, stock visibility and recovery | Do not assume devices share data while disconnected; define the operating model before architecture | Open |
+| D-26 | Existing-business opening balances and migration | Manual entry, spreadsheet import, controlled opening events, or staged migration for customer debts, supplier debts, stock and cash | Preserve source, date, amount/quantity, approval and opening-event traceability; scope and import validation remain owner decisions | Open |
+| D-27 | Inventory costing method | Weighted average, FIFO or another reviewed method; affects stock value, cost of goods sold and gross margin | Do not publish cost-based valuation or margin as reliable until a method is approved | Open |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.
