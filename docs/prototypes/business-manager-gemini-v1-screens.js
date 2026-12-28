@@ -280,7 +280,7 @@
           <div class="page-header"><div><h2>Application Settings</h2><p>Local backup, printer, and workspace preferences</p></div></div>
           <div class="card" style="max-width:560px;">
             <div class="field"><label>Local Database Path</label><input value="C:\\ProgramData\\BusinessManager\\local.db" readonly /></div>
-            <div class="field"><label>Internal Transaction Copy Width (Non-Fiscal)</label><select><option>80mm</option><option>A4</option></select><p class="muted">Internal business record only. This prototype does not issue fiscal receipts or integrate with TRA/EFD.</p></div>
+            <div class="field"><label>Transaction Document Width</label><select><option>80mm</option><option>A4</option></select><p class="muted">Choose the printed layout for business transaction documents.</p></div>
             <button class="btn" onclick="setToast('Manual local backup created (synthetic demo).')">Create Manual Local Backup</button>
           </div>`;
       }
