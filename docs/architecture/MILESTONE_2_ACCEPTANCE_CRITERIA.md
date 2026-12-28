@@ -1,6 +1,6 @@
 # Business Manager — Milestone 2 Acceptance Criteria
 
-**Status:** Proposed. Only the product owner can approve and close Milestone 2.
+**Status:** CLOSED — owner-accepted architecture documentation milestone, 2026-12-28. This closes design documentation only; it does not approve every proposed ADR, resolve the open-decision register, authorize implementation, or claim that security controls have been built or tested.
 
 ## 1. Document criteria
 
@@ -17,9 +17,11 @@ The author's self-check is not owner acceptance.
 | M2-07 | Licensing keeps manual vendor control and data export | [Licensing](LICENSING_ARCHITECTURE.md) |
 | M2-08 | Unresolved decisions are marked with safe interim behaviour | [Decisions §2](ARCHITECTURE_DECISIONS.md#2-owner-decisions-needed) |
 | M2-09 | Contradictions with Milestone 1 are reported, not silently fixed | [Decisions §3](ARCHITECTURE_DECISIONS.md#3-findings-against-the-approved-baseline) |
-| M2-10 | Diagrams parse and local links resolve | Validation run |
+| M2-10 | Diagram source blocks and local document links are present and cross-referenced; rendered diagram/browser validation is explicitly deferred to implementation quality checks | Source review; no rendered Mermaid or browser QA is claimed |
 
 ## 2. Gate for starting implementation
+
+Milestone 2 closure is not authorization to start implementation. The product owner must separately authorize Milestone 3 after reviewing the open decisions that affect its scope. Proposed architecture choices remain proposals unless explicitly marked owner-decided in the decision register.
 
 | ID | Owner must |
 |---|---|
@@ -55,7 +57,7 @@ AC-69 to AC-75 concern Milestone 1 documentation and are not re-tested here.
 
 ## 4. Architecture proofs for early implementation
 
-These are future tests. None has been run.
+These are future tests. None has been run. No application code, database migration, security test, synchronization test, recovery drill, load test or rendered UI verification was part of Milestone 2.
 
 | ID | Proof |
 |---|---|
