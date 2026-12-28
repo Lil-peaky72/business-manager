@@ -81,7 +81,7 @@ The server keeps a change feed per business. Its position is allocated from a pe
 | Case | Prevention | If it still happens |
 |---|---|---|
 | Stock oversold | One writing hub per location | Exception; owner adjusts, backorders or reverses |
-| Payments exceed an invoice across branches | Collect at the owning branch while offline (OPEN) | Excess becomes visible unallocated credit |
+| Same customer pays the same invoice at two branches while both are offline | A branch records only the payment fact locally; it does not allocate against an invoice owned by another branch while disconnected | Both genuine payments sync as separate immutable payment records. The central reconciliation service records each payment first as unallocated customer credit, then applies allocations under one business-level lock and a deterministic, auditable order. It allocates no more than the outstanding invoice balance; any excess remains as unallocated customer credit. Each allocation references its source payment and invoice. Allocation reversals use separate positive linked reversal records, never negative allocation rows. The owner can reassign or reverse allocations through a reasoned, permission-checked event; original payments and allocations remain in the audit trail. The branch receives the resulting allocation and credit events on pull. If a payment was entered twice for one physical receipt, the owner must explicitly identify and reverse the duplicate; the system must not silently deduplicate distinct payment records. |
 | Same line returned twice | Returns at the owning branch (OPEN) | Exception; second refund flagged for recovery |
 | Credit limit exceeded across branches | Not preventable offline | Flag to owner |
 | Transfer mismatch | Separate dispatch and receipt | Discrepancy stays in transit until resolved |
@@ -108,14 +108,23 @@ The user sees: offline, pending, syncing, synced, failed, conflict (AC-61).
 
 ## 9. Recovery
 
+**Restore reconciliation protocol (mandatory before a restored hub resumes posting):**
+
+1. Restore a verified backup into an isolated recovery state. Keep the restored database read-only for new postings; existing records remain readable and exportable.
+2. Reconnect to the central service and authenticate the replacement device. Fetch the server's durable acknowledgement ledger and all accepted business events after the backup's recorded server cursor. Apply those events idempotently, preserving the server's accepted order and recording the resulting cursor atomically.
+3. Re-submit every outbox event present in the backup with its original `event_id`, stream, epoch, sequence and payload. The server acknowledges already accepted identical events as duplicates; altered payloads are quarantined. Never renumber or rewrite an old event.
+4. Events created after the last backup but never durably accepted by the server cannot be reconstructed from that backup. The owner must be warned explicitly; perform a physical stock count and cash reconciliation, record approved opening/recovery adjustments, and document any known missing transaction evidence before reopening.
+5. The server allocates a fresh stream identity/epoch and a never-before-used document-number prefix to the replacement hub. Old prefixes and epochs are retired permanently. Document UUIDs remain globally unique; human-readable numbers are unique within the business and never reused. A restored hub must not invent an online-issued prefix while disconnected.
+6. Only after event replay, pending-event upload, stock/cash reconciliation, and owner sign-off does the hub enter normal posting mode. If the server is unavailable, remain in recovery/read-only mode until the owner can complete the reconciliation; do not create a second competing writer.
+
 | Failure | Behaviour |
 |---|---|
 | Connection drops mid-batch | Per-event acknowledgement; resend the rest |
 | Server commits but reply is lost | Resend is a duplicate |
 | Power cut during posting | Transaction fully present or absent; terminal retries its `command_id` |
-| Hub restored from backup | New `epoch`; new number prefix; pull the server's copy of its own events after the backup point before posting stock, where online |
-| Hub restored while offline | Warn that newer work may exist on the server or be lost; require owner confirmation and a stock count |
-| Replacement hub | Register new device, revoke old, restore, pull |
+| Hub restored from backup | Enter recovery mode; replay server-accepted events after the backup cursor; retry backed-up outbox events idempotently; obtain a fresh server-issued stream epoch and document prefix; reconcile stock and cash and obtain owner sign-off before posting |
+| Hub restored while offline | Read/export only; do not resume posting or invent a number prefix. Reconnect, replay acknowledged events, retry the saved outbox, obtain a new epoch/prefix, then complete stock/cash reconciliation |
+| Replacement hub | Register new device, revoke old, restore, replay accepted events, retry saved outbox, reconcile, obtain new epoch/prefix and owner sign-off |
 
 A restored hub never reuses an epoch and number combination. The new prefix prevents repeated document numbers without contacting the server.
 
