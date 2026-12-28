@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn transaction_rolls_back_all_writes_on_error() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        let result = database.transaction(|transaction| {
+        let result: Result<(), DatabaseError> = database.transaction(|transaction| {
             transaction.execute(
                 "INSERT INTO app_meta (key, value, updated_at) VALUES (?1, ?2, ?3)",
                 params!["must_rollback", "temporary", "2026-01-01T00:00:00Z"],
