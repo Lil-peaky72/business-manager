@@ -296,3 +296,18 @@ BEGIN
         THEN RAISE(ABORT, 'transfer business ownership before disabling the owner')
     END;
 END;
+
+CREATE TRIGGER business_owner_must_be_active
+BEFORE UPDATE OF owner_user_id ON business
+WHEN NEW.status = 'active'
+BEGIN
+    SELECT CASE
+        WHEN NEW.owner_user_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM app_user
+            WHERE business_id = NEW.id
+              AND id = NEW.owner_user_id
+              AND status = 'active'
+        )
+        THEN RAISE(ABORT, 'active business requires an active owner')
+    END;
+END;
