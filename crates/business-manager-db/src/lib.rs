@@ -373,6 +373,58 @@ mod tests {
     }
 
     #[test]
+    fn owner_bootstrap_is_atomic_and_active_business_requires_owner() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+
+        database.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO business (id, name, status, owner_user_id, created_at, updated_at)
+                 VALUES (?1, ?2, 'provisioning', NULL, ?3, ?3)",
+                params!["business-1", "Wholesale One", "2026-12-28T00:00:00Z"],
+            )?;
+            tx.execute(
+                "INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![
+                    "owner-1",
+                    "business-1",
+                    "owner",
+                    "Business Owner",
+                    "argon2id-placeholder-for-test",
+                    "2026-12-28T00:00:00Z"
+                ],
+            )?;
+            tx.execute(
+                "UPDATE business SET owner_user_id = ?1, status = 'active', updated_at = ?2 WHERE id = ?3",
+                params!["owner-1", "2026-12-28T00:00:00Z", "business-1"],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let status: String = database
+            .read(|connection| {
+                connection.query_row(
+                    "SELECT status FROM business WHERE id = 'business-1'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(status, "active");
+
+        let direct_insert = database.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO business (id, name, status, owner_user_id, created_at, updated_at)
+                 VALUES ('business-2', 'Invalid', 'active', NULL, '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(direct_insert.is_err());
+    }
+
+    #[test]
     fn tenant_tables_require_business_scope() {
         let database = Database::open_in_memory(&KEY).unwrap();
         let foreign_keys_enabled: i64 = database
