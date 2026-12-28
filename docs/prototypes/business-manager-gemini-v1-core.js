@@ -50,35 +50,38 @@
     };
 
     const navGroups = [
-      { label: 'Access & Setup', items: [
-        { id: 'login', name: '1. Login & Business' },
-        { id: 'setup', name: '2. Business Setup' }
+      { label: 'Dashboard', items: [
+        { id: 'dashboard', name: 'Overview' }
       ]},
-      { label: 'Commerce', items: [
-        { id: 'dashboard', name: '3. Main Dashboard' },
-        { id: 'sales', name: '4. Sales Workspace' },
-        { id: 'checkout', name: '5. New Sale (F2)' },
-        { id: 'history', name: '6. Sales History' }
+      { label: 'Business Administration', items: [
+        { id: 'setup', name: 'Business Setup' },
+        { id: 'employees', name: 'Employees & Roles' },
+        { id: 'sync', name: 'Synchronization Centre', badge: () => state.hasConflict && state.conflicts.length ? { text: state.conflicts.length, cls: '' } : (state.pendingSync ? { text: state.pendingSync, cls: 'amber' } : null) },
+        { id: 'licence', name: 'Licence & Devices' },
+        { id: 'settings', name: 'Application Settings' }
       ]},
-      { label: 'Inventory & Parties', items: [
-        { id: 'products', name: '7. Products' },
-        { id: 'inventory', name: '8. Inventory & Ledger' },
-        { id: 'warehouses', name: '9. Warehouses' },
-        { id: 'customers', name: '10. Customers & Credit' },
-        { id: 'suppliers', name: '11. Suppliers' },
-        { id: 'purchasing', name: '12. POs & Receiving' }
+      { label: 'Products & Inventory', items: [
+        { id: 'products', name: 'Products & Pricing' },
+        { id: 'inventory', name: 'Stock & Movement Ledger' },
+        { id: 'warehouses', name: 'Warehouses' }
       ]},
-      { label: 'Finance', items: [
-        { id: 'payments', name: '13. Payments & Cash' },
-        { id: 'expenses', name: '14. Expenses' },
-        { id: 'reports', name: '15. Reports & Analytics' }
+      { label: 'Sales & Customers', items: [
+        { id: 'sales', name: 'Sales Workspace' },
+        { id: 'checkout', name: 'New Sale (F2)' },
+        { id: 'history', name: 'Sales History' },
+        { id: 'customers', name: 'Customers & Credit' }
       ]},
-      { label: 'Administration', items: [
-        { id: 'employees', name: '16. Employees & Roles' },
-        { id: 'audit', name: '17. Audit History' },
-        { id: 'sync', name: '18. Sync Centre', badge: () => state.hasConflict && state.conflicts.length ? { text: state.conflicts.length, cls: '' } : (state.pendingSync ? { text: state.pendingSync, cls: 'amber' } : null) },
-        { id: 'licence', name: '19. Licence & Device' },
-        { id: 'settings', name: '20. App Settings' }
+      { label: 'Purchasing & Suppliers', items: [
+        { id: 'purchasing', name: 'Purchase Orders & Receiving' },
+        { id: 'suppliers', name: 'Suppliers' }
+      ]},
+      { label: 'Cash & Expenses', items: [
+        { id: 'payments', name: 'Payments & Cash' },
+        { id: 'expenses', name: 'Expenses' }
+      ]},
+      { label: 'Reports & Audit', items: [
+        { id: 'reports', name: 'Reports & Analytics' },
+        { id: 'audit', name: 'Audit History' }
       ]}
     ];
 
