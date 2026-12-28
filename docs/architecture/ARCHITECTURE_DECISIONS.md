@@ -59,10 +59,14 @@ Reported for the owner. No Milestone 1 document was changed.
 | F-4 | AC-37 allows a privileged over-return with no permission defined | Gap | Deny in pilot |
 | F-5 | "Void" appears in roles but has no workflow or criterion | Gap | Model as a reversal; owner defines eligibility |
 | F-6 | A person with administrator access to the PC can destroy or replace local audit history | Technical limit | Tamper evidence and off-device copies, not tamper proofing |
-| F-7 | The sign-off accepts the independent review, but the review and dispositions for its critical and high findings are not in the repository (AC-73) | Record gap | Add the review and a disposition table |
-| F-8 | Removing government-system wording from the baseline does not remove legal duties. Tax Administration Act s.45 concerns fiscal receipts | Legal risk, unresolved | Obtain advice before the pilot issues documents to customers. No compliance is claimed |
+| F-7 | The independent review was delivered on a separate, unmerged Milestone 1 review branch; it is not part of the approved `main` baseline. The owner sign-off records acceptance of the review, while the separate branch remains outside this architecture change | Repository provenance / scope boundary | Keep the approved Milestone 1 sign-off as the authority record. Do not merge the divergent review branch wholesale or import material outside the approved product scope |
+| F-8 | Tanzanian legal, tax, accounting, privacy, hosting and document obligations have not been independently established in this architecture exercise | Unverified external requirement | Make no compliance claim or legal interpretation. Keep hosting and document-content choices open pending qualified local advice; do not encode assumptions as product requirements |
 
-## 4. Risk register
+## 4. Legal and external-review boundary
+
+This architecture is a technical proposal, not a legal or accounting opinion. It does not interpret Tanzanian statutes or claim compliance. Before a real-business pilot, obtain qualified local advice on applicable transaction-document content, tax treatment, record retention, privacy, data transfers, hosting location and incident duties. Record the resulting owner decisions in the product decision register. Until then, no statutory conclusion, tax rate, mandatory server location or document requirement is assumed.
+
+## 5. Risk register
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
