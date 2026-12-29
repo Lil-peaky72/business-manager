@@ -253,7 +253,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
       <div className="business-chip"><span className="online-dot" />{profile?.name ?? "Local business"}<small>{profile?.currency ?? "TZS"} · Offline-first</small></div>
       <div className="nav-caption">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
-        {modules.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} onClick={() => setPage(item.id)}>
+        {modules.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} aria-current={page === item.id ? "page" : undefined} onClick={() => setPage(item.id)}>
           <span className="nav-icon">{moduleIcons[item.id]}</span><span>{item.name}</span>{page === item.id && <span className="nav-active" />}
         </button>)}
       </nav>
