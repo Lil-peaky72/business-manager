@@ -127,6 +127,7 @@ fn translate(error: EngineError) -> DatabaseError {
         EngineError::IntegrityCheckFailed { .. } => DatabaseErrorCode::IntegrityFailed,
         EngineError::CheckpointBusy => DatabaseErrorCode::Locked,
         EngineError::Sqlite(e) => code_for_sqlite(e),
+        EngineError::Io(_) => DatabaseErrorCode::Internal,
         EngineError::InvalidKeyLength
         | EngineError::SqlCipherUnavailable
         | EngineError::SqliteVersionTooOld { .. } => DatabaseErrorCode::Internal,

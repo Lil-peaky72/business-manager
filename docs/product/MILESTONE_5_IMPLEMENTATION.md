@@ -101,11 +101,11 @@ An event commits in the same transaction as its change, so a failed change leave
 
 ## 7. Tests run
 
-Run locally on Linux on 2026-12-29. **No CI was run or checked**, as instructed.
+Run locally on Linux on 2026-12-29, after merging `main` at `13d9dcd`. **No CI was run or checked**, as instructed.
 
 | Check | Result |
 |---|---|
-| Database crate: `cargo test` | 24 passed, 0 failed |
+| Database crate: `cargo test` | 25 passed, 0 failed |
 | Identity crate: `cargo test` | 11 passed, 0 failed |
 | Operations crate: `cargo test` | 22 passed, 0 failed |
 | Desktop workspace: `cargo test --workspace --locked` | 18 passed, 0 failed |
@@ -124,7 +124,7 @@ The end-to-end check drove the built interface in Chromium against the real comm
 
 - **Only the owner can sign in.** Employee sign-in is outside Milestone 4 and was not part of this brief. Role, branch and separation-of-duties rules are enforced and tested in the backend, but staff cannot use them in the running app yet.
 - **Windows was not tested here.** The app protects its key with Windows DPAPI, so a Windows build and an owner acceptance test are still needed.
-- **No backup is taken before the upgrade.** The migration runs in one transaction and rolls back on failure, but the verified pre-migration backup in DATABASE_INTERFACE is not built yet. Copy `business.db` and `database.key` before the first run on real data.
+- **No backup is taken before the upgrade.** The migration runs in one transaction and rolls back on failure, but the verified pre-migration backup in DATABASE_INTERFACE is not connected yet (`main` now has the low-level backup function). Copy `business.db` and `database.key` before the first run on real data.
 - Business dates use this computer's clock and time zone.
 - Stock changes are not written to the sync outbox. Synchronisation is a later milestone.
 - Lists show at most 200 products, 500 balances, 100 stock entries and 100 transfers at once. Movement and audit history have paging.
