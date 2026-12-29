@@ -81,8 +81,8 @@ export function Shell({ appVersion }: { appVersion: string }) {
         .then(([catalog, assigned]) => { setPermissions(catalog); setSelectedPermissions(assigned); })
         .catch((error: unknown) => setNotice({ kind: "error", text: messageOf(error) }));
     }
-    if (page === "administration" && adminPage === "audit") {
-      listAudit(100, 0).then(setAudit)
+    if ((page === "administration" && adminPage === "audit") || page === "dashboard") {
+      listAudit(page === "dashboard" ? 6 : 100, 0).then(setAudit)
         .catch((error: unknown) => setNotice({ kind: "error", text: messageOf(error) }));
     }
   }, [gate, page, adminPage, selectedRole]);
@@ -94,6 +94,16 @@ export function Shell({ appVersion }: { appVersion: string }) {
         .some((value) => value.toLowerCase().includes(q)),
     );
   }, [employees, employeeSearch]);
+
+  const activeEmployees = employees.filter((employee) => employee.status === "active");
+  const roleBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const employee of activeEmployees) {
+      const label = employee.job_title?.trim() || "Position not set";
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [activeEmployees]);
 
   async function handleSetup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -273,25 +283,65 @@ export function Shell({ appVersion }: { appVersion: string }) {
       {notice && <div className={`notice-bar ${notice.kind}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div>}
       {page === "administration" && <div className="admin-tabs">{([["employees","Employees"],["roles","Roles & permissions"],["audit","Audit history"],["profile","Business profile"]] as [AdminPage,string][]).map(([id,label]) => <button key={id} className={adminPage === id ? "selected" : ""} onClick={() => setAdminPage(id)}>{label}</button>)}</div>}
       <main className="page-content">
-        {page === "dashboard" && <section className="page-stack">
-          <div className="welcome-row"><div><h2>Good to see you, {session?.displayName?.split(" ")[0] ?? "Owner"}.</h2><p>Your business workspace is ready. Your day-to-day records stay on this computer.</p></div><span className="status-tag"><span className="online-dot" />Offline mode active</span></div>
-          <div className="stat-grid">
-            <Stat label="Employees" value={employees.length} detail="Staff records" icon="♙" />
-            <Stat label="Active staff" value={employees.filter((e) => e.status === "active").length} detail="Currently active" icon="✓" />
-            <Stat label="Business roles" value={roles.length} detail="Available role profiles" icon="◇" />
-            <Stat label="Currency" value={profile?.currency ?? "TZS"} detail="Business base currency" icon="◉" />
-          </div>
-          <div className="panel-grid">
-            <div className="panel"><div className="panel-heading"><div><h3>Quick actions</h3><p>Common administration tasks</p></div></div>
-              <div className="quick-actions"><button onClick={() => { setPage("administration"); setAdminPage("employees"); setShowEmployeeForm(true); }}><b>＋</b><span><strong>Add employee</strong><small>Register a staff member</small></span></button><button onClick={() => { setPage("administration"); setAdminPage("roles"); }}><b>◇</b><span><strong>Manage roles</strong><small>Review access permissions</small></span></button><button onClick={() => { setPage("administration"); setAdminPage("audit"); }}><b>◷</b><span><strong>View audit history</strong><small>Review recent changes</small></span></button></div>
+        {page === "dashboard" && <section className="page-stack dashboard-page">
+          <div className="dashboard-hero">
+            <div className="hero-copy">
+              <span className="hero-kicker">YOUR BUSINESS AT A GLANCE</span>
+              <h2>Welcome back, {session?.displayName?.split(" ")[0] ?? "Owner"}.</h2>
+              <p>One clear view of your people, operations and local workspace.</p>
+              <span className="hero-status"><span className="online-dot" /> Local workspace active</span>
             </div>
-            <div className="panel"><div className="panel-heading"><div><h3>Workspace status</h3><p>Local operating environment</p></div><span className="status-tag">Ready</span></div>
-              <div className="status-list"><div><span>Encrypted local database</span><strong className="good">Ready</strong></div><div><span>Internet connection</span><strong>Not required</strong></div><div><span>Signed in as</span><strong>{session?.displayName}</strong></div></div>
-            </div>
+            <div className="hero-art" aria-hidden="true"><div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" /><div className="hero-monogram">BM</div><span className="hero-spark spark-one">✦</span><span className="hero-spark spark-two">✧</span></div>
+            <div className="hero-quote">“Run your business<br />with clarity and control.”<span>BUSINESS MANAGER</span></div>
           </div>
-          <div className="panel"><div className="panel-heading"><div><h3>Recent employees</h3><p>Latest staff records</p></div><button className="text-button" onClick={() => { setPage("administration"); setAdminPage("employees"); }}>View directory →</button></div>
-            {employees.length ? <div className="compact-list">{employees.slice(0, 5).map((e) => <div key={e.id}><div className="mini-avatar">{e.full_name.slice(0,1).toUpperCase()}</div><span><strong>{e.full_name}</strong><small>{e.job_title || "Position not set"}</small></span><Status value={e.status} /></div>)}</div> : <Empty title="No employees yet" text="Add your first staff member to start building your team." action="Add employee" onAction={() => { setPage("administration"); setAdminPage("employees"); setShowEmployeeForm(true); }} />}
+
+          <div className="dashboard-section-head"><div><span className="section-eyebrow">BUSINESS OVERVIEW</span><h3>Your operation today</h3></div><span className="data-source-note">Live figures from this device</span></div>
+          <div className="dashboard-metrics">
+            <article className="metric-card metric-green"><div className="metric-top"><span className="metric-icon">♙</span><span className="metric-caption">PEOPLE</span></div><strong>{employees.length}</strong><span className="metric-name">Team members</span><small>{activeEmployees.length} active · {employees.length - activeEmployees.length} inactive</small><div className="metric-accent" /></article>
+            <article className="metric-card metric-blue"><div className="metric-top"><span className="metric-icon">✓</span><span className="metric-caption">WORKFORCE</span></div><strong>{employees.length ? Math.round((activeEmployees.length / employees.length) * 100) : 0}%</strong><span className="metric-name">Active workforce</span><small>{activeEmployees.length} of {employees.length} employee records</small><div className="metric-progress"><span style={{ width: employees.length ? `${(activeEmployees.length / employees.length) * 100}%` : "0%" }} /></div></article>
+            <article className="metric-card metric-gold"><div className="metric-top"><span className="metric-icon">◇</span><span className="metric-caption">STRUCTURE</span></div><strong>{roles.length}</strong><span className="metric-name">Business roles</span><small>Configured role profiles</small><div className="metric-accent" /></article>
+            <article className="metric-card metric-violet"><div className="metric-top"><span className="metric-icon">▣</span><span className="metric-caption">LOCAL SYSTEM</span></div><strong className="metric-word">Ready</strong><span className="metric-name">Encrypted workspace</span><small>Offline-first · Data stays on device</small><div className="metric-accent" /></article>
           </div>
+
+          <div className="dashboard-main-grid">
+            <section className="dashboard-panel quick-panel">
+              <div className="dashboard-panel-head"><div><span className="section-eyebrow">GET THINGS DONE</span><h3>Quick actions</h3></div><span className="panel-mark">✦</span></div>
+              <div className="dashboard-action-grid">
+                <button onClick={() => { setPage("administration"); setAdminPage("employees"); setShowEmployeeForm(true); }}><span className="action-icon action-green">＋</span><span><strong>Add employee</strong><small>Grow your team</small></span><b>↗</b></button>
+                <button onClick={() => { setPage("administration"); setAdminPage("roles"); }}><span className="action-icon action-blue">◇</span><span><strong>Manage roles</strong><small>Control access</small></span><b>↗</b></button>
+                <button onClick={() => { setPage("administration"); setAdminPage("audit"); }}><span className="action-icon action-violet">◷</span><span><strong>Audit history</strong><small>Review changes</small></span><b>↗</b></button>
+                <button onClick={() => { setPage("administration"); setAdminPage("profile"); }}><span className="action-icon action-gold">⚙</span><span><strong>Business profile</strong><small>Update your details</small></span><b>↗</b></button>
+              </div>
+            </section>
+
+            <section className="dashboard-panel activity-panel">
+              <div className="dashboard-panel-head"><div><span className="section-eyebrow">WHAT'S HAPPENING</span><h3>Recent activity</h3></div><button className="dashboard-link" onClick={() => { setPage("administration"); setAdminPage("audit"); }}>View all <span>→</span></button></div>
+              {audit.length ? <div className="activity-feed">{audit.slice(0, 5).map((item, index) => <div className="activity-item" key={item.id}><span className={`activity-icon activity-tone-${index % 4}`}>{item.action.toLowerCase().includes("employee") ? "♙" : item.action.toLowerCase().includes("role") ? "◇" : "◷"}</span><span className="activity-copy"><strong>{item.action.replaceAll("_", " ")}</strong><small>{item.entityType}{item.reason ? ` · ${item.reason}` : ""}</small></span><time>{formatActivityTime(item.occurredAt)}</time></div>)}</div> : <div className="dashboard-empty"><span>◷</span><strong>No activity recorded yet</strong><p>Changes to employees and roles will appear here.</p></div>}
+            </section>
+          </div>
+
+          <div className="dashboard-bottom-grid">
+            <section className="dashboard-panel team-panel">
+              <div className="dashboard-panel-head"><div><span className="section-eyebrow">YOUR PEOPLE</span><h3>Team overview</h3></div><button className="dashboard-link" onClick={() => { setPage("administration"); setAdminPage("employees"); }}>Directory <span>→</span></button></div>
+              <div className="team-summary"><div className="team-total"><strong>{employees.length}</strong><span>Total employees</span></div><div className="team-legend"><span><i className="legend-dot legend-active" />Active <b>{activeEmployees.length}</b></span><span><i className="legend-dot legend-inactive" />Inactive <b>{employees.length - activeEmployees.length}</b></span></div></div>
+              <div className="team-progress"><span style={{ width: employees.length ? `${(activeEmployees.length / employees.length) * 100}%` : "0%" }} /></div>
+              <div className="team-list">{employees.slice(0, 4).map((employee) => <div key={employee.id}><span className="team-avatar">{employee.full_name.slice(0, 1).toUpperCase()}</span><span className="team-person"><strong>{employee.full_name}</strong><small>{employee.job_title || "Position not set"}</small></span><Status value={employee.status} /></div>)}{!employees.length && <p className="dashboard-muted">Your employee directory is empty. Add your first team member to get started.</p>}</div>
+            </section>
+
+            <section className="dashboard-panel roles-panel">
+              <div className="dashboard-panel-head"><div><span className="section-eyebrow">TEAM STRUCTURE</span><h3>Position distribution</h3></div><span className="panel-mark">▥</span></div>
+              {roleBreakdown.length ? <div className="role-bars">{roleBreakdown.map(([label, count], index) => <div className="role-bar-row" key={label}><div><span>{label}</span><strong>{count}</strong></div><div className="role-bar-track"><span className={`role-bar-fill role-fill-${index}`} style={{ width: `${(count / Math.max(...roleBreakdown.map((entry) => entry[1]))) * 100}%` }} /></div></div>)}</div> : <div className="dashboard-empty compact"><span>▥</span><strong>No positions assigned</strong><p>Employee positions will be summarised here.</p></div>}
+              <button className="dashboard-outline-link" onClick={() => { setPage("administration"); setAdminPage("roles"); }}>Manage role profiles <span>→</span></button>
+            </section>
+
+            <section className="dashboard-panel security-panel">
+              <div className="dashboard-panel-head"><div><span className="section-eyebrow">PROTECTION</span><h3>Workspace security</h3></div><span className="security-shield">✓</span></div>
+              <div className="security-status"><span className="security-check">✓</span><span><strong>Local workspace ready</strong><small>Your current session is authenticated.</small></span></div>
+              <div className="security-points"><span><i /> Encrypted local database</span><span><i /> Owner session active</span><span><i /> Offline operation supported</span></div>
+              <button className="dashboard-outline-link" onClick={() => { setPage("administration"); setAdminPage("audit"); }}>Open audit history <span>→</span></button>
+            </section>
+          </div>
+          <div className="dashboard-footer-note"><span className="online-dot" /> Figures shown are read from this computer's local business database. No sample sales, stock or financial totals are displayed.</div>
         </section>}
         {page === "administration" && adminPage === "employees" && <section className="page-stack">
           <PageIntro title="Employee directory" subtitle="Maintain staff details and employment status on this computer." action={<button className="button primary" onClick={() => setShowEmployeeForm((v) => !v)}>＋ Add employee</button>} />
@@ -335,6 +385,11 @@ export function Shell({ appVersion }: { appVersion: string }) {
   </div>;
 }
 
+function formatActivityTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
 function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><div className="brand-mark">BM</div><span>BUSINESS MANAGER</span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}<div className="auth-foot"><span className="online-dot" /> Private local workspace · Offline-first</div></div></main>;
 }
