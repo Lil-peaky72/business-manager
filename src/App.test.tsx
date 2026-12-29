@@ -39,6 +39,18 @@ describe("startup", () => {
     expect(start).toHaveBeenCalledTimes(2);
   });
 
+  it("gives safe guidance when an encrypted database cannot be opened", async () => {
+    render(<App start={async () => ({
+      outcome: "failed",
+      step: "database_initialize",
+      code: "open_failed",
+    })} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/may be damaged or may not match its protected key/);
+    expect(alert.textContent).toMatch(/Do not delete or replace either file/);
+    expect(alert.textContent).not.toMatch(/free space/);
+  });
+
   it("reports an unreachable native service", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     render(<App start={() => Promise.reject(new Error("no bridge"))} />);
