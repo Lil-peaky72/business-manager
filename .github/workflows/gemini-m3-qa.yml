@@ -1,6 +1,12 @@
 name: Gemini M3 independent QA
 
 on:
+  push:
+    branches:
+      - feat/milestone-3-gemini-qa
+    paths:
+      - "gemini-m3-qa/**"
+      - ".github/workflows/gemini-m3-qa.yml"
   pull_request:
     paths:
       - "gemini-m3-qa/**"
