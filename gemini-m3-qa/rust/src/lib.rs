@@ -79,7 +79,7 @@ pub fn run_migrations(
         }
 
         let actual = sha256_hex(migration.sql);
-        if migration.expected_sha256.is_some_and(|expected| expected != actual) {
+        if migration.expected_sha256.is_some_and(|expected| expected != actual.as_str()) {
             return Err(QaDbError::ChecksumMismatch { version: migration.version });
         }
 
