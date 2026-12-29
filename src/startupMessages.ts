@@ -8,7 +8,10 @@ export const stepNames: Record<StartupStep, string> = {
 };
 
 export const errorAdvice: Record<DatabaseErrorCode, string> = {
-  open_failed: "The local database could not be opened. Check that the disk is connected and has free space.",
+  // SQLCipher cannot reliably distinguish a wrong key from a damaged encrypted file.
+  // Do not tell the user to change files or assume a disk-space problem.
+  open_failed:
+    "The local database could not be opened. The file may be damaged or may not match its protected key. Do not delete or replace either file. Contact support.",
   locked: "Another program is using the local database. Close it, then try again.",
   key_unavailable: "The key that protects the local database is not available to this Windows account.",
   migration_failed: "The local database could not be updated. Do not delete any files. Contact support.",
