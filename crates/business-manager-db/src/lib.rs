@@ -52,6 +52,8 @@ pub enum DatabaseError {
     #[error("WAL checkpoint is busy; active readers still hold the log")]
     CheckpointBusy,
     #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
 
@@ -357,7 +359,10 @@ impl Database {
             };
             let foreign_key_violations: usize = {
                 let mut statement = target.prepare("PRAGMA foreign_key_check")?;
-                statement.query_map([], |_| Ok(()))?.count()
+                statement
+                    .query_map([], |_| Ok(()))?
+                    .collect::<Result<Vec<_>, _>>()?
+                    .len()
             };
             if integrity.len() != 1
                 || !integrity[0].eq_ignore_ascii_case("ok")
@@ -380,10 +385,7 @@ impl Database {
         }
         if let Err(error) = std::fs::rename(&temporary_path, destination_path) {
             let _ = std::fs::remove_file(&temporary_path);
-            return Err(DatabaseError::Sqlite(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
-                Some(format!("could not publish verified backup: {error}")),
-            )));
+            return Err(DatabaseError::Io(error));
         }
         Ok(())
     }
