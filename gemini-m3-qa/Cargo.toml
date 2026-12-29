@@ -8,7 +8,7 @@ description = "Independent QA adapters for Business Manager milestone 3"
 path = "rust/src/lib.rs"
 
 [dependencies]
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 sha2 = "0.10"
 thiserror = "1.0"
 
