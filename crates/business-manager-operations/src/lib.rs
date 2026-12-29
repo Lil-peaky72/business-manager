@@ -1,5 +1,5 @@
 //! Business rules for the catalogue, wholesale prices, stock locations, the
-//! stock ledger and audit history.
+//! stock ledger, sales, customer payments and returns, and audit history.
 //!
 //! Every public operation takes the authenticated [`bm_core::actor::Actor`],
 //! resolves the tenant, device and permissions inside its own database
@@ -10,9 +10,13 @@ pub mod amounts;
 pub mod audit;
 pub mod catalog;
 pub mod context;
+pub mod customers;
 mod error;
 pub mod locations;
+pub mod payments;
 pub mod pricing;
+pub mod returns;
+pub mod sales;
 pub mod stock;
 pub mod transfers;
 

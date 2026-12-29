@@ -147,13 +147,17 @@ pub fn verify_chain(
 }
 
 /// Filter groups offered on screen, and the action prefixes each one covers.
-const CATEGORIES: [(&str, &[&str]); 9] = [
+const CATEGORIES: [(&str, &[&str]); 13] = [
     ("products", &["product.", "product_unit.", "unit."]),
     ("categories", &["category."]),
     ("prices", &["price."]),
     ("locations", &["location.", "branch."]),
     ("stock", &["stock."]),
     ("transfers", &["transfer."]),
+    ("customers", &["customer."]),
+    ("sales", &["sale."]),
+    ("payments", &["payment."]),
+    ("returns", &["return."]),
     ("employees", &["employee."]),
     ("roles", &["role."]),
     ("denied", &["access."]),
@@ -231,6 +235,10 @@ const ENTITY_LABEL: &str = "
     WHEN 'location' THEN (SELECT name FROM location x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'stock_document' THEN (SELECT doc_number FROM stock_document x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'stock_transfer' THEN (SELECT doc_number FROM stock_transfer x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'customer' THEN (SELECT name FROM customer x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'sale' THEN (SELECT COALESCE(doc_number,'Draft') FROM sale x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'payment' THEN (SELECT doc_number FROM payment x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'sale_return' THEN (SELECT doc_number FROM sale_return x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'employee' THEN (SELECT full_name FROM employee x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'role' THEN (SELECT name FROM role x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'user_role' THEN (SELECT u.display_name || ' · ' || r.name FROM app_user u, role r

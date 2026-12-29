@@ -386,7 +386,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
                 const rows = permissions.filter((permission) => groupOf(permission.code) === group);
                 return rows.length > 0 && <section key={group} className="permission-group"><h4>{group}</h4><div className="permission-list">{rows.map((permission) => <label key={permission.code} className="permission-row"><input type="checkbox" checked={selectedPermissions.includes(permission.code)} disabled={roles.find((r) => r.id === selectedRole)?.isSystem} onChange={(event) => setSelectedPermissions((old) => event.target.checked ? [...old, permission.code] : old.filter((code) => code !== permission.code))} /><span><strong>{permission.label}</strong><small>{permission.description}</small></span>{permission.sensitive && <em>Sensitive</em>}</label>)}</div></section>;
               }) : <p className="empty-inline">Loading permission catalogue…</p>}
-              <p className="inline-note">Staff roles start with suggested permissions you can change. The owner always has every permission. They take effect for staff once employee sign-in is available; sales, purchasing and cash permissions arrive with those modules.</p>
+              <p className="inline-note">Staff roles start with suggested permissions you can change. The owner always has every permission. They take effect for staff once employee sign-in is available; purchasing and cash permissions arrive with those modules.</p>
             </div>
           </div>
         </section>}
@@ -402,10 +402,12 @@ export function Shell({ appVersion }: { appVersion: string }) {
   </div>;
 }
 
-const permissionGroups = ["Products & categories", "Prices", "Branches & locations", "Stock", "Administration"] as const;
+const permissionGroups = ["Products & categories", "Prices", "Branches & locations", "Stock", "Sales & customers", "Payments & returns", "Administration"] as const;
 function groupOf(code: string): (typeof permissionGroups)[number] {
   if (code.startsWith("product.") || code.startsWith("category.")) return "Products & categories";
   if (code.startsWith("price.")) return "Prices";
+  if (code.startsWith("sale.") || code.startsWith("customer.")) return "Sales & customers";
+  if (code.startsWith("payment.") || code.startsWith("return.") || code.startsWith("refund.")) return "Payments & returns";
   if (code.startsWith("warehouse.") || code.startsWith("branch.")) return "Branches & locations";
   return code.startsWith("stock.") ? "Stock" : "Administration";
 }

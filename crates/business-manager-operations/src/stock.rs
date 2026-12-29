@@ -189,8 +189,8 @@ pub(crate) fn post(session: &Session<'_>, movement: &Movement<'_>) -> Result<Str
     Ok(id)
 }
 
-/// Integration point for the future sales module: issues sold stock inside the
-/// sale's own transaction. The caller must have authorised the sale.
+/// Issues sold stock inside the sale's own transaction. The caller must have
+/// authorised the sale.
 pub fn post_sale_issue(
     session: &Session<'_>,
     location_id: &str,
@@ -212,7 +212,7 @@ pub fn post_sale_issue(
     )
 }
 
-/// Integration point for the future returns workflow.
+/// Puts returned goods back into stock inside the return's own transaction.
 pub fn post_sale_return(
     session: &Session<'_>,
     location_id: &str,
@@ -548,6 +548,8 @@ pub fn list_movements(
                         WHEN 'stock_transfer_receipt' THEN (SELECT t.doc_number FROM stock_transfer_receipt r
                               JOIN stock_transfer t ON t.business_id=r.business_id AND t.id=r.transfer_id
                               WHERE r.business_id=m.business_id AND r.id=m.source_id)
+                        WHEN 'sale' THEN (SELECT doc_number FROM sale o WHERE o.business_id=m.business_id AND o.id=m.source_id)
+                        WHEN 'sale_return' THEN (SELECT doc_number FROM sale_return o WHERE o.business_id=m.business_id AND o.id=m.source_id)
                       END, m.source_type),
                     COALESCE(a.display_name,'Unknown'),
                     EXISTS(SELECT 1 FROM stock_movement v WHERE v.business_id=m.business_id AND v.reverses_id=m.id)

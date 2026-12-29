@@ -117,6 +117,8 @@ erDiagram
 | `sale_return` / `_line` | sale_id, reason / sale_line_id, qty_base, condition, disposition(restock/damaged/quarantine) | cumulative quantity <= sold, checked in transaction |
 | `credit_note` | sale_return_id, customer_id, amount_minor, header | posted only |
 
+**Milestone 6 implementation note.** Migration 0005 omits tax columns (D-02), keeps one location per sale, names `credit_note` `customer_credit`, and reverses a whole payment (`payment_reversal`) instead of single allocations. See [Milestone 6](../product/MILESTONE_6_SALES_BACKEND.md).
+
 Paid status is **derived** from net allocations: original allocation amounts less linked `allocation_reversal` amounts. Both amounts are stored as positive integers; no negative allocation rows are permitted. A reversal is a separate immutable record linked to exactly one original allocation, and the hub checks the cumulative reversed amount in the same transaction. A refund is a `payment` with direction out and is not itself an allocation reversal unless the related receivable allocation is separately reversed. A void is a document with `reverses_id` set, unique per reversed document.
 
 ## 6. Purchasing and suppliers

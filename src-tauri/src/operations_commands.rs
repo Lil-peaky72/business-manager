@@ -1,5 +1,5 @@
-//! Thin Tauri commands for catalogue, pricing, locations, stock and audit
-//! search. Each one resolves the signed-in user from the Rust session and calls
+//! Thin Tauri commands for catalogue, pricing, locations, stock, sales,
+//! customers, payments, returns and audit search. Each one resolves the signed-in user from the Rust session and calls
 //! a service; the webview cannot supply a business, user or device, and there is
 //! no command that writes audit rows.
 
@@ -13,8 +13,18 @@ use business_manager_operations::catalog::{
     ProductPage, ProductUnitInput, Unit, UnitInput,
 };
 use business_manager_operations::context::{self, MyPermissions};
+use business_manager_operations::customers::{
+    self, Customer, CustomerFilter, CustomerInput, CustomerPage, Statement,
+};
 use business_manager_operations::locations::{self, Branch, Location, LocationInput};
+use business_manager_operations::payments::{
+    self, ApplyCreditInput, Payment, PaymentInput, RefundCreditInput,
+};
 use business_manager_operations::pricing::{self, AppliedPrice, Price, PriceInput};
+use business_manager_operations::returns::{self, ReturnInput, ReturnPreview, SaleReturn};
+use business_manager_operations::sales::{
+    self, DraftRef, PostSaleInput, Quote, Sale, SaleFilter, SaleInput, SalePage,
+};
 use business_manager_operations::stock::{
     self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, MovementFilter,
     MovementPage, Position,
@@ -142,6 +152,48 @@ commands! {
         transfers::receive_transfer(db, actor, &request_id, &input);
     cancel_transfer(id: String, reason: String) -> Transfer => |db, actor|
         transfers::cancel_transfer(db, actor, &id, &reason);
+    list_customers(filter: CustomerFilter) -> CustomerPage => |db, actor|
+        customers::list_customers(db, actor, &filter);
+    get_customer(id: String) -> Customer => |db, actor|
+        customers::get_customer(db, actor, &id);
+    create_customer(input: CustomerInput) -> Customer => |db, actor|
+        customers::create_customer(db, actor, &input);
+    update_customer(id: String, version: i64, input: CustomerInput) -> Customer => |db, actor|
+        customers::update_customer(db, actor, &id, version, &input);
+    set_customer_active(id: String, version: i64, active: bool) -> Customer => |db, actor|
+        customers::set_customer_active(db, actor, &id, version, active);
+    configure_customer_credit(id: String, version: i64, allowed: bool, limit: Option<String>) -> Customer => |db, actor|
+        customers::configure_credit(db, actor, &id, version, allowed, limit.as_deref());
+    customer_statement(id: String, date_from: Option<String>, date_to: Option<String>) -> Statement => |db, actor|
+        customers::customer_statement(db, actor, &id, date_from.as_deref(), date_to.as_deref());
+    quote_sale(input: SaleInput) -> Quote => |db, actor|
+        sales::quote_sale(db, actor, &input);
+    save_sale_draft(request_id: String, draft: Option<DraftRef>, input: SaleInput) -> Sale => |db, actor|
+        sales::save_draft(db, actor, &request_id, draft.as_ref(), &input);
+    discard_sale_draft(draft: DraftRef) -> Sale => |db, actor|
+        sales::discard_draft(db, actor, &draft);
+    post_sale(request_id: String, input: PostSaleInput) -> Sale => |db, actor|
+        sales::post_sale(db, actor, &request_id, &input);
+    list_sales(filter: SaleFilter) -> SalePage => |db, actor|
+        sales::list_sales(db, actor, &filter);
+    get_sale(id: String) -> Sale => |db, actor|
+        sales::get_sale(db, actor, &id);
+    record_payment(request_id: String, input: PaymentInput) -> Payment => |db, actor|
+        payments::record_payment(db, actor, &request_id, &input);
+    get_payment(id: String) -> Payment => |db, actor|
+        payments::get_payment(db, actor, &id);
+    reverse_payment(id: String, reason: String) -> Payment => |db, actor|
+        payments::reverse_payment(db, actor, &id, &reason);
+    apply_customer_credit(request_id: String, input: ApplyCreditInput) -> String => |db, actor|
+        payments::apply_credit(db, actor, &request_id, &input);
+    refund_customer_credit(request_id: String, input: RefundCreditInput) -> Payment => |db, actor|
+        payments::refund_credit(db, actor, &request_id, &input);
+    preview_return(input: ReturnInput) -> ReturnPreview => |db, actor|
+        returns::preview_return(db, actor, &input);
+    post_return(request_id: String, input: ReturnInput) -> SaleReturn => |db, actor|
+        returns::post_return(db, actor, &request_id, &input);
+    get_return(id: String) -> SaleReturn => |db, actor|
+        returns::get_return(db, actor, &id);
     search_audit(filter: AuditFilter) -> AuditPage => |db, actor|
         audit::search(db, actor, &filter);
     audit_actors() -> Vec<AuditActor> => |db, actor|

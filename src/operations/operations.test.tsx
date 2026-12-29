@@ -177,7 +177,7 @@ describe("inventory", () => {
   it("rejects a pending adjustment with a reason", async () => {
     handlers.reject_stock_document = () => document;
     await show();
-    fireEvent.click(screen.getByRole("tab", { name: "Entries & approvals" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Entries & approvals" }));
     await click("Reject");
     await type("Reason", "Recount first");
     fireEvent.submit(screen.getByLabelText("Reason").closest("form")!);
