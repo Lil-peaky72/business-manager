@@ -22,4 +22,10 @@ Version: 1.96.0 (lucide-react)
 License: ISC, with some icons under MIT. The complete license is in Lucide-LICENSE.txt.
 Upstream: https://github.com/lucide-icons/lucide
 
-These notices identify the versions recorded in the desktop Cargo.lock and package-lock.json. Recheck this inventory whenever the locked SQLCipher, OpenSSL or Lucide versions change. This file is distributed as an informational notice and does not replace the complete license texts supplied alongside it.
+Mozilla root certificates
+Version: 1.0.12 (webpki-roots)
+License: CDLA-Permissive-2.0. The complete license is in CDLA-Permissive-2.0-LICENSE.txt.
+Upstream: https://github.com/rustls/webpki-roots
+Used only to check the identity of the central service, when one is connected.
+
+These notices identify the versions recorded in the desktop Cargo.lock and package-lock.json. Recheck this inventory whenever the locked SQLCipher, OpenSSL, Lucide or webpki-roots versions change. This file is distributed as an informational notice and does not replace the complete license texts supplied alongside it.

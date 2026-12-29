@@ -8,9 +8,8 @@ on:
       - feat/milestone-4-a1-identity
   pull_request:
     paths:
-      - "crates/business-manager-db/**"
-      - "crates/business-manager-identity/**"
-      - "crates/business-manager-operations/**"
+      - "crates/**"
+      - "server/**"
       - "src-tauri/crates/bm-core/**"
       - ".github/workflows/database-foundation.yml"
 
@@ -45,3 +44,78 @@ jobs:
         run: cargo test --manifest-path crates/business-manager-operations/Cargo.toml --all-targets
       - name: Operations Clippy
         run: cargo clippy --manifest-path crates/business-manager-operations/Cargo.toml --all-targets -- -D warnings
+      - name: Sealing format
+        run: cargo fmt --manifest-path crates/business-manager-seal/Cargo.toml -p business-manager-seal -- --check
+      - name: Sealing tests
+        run: cargo test --manifest-path crates/business-manager-seal/Cargo.toml --all-targets
+      - name: Sealing Clippy
+        run: cargo clippy --manifest-path crates/business-manager-seal/Cargo.toml --all-targets -- -D warnings
+      - name: Licensing format
+        run: cargo fmt --manifest-path crates/business-manager-licensing/Cargo.toml -p business-manager-licensing -- --check
+      - name: Licensing tests
+        run: cargo test --manifest-path crates/business-manager-licensing/Cargo.toml --all-targets
+      - name: Licensing Clippy
+        run: cargo clippy --manifest-path crates/business-manager-licensing/Cargo.toml --all-targets -- -D warnings
+      - name: Recovery format
+        run: cargo fmt --manifest-path crates/business-manager-recovery/Cargo.toml -p business-manager-recovery -- --check
+      - name: Recovery tests
+        run: cargo test --manifest-path crates/business-manager-recovery/Cargo.toml --all-targets
+      - name: Recovery Clippy
+        run: cargo clippy --manifest-path crates/business-manager-recovery/Cargo.toml --all-targets -- -D warnings
+      - name: Sync format
+        run: cargo fmt --manifest-path crates/business-manager-sync/Cargo.toml -p business-manager-sync -- --check
+      - name: Sync tests
+        run: cargo test --manifest-path crates/business-manager-sync/Cargo.toml --all-targets
+      - name: Sync Clippy
+        run: cargo clippy --manifest-path crates/business-manager-sync/Cargo.toml --all-targets -- -D warnings
+
+  service:
+    name: Central service and sync (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # A throwaway database that exists only while this job runs.
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      BM_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install
+        run: npm ci
+        working-directory: server
+      - name: Type check
+        run: npm run typecheck
+        working-directory: server
+      - name: Service tests
+        run: npm test
+        working-directory: server
+      - name: Two computers against the real service
+        run: cargo test --manifest-path crates/business-manager-sync/Cargo.toml --test live -- --ignored
+
+  advisories:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm audit --audit-level=moderate
+      - run: npm audit --audit-level=moderate
+        working-directory: server
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --file src-tauri/Cargo.lock
