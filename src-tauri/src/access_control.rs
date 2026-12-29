@@ -261,8 +261,7 @@ fn ensure_employee_scope(
     employee: &Employee,
     is_owner: bool,
 ) -> Result<(), AccessError> {
-    if is_owner || actor.branch_id.as_deref().is_some()
-        && actor.branch_id.as_deref() == employee.home_branch_id.as_deref()
+    if is_owner || actor.branch_id.as_deref() == employee.home_branch_id.as_deref()
     {
         return Ok(());
     }
