@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   businessRegistered, businessProfile, createEmployee, createRole, currentSession,
   listAudit, listEmployees, listPermissions, listRoles, login, logout, registerBusiness,
@@ -147,6 +147,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
 
   async function handleCreateEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     const data = new FormData(event.currentTarget);
     const input: EmployeeInput = {
       employeeNumber: String(data.get("employeeNumber") ?? ""),
@@ -161,7 +162,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
     try {
       await createEmployee(input);
       setShowEmployeeForm(false);
-      event.currentTarget.reset();
+      form.reset();
       await refreshCore();
       setNotice({ kind: "success", text: "Employee saved to the encrypted local database." });
     } catch (error) {
@@ -186,6 +187,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
 
   async function handleCreateRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("roleName") ?? "").trim();
     if (!name) return;
@@ -195,7 +197,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
       setRoles(next);
       setSelectedRole(role.id);
       setNotice({ kind: "success", text: "Role created." });
-      event.currentTarget.reset();
+      form.reset();
     } catch (error) {
       setNotice({ kind: "error", text: messageOf(error) });
     }
@@ -333,12 +335,12 @@ export function Shell({ appVersion }: { appVersion: string }) {
   </div>;
 }
 
-function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><div className="brand-mark">BM</div><span>BUSINESS MANAGER</span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}<div className="auth-foot"><span className="online-dot" /> Private local workspace · Offline-first</div></div></main>;
 }
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="field"><span>{label}</span>{children}</label>; }
 function Notice({ notice }: { notice: { kind: "success" | "error"; text: string } | null }) { return notice ? <div className={`auth-notice ${notice.kind}`}>{notice.text}</div> : null; }
-function PageIntro({ title, subtitle, action }: { title: string; subtitle: string; action?: React.ReactNode }) { return <div className="page-intro"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>; }
+function PageIntro({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) { return <div className="page-intro"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>; }
 function Stat({ label, value, detail, icon }: { label: string; value: string | number; detail: string; icon: string }) { return <div className="stat-card"><span className="stat-icon">{icon}</span><span className="stat-label">{label}</span><strong>{value}</strong><small>{detail}</small></div>; }
 function Status({ value }: { value: string }) { return <span className={value === "active" ? "status active-status" : "status inactive-status"}>{value === "active" ? "Active" : "Inactive"}</span>; }
 function Empty({ title, text, action, onAction }: { title: string; text: string; action?: string; onAction?: () => void }) { return <div className="empty-state"><span>◇</span><strong>{title}</strong><p>{text}</p>{action && onAction && <button className="button secondary" onClick={onAction}>{action}</button>}</div>; }
