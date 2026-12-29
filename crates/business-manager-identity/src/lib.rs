@@ -245,7 +245,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
         }
         let hash = password::hash(&input.password.0)?;
         let (business_id, user_id, role_id) = (new_id()?, new_id()?, new_id()?);
-        let assignment_id = new_id()?;
+        let (assignment_id, branch_id, device_id) = (new_id()?, new_id()?, new_id()?);
 
         self.store.with_database(|db| {
             db.transaction(|tx| {
@@ -261,6 +261,20 @@ impl<S: Store, C: Clock> Identity<S, C> {
                          VALUES (?1, ?2, {NOW}, {NOW})"
                     ),
                     params![business_id, business],
+                )?;
+                tx.execute(
+                    &format!(
+                        "INSERT INTO branch (id, business_id, code, name, created_at, updated_at)
+                         VALUES (?1, ?2, 'MAIN', 'Main', {NOW}, {NOW})"
+                    ),
+                    params![branch_id, business_id],
+                )?;
+                tx.execute(
+                    &format!(
+                        "INSERT INTO device (id, business_id, branch_id, kind, number_prefix, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, 'hub', 'MAIN', {NOW}, {NOW})"
+                    ),
+                    params![device_id, business_id, branch_id],
                 )?;
                 tx.execute(
                     &format!(
