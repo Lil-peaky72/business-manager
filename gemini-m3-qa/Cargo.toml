@@ -1,0 +1,16 @@
+[package]
+name = "gemini-m3-qa"
+version = "0.1.0"
+edition = "2021"
+description = "Independent QA adapters for Business Manager milestone 3"
+
+[lib]
+path = "rust/src/lib.rs"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
+sha2 = "0.10"
+thiserror = "1.0"
+
+[dev-dependencies]
+tempfile = "3.13"
