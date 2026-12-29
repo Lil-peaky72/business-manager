@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn transaction_rolls_back_all_writes_on_error() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        let result: Result<(), DatabaseError> = database.transaction(|transaction| {
+        let result: Result<(), rusqlite::Error> = database.transaction(|transaction| {
             transaction.execute(
                 "INSERT INTO app_meta (key, value, updated_at) VALUES (?1, ?2, ?3)",
                 params!["must_rollback", "temporary", "2026-01-01T00:00:00Z"],
@@ -376,7 +376,7 @@ mod tests {
     fn owner_bootstrap_is_atomic_and_active_business_requires_owner() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
 
-        database.transaction(|tx| {
+        database.transaction(|tx| -> Result<(), DatabaseError> {
             tx.execute(
                 "INSERT INTO business (id, name, status, owner_user_id, created_at, updated_at)
                  VALUES (?1, ?2, 'provisioning', NULL, ?3, ?3)",
@@ -413,7 +413,7 @@ mod tests {
             .unwrap();
         assert_eq!(status, "active");
 
-        let direct_insert = database.transaction(|tx| {
+        let direct_insert = database.transaction(|tx| -> Result<(), DatabaseError> {
             tx.execute(
                 "INSERT INTO business (id, name, status, owner_user_id, created_at, updated_at)
                  VALUES ('business-2', 'Invalid', 'active', NULL, '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
