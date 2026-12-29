@@ -12,6 +12,7 @@ This crate owns the local encrypted SQLite connection, schema migration runner, 
 - Immediate transactions for write operations.
 - Integrity and foreign-key verification.
 - Foundation tables for business identity, branch/device/user/role metadata, audit and future sync queues.
+- Forward-only migration 0002 for employee records, the permission catalogue and role-integrity constraints; domain services live in the Tauri Rust layer.
 
 This crate does **not** implement the owner sign-in flow, DPAPI key wrapping, business provisioning UI, LAN terminals, synchronization transport, backup UX, or sales/inventory modules. The host must obtain and protect the database key using the approved Windows key lifecycle; never store the plaintext key in app settings, logs, environment files or source control.
 
@@ -29,7 +30,7 @@ Use `Database::transaction` for a single local business command. Write all relat
 
 ## Schema status
 
-Migration 0001 is infrastructure only. It does not prematurely create sales, stock, purchasing, cash or accounting tables. Those modules are introduced in their assigned milestones after their domain contracts are implemented.
+Migration 0001 is the immutable infrastructure baseline. Migration 0002 adds employee/access-control metadata only. Neither migration creates sales, stock, purchasing, cash or accounting tables. Those modules are introduced in their assigned milestones after their domain contracts are implemented.
 
 The current topology is a single local writer. Multi-PC/LAN coordination remains an owner decision; this crate does not make independent database files behave like a shared database.
 

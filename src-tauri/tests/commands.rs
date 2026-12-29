@@ -11,7 +11,7 @@ impl LocalDatabase for Healthy {
         Ok(())
     }
     fn verify(&self) -> Result<DatabaseInfo, DatabaseError> {
-        Ok(DatabaseInfo { schema_version: 1 })
+        Ok(DatabaseInfo { schema_version: 2 })
     }
 }
 
@@ -60,7 +60,7 @@ fn invoke(database: Arc<dyn LocalDatabase>) -> serde_json::Value {
 fn startup_command_is_callable() {
     let report = invoke(Arc::new(Healthy));
     assert_eq!(report["outcome"], "started");
-    assert_eq!(report["database"]["schemaVersion"], 1);
+    assert_eq!(report["database"]["schemaVersion"], 2);
     assert_eq!(report["config"]["language"], "en");
 }
 

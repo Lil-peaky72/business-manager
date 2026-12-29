@@ -502,9 +502,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 1);
+        assert_eq!(database.schema_version().unwrap(), 2);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 1);
+        assert_eq!(database.schema_version().unwrap(), 2);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -850,7 +850,7 @@ mod tests {
     #[test]
     fn rejects_newer_schema_without_mutating_journal_mode() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v2.db");
+        let path = dir.path().join("v3.db");
         {
             let connection = Connection::open(&path).unwrap();
             apply_encryption_key(&connection, &KEY).unwrap();
@@ -862,7 +862,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (2, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (3, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -873,7 +873,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 2 }
+            DatabaseError::NewerSchemaVersion { version: 3 }
         ));
 
         let connection = Connection::open(&path).unwrap();
