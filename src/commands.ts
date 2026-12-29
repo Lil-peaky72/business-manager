@@ -1,4 +1,5 @@
-/** The only place the UI talks to native code. */
+/** Native calls for startup, sign-in and administration. Milestone 5 calls live in operations/api.ts;
+ *  no other file talks to native code. */
 import { invoke } from "@tauri-apps/api/core";
 
 export type StartupStep = "environment" | "database_initialize" | "database_verify" | "configuration";

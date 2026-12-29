@@ -28,6 +28,10 @@ beforeEach(() => {
       case "list_permissions": return Promise.resolve([]);
       case "role_permissions": return Promise.resolve([]);
       case "list_audit": return Promise.resolve([]);
+      case "my_permissions": return Promise.resolve({ isOwner: true, any: ["stock.view"], businessWide: ["stock.view"], currency: "TZS", today: "2026-12-29" });
+      case "list_locations": case "audit_actors": return Promise.resolve([]);
+      case "search_audit": return Promise.resolve({ events: [], hasMore: false });
+      case "list_balances": return Promise.resolve({ items: [], hasMore: false });
       default: return Promise.resolve(undefined);
     }
   });

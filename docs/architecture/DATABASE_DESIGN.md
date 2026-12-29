@@ -87,6 +87,8 @@ Customer-specific price lists are not modelled (D-08).
 
 Movement types: opening, receipt, sale, sale_return, supplier_return, transfer_out, transfer_in, adjustment, reversal. A count posts an adjustment; damage is an adjustment reason or a return disposition.
 
+**Milestone 5 implementation note.** Migration 0004 stores openings, receipts, adjustments and counts in one `stock_document` / `stock_document_line` pair, because they share approval and reversal rules, and names the transfer tables `stock_transfer*`. Unit cost is held on the document line, not on the movement, until D-27 is decided. See [Milestone 5](../product/MILESTONE_5_IMPLEMENTATION.md).
+
 The non-negative check is made by the owning hub inside the posting transaction. It is **not** a database check constraint, because the server must be able to record a physical fact and flag it.
 
 ## 5. Sales, payments and returns

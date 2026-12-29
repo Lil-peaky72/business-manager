@@ -395,7 +395,7 @@ pub fn list_balances(db: &Database, actor: &Actor, filter: &BalanceFilter) -> Re
                AND (?5 IS NULL OR instr(lower(p.sku),?5)>0 OR instr(lower(p.name),?5)>0)
                AND s.on_hand_base<>0
              {group}
-             ORDER BY lower(p.name),p.id LIMIT ?6"
+             ORDER BY lower(p.name),p.id,lower(l.name) LIMIT ?6"
         );
         let mut statement = session.connection().prepare(&sql)?;
         let mut rows = statement.query(params![

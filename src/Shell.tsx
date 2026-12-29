@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { modules, type ModuleId } from "./navigation";
+import { actionText, AuditPanel } from "./operations/AuditPanel";
+import { InventoryModule } from "./operations/InventoryModule";
+import { Empty, Field, PageIntro, Status, messageOf } from "./ui";
 import {
   businessRegistered, businessProfile, createEmployee, createRole, currentSession,
   listAudit, listEmployees, listPermissions, listRoles, login, logout, registerBusiness,
@@ -82,8 +85,8 @@ export function Shell({ appVersion }: { appVersion: string }) {
         .then(([catalog, assigned]) => { setPermissions(catalog); setSelectedPermissions(assigned); })
         .catch((error: unknown) => setNotice({ kind: "error", text: messageOf(error) }));
     }
-    if ((page === "administration" && adminPage === "audit") || page === "dashboard") {
-      listAudit(page === "dashboard" ? 6 : 100, 0).then(setAudit)
+    if (page === "dashboard") {
+      listAudit(6, 0).then(setAudit)
         .catch((error: unknown) => setNotice({ kind: "error", text: messageOf(error) }));
     }
   }, [gate, page, adminPage, selectedRole]);
@@ -247,6 +250,9 @@ export function Shell({ appVersion }: { appVersion: string }) {
     }
   }
 
+  const clearNotice = () => setNotice(null);
+  const notifySuccess = (text: string) => setNotice({ kind: "success", text });
+
   if (gate === "loading") return <main className="gate"><div className="brand-mark">BM</div><h1>Business Manager</h1><p>Preparing your local workspace…</p></main>;
   if (gate === "setup") return <AuthLayout title="Set up your business" subtitle="Create the owner account and initialise this computer's private workspace.">
     <form className="form-stack" onSubmit={handleSetup}>
@@ -275,7 +281,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
       <div className="business-chip"><span className="online-dot" />{profile?.name ?? "Local business"}<small>{profile?.currency ?? "TZS"} · Offline-first</small></div>
       <div className="nav-caption">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
-        {modules.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} aria-current={page === item.id ? "page" : undefined} onClick={() => setPage(item.id)}>
+        {modules.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} aria-current={page === item.id ? "page" : undefined} onClick={() => { setPage(item.id); setNotice(null); }}>
           <span className="nav-icon" aria-hidden="true">{moduleIcons[item.id]}</span><span>{item.name}</span>{page === item.id && <span className="nav-active" />}
         </button>)}
       </nav>
@@ -327,7 +333,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
 
             <section className="dashboard-panel activity-panel">
               <div className="dashboard-panel-head"><div><span className="section-eyebrow">WHAT'S HAPPENING</span><h3>Recent activity</h3></div><button className="dashboard-link" onClick={() => { setPage("administration"); setAdminPage("audit"); }}>View all <span>→</span></button></div>
-              {audit.length ? <div className="activity-feed">{audit.slice(0, 5).map((item, index) => <div className="activity-item" key={item.id}><span className={`activity-icon activity-tone-${index % 4}`}>{item.action.toLowerCase().includes("employee") ? "♙" : item.action.toLowerCase().includes("role") ? "◇" : "◷"}</span><span className="activity-copy"><strong>{item.action.replaceAll("_", " ")}</strong><small>{item.entityType}{item.reason ? ` · ${item.reason}` : ""}</small></span><time>{formatActivityTime(item.occurredAt)}</time></div>)}</div> : <div className="dashboard-empty"><span>◷</span><strong>No activity recorded yet</strong><p>Changes to employees and roles will appear here.</p></div>}
+              {audit.length ? <div className="activity-feed">{audit.slice(0, 5).map((item, index) => <div className="activity-item" key={item.id}><span className={`activity-icon activity-tone-${index % 4}`}>{item.action.toLowerCase().includes("employee") ? "♙" : item.action.toLowerCase().includes("role") ? "◇" : "◷"}</span><span className="activity-copy"><strong>{actionText(item.action)}</strong><small>{item.entityType.replaceAll("_", " ")}{item.reason ? ` · ${item.reason}` : ""}</small></span><time>{formatActivityTime(item.occurredAt)}</time></div>)}</div> : <div className="dashboard-empty"><span>◷</span><strong>No activity recorded yet</strong><p>Changes to staff, products, prices and stock will appear here.</p></div>}
             </section>
           </div>
 
@@ -376,17 +382,17 @@ export function Shell({ appVersion }: { appVersion: string }) {
           <div className="panel"><form className="inline-create" onSubmit={handleCreateRole}><Field label="Create a role"><input name="roleName" required maxLength={80} placeholder="e.g. Warehouse Supervisor" /></Field><button className="button primary">＋ Create role</button></form></div>
           <div className="role-layout"><div className="panel role-list"><div className="panel-heading"><div><h3>Business roles</h3><p>{roles.length} role profiles</p></div></div>{roles.map((role) => <button key={role.id} className={selectedRole === role.id ? "role-choice selected" : "role-choice"} onClick={() => setSelectedRole(role.id)}><span><strong>{role.name}</strong><small>{role.isSystem ? "Protected system role" : "Business role"}</small></span><span>{role.isSystem ? "●" : "›"}</span></button>)}</div>
             <div className="panel permission-panel"><div className="panel-heading"><div><h3>{roles.find((r) => r.id === selectedRole)?.name ?? "Select a role"}</h3><p>Choose which supported capabilities this role can use.</p></div><button className="button primary" disabled={!selectedRole || roles.find((r) => r.id === selectedRole)?.isSystem} onClick={() => void savePermissions()}>Save permissions</button></div>
-              {permissions.length ? <div className="permission-list">{permissions.map((permission) => <label key={permission.code} className="permission-row"><input type="checkbox" checked={selectedPermissions.includes(permission.code)} disabled={roles.find((r) => r.id === selectedRole)?.isSystem} onChange={(event) => setSelectedPermissions((old) => event.target.checked ? [...old, permission.code] : old.filter((code) => code !== permission.code))} /><span><strong>{permission.label}</strong><small>{permission.description}</small></span>{permission.sensitive && <em>Sensitive</em>}</label>)}</div> : <p className="empty-inline">Loading permission catalogue…</p>}
-              <p className="inline-note">The current backend catalogue covers employee, role and audit administration. Sales, inventory and purchasing permissions will appear when those operational modules are implemented. No placeholder permissions are saved.</p>
+              {permissions.length ? permissionGroups.map((group) => {
+                const rows = permissions.filter((permission) => groupOf(permission.code) === group);
+                return rows.length > 0 && <section key={group} className="permission-group"><h4>{group}</h4><div className="permission-list">{rows.map((permission) => <label key={permission.code} className="permission-row"><input type="checkbox" checked={selectedPermissions.includes(permission.code)} disabled={roles.find((r) => r.id === selectedRole)?.isSystem} onChange={(event) => setSelectedPermissions((old) => event.target.checked ? [...old, permission.code] : old.filter((code) => code !== permission.code))} /><span><strong>{permission.label}</strong><small>{permission.description}</small></span>{permission.sensitive && <em>Sensitive</em>}</label>)}</div></section>;
+              }) : <p className="empty-inline">Loading permission catalogue…</p>}
+              <p className="inline-note">Staff roles start with suggested permissions you can change. The owner always has every permission. They take effect for staff once employee sign-in is available; sales, purchasing and cash permissions arrive with those modules.</p>
             </div>
           </div>
         </section>}
-        {page === "administration" && adminPage === "audit" && <section className="page-stack"><PageIntro title="Audit history" subtitle="Read-only history of employee and role administration changes." />
-          <div className="panel"><div className="panel-heading"><div><h3>Recent activity</h3><p>Latest 100 records · newest first</p></div><span className="status-tag">Read only</span></div>
-            {audit.length ? <div className="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>{audit.map((item) => <tr key={item.id}><td>{item.occurredAt}</td><td>{item.actorUserId.slice(0, 8)}</td><td>{item.action}</td><td>{item.entityType} {item.entityId?.slice(0, 8) ?? ""}</td><td>{item.reason || "—"}</td></tr>)}</tbody></table></div> : <Empty title="No audit events yet" text="Changes made through employee and role administration will appear here." />}
-          </div>
-        </section>}
-        {page !== "dashboard" && page !== "administration" && <section className="page-stack"><PageIntro title={activeModule.name} subtitle={activeModule.areas} /><div className="panel"><Empty title="This workspace is being built" text="The navigation is in place. This module will be connected as its milestone is implemented." /></div></section>}
+        {((page === "administration" && adminPage === "audit") || page === "reports") && <AuditPanel />}
+        {page === "inventory" && <InventoryModule notify={notifySuccess} onNavigate={clearNotice} />}
+        {(page === "sales" || page === "purchasing" || page === "cash") && <section className="page-stack"><PageIntro title={activeModule.name} subtitle={activeModule.areas} /><div className="panel"><Empty title="This workspace is being built" text="The navigation is in place. This module will be connected as its milestone is implemented." /></div></section>}
         {page === "administration" && adminPage === "profile" && <section className="page-stack"><PageIntro title="Business profile" subtitle="Manage the identity details used by this local workspace." />
           {profile && <div className="panel profile-panel"><form className="form-stack" onSubmit={handleProfile}><Field label="Business name"><input name="name" required maxLength={160} defaultValue={profile.name} /></Field><Field label="Currency"><input value={profile.currency} readOnly /></Field><Field label="Time zone"><input name="timeZone" required defaultValue={profile.timeZone} /></Field><Field label="Locale"><input name="locale" required defaultValue={profile.locale} /></Field><div className="form-actions"><button className="button primary">Save profile</button></div></form></div>}
         </section>}
@@ -394,6 +400,14 @@ export function Shell({ appVersion }: { appVersion: string }) {
       <footer className="workspace-footer"><span>Business Manager · Local workspace</span><span>{loading ? "Working…" : "All changes saved locally"} </span></footer>
     </section>
   </div>;
+}
+
+const permissionGroups = ["Products & categories", "Prices", "Branches & locations", "Stock", "Administration"] as const;
+function groupOf(code: string): (typeof permissionGroups)[number] {
+  if (code.startsWith("product.") || code.startsWith("category.")) return "Products & categories";
+  if (code.startsWith("price.")) return "Prices";
+  if (code.startsWith("warehouse.") || code.startsWith("branch.")) return "Branches & locations";
+  return code.startsWith("stock.") ? "Stock" : "Administration";
 }
 
 function formatActivityTime(value: string): string {
@@ -404,16 +418,5 @@ function formatActivityTime(value: string): string {
 function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><div className="brand-mark">BM</div><span>BUSINESS MANAGER</span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}<div className="auth-foot"><span className="online-dot" /> Private local workspace · Offline-first</div></div></main>;
 }
-function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="field"><span>{label}</span>{children}</label>; }
 function Notice({ notice }: { notice: { kind: "success" | "error"; text: string } | null }) { return notice ? <div className={`auth-notice ${notice.kind}`}>{notice.text}</div> : null; }
-function PageIntro({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) { return <div className="page-intro"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>; }
-function Status({ value }: { value: string }) { return <span className={value === "active" ? "status active-status" : "status inactive-status"}>{value === "active" ? "Active" : "Inactive"}</span>; }
-function Empty({ title, text, action, onAction }: { title: string; text: string; action?: string; onAction?: () => void }) { return <div className="empty-state"><span>◇</span><strong>{title}</strong><p>{text}</p>{action && onAction && <button className="button secondary" onClick={onAction}>{action}</button>}</div>; }
 function optional(value: FormDataEntryValue | null): string | null { const text = String(value ?? "").trim(); return text || null; }
-function messageOf(error: unknown): string {
-  const raw = typeof error === "string" ? error : error instanceof Error ? error.message : "The operation could not be completed.";
-  if (raw.includes("permission denied")) return "Your account does not have permission to perform this action.";
-  if (raw.includes("invalid credentials")) return "Username or password is incorrect.";
-  if (raw.includes("already registered")) return "A business is already registered on this computer.";
-  return raw.replace(/^Error: /, "");
-}
