@@ -308,7 +308,7 @@ fn make(
     automatic: bool,
 ) -> Result<BackupFile> {
     let plan = plan(db, user_id, business_id, automatic)?;
-    let work = data_dir.join("work");
+    let work = data_dir.join(crate::WORK);
     fs::create_dir_all(&work)?;
     let copy = work.join(format!("backup-{}.db", plan.id));
     let target = plan.folder.join(&plan.file_name);

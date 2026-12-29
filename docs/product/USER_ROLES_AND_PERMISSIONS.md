@@ -44,6 +44,17 @@ Suggested explicit actions:
 
 **Milestone 6 implementation note.** Implemented for customers, sales, payments, returns and refunds. `return.approve` and `credit_note.issue` are not used yet. Default grants are in [Milestone 6](MILESTONE_6_SALES_BACKEND.md#4-permissions).
 
+**Milestones 7 to 10 implementation note (proposed).** These codes were added beyond the list above and need the owner's approval, together with their default grants:
+
+| Area | Added codes | Granted by default to |
+|---|---|---|
+| Suppliers | `supplier.view`, `cost.view`, `goods_receipt.reverse`, `supplier_invoice.record`, `supplier_invoice.reverse`, `supplier_payment.reverse`, `supplier_return.create` | Store Manager: view, manage, costs, prepare orders, receive, record invoices, send back. Inventory Clerk: view, receive |
+| Cash | `cash.view`, `cash.account.manage`, `cash.opening`, `cash.transfer`, `cash.owner`, `cash.reverse` | Store Manager: view, transfer, open, close, reconcile. Cashier: open, close |
+| Expenses | `expense.view` | Store Manager: view, request. Cashier: request |
+| Sync | – (`device.view`, `sync.resolve` were listed) | Store Manager: `device.view` |
+
+Approving orders, expenses and cash differences, paying suppliers, every reversal, `report.export` and `sync.resolve` are granted to nobody but the owner by default. Backup, restore, recovery code, key change, full export, licence, and connecting or cutting off computers are always owner only and are not permissions.
+
 ## 5. Separation of duties
 Where configured, separate creation from approval for stock adjustments, refunds/credit notes, expenses, high-value purchases, supplier payments and cash variance adjustments. A user should not approve their own high-risk event unless the owner explicitly accepts that policy. Overrides are audited.
 

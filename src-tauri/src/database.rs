@@ -10,7 +10,7 @@ use bm_core::database::{
 use business_manager_db::{Database, DatabaseError as EngineError};
 use business_manager_identity::{IdentityError, Store};
 use business_manager_operations::OpsError;
-use business_manager_recovery::{finish_pending, Prepared};
+use business_manager_recovery::{finish_pending, remove_leftovers, Prepared};
 use rusqlite::ErrorCode;
 
 use crate::key::{self, KeyProtector};
@@ -151,6 +151,7 @@ impl LocalDatabase for EncryptedDatabase {
         // Known even if opening fails, so a backup can still be restored.
         let _ = self.data_dir.set(context.data_dir.clone());
         *slot = Some(self.open(&context.data_dir)?);
+        remove_leftovers(&context.data_dir);
         Ok(())
     }
 

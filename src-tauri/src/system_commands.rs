@@ -259,7 +259,7 @@ commands! {
     /// Shows what a backup holds before it replaces anything.
     inspect_backup(path: String, code: Hidden) -> Details => |host| {
         host.may_restore()?;
-        recovery::open_backup(Path::new(&path), &code.0, &host.data_dir()?.join("work")).map_err(recovery_error)
+        recovery::open_backup(Path::new(&path), &code.0, &host.data_dir()?.join(recovery::WORK)).map_err(recovery_error)
     };
     restore_backup(path: String, code: Hidden) -> RestoreReport => |host| {
         host.may_restore()?;

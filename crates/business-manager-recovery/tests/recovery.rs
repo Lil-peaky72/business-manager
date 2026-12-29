@@ -336,6 +336,26 @@ fn stopping_at_any_moment_leaves_the_old_or_the_new_records() {
     }
     prepared.commit().unwrap();
     assert_eq!(count(&start(s.data(), &PC)), 1);
+
+    // A restore that never reached its commit is cleared away at the next start.
+    let (abandoned, _) = prepare_restore(&file, &s.code, s.data(), &PC).unwrap();
+    drop(abandoned);
+    fs::create_dir_all(s.data().join(WORK)).unwrap();
+    let names = |data: &Path| -> Vec<String> {
+        fs::read_dir(data)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    fs::write(s.data().join("swap.json"), "{}").unwrap();
+    remove_leftovers(s.data());
+    assert!(names(s.data()).iter().any(|n| n.starts_with("new-")));
+    fs::remove_file(s.data().join("swap.json")).unwrap();
+    remove_leftovers(s.data());
+    let left = names(s.data());
+    assert!(!left.iter().any(|n| n.starts_with("new-") || n == WORK));
+    assert!(left.iter().any(|n| n.starts_with("replaced-")));
+    assert_eq!(count(&start(s.data(), &PC)), 1);
 }
 
 #[test]

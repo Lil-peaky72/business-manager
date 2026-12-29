@@ -1,6 +1,6 @@
 # Business Manager — Synchronization Architecture
 
-**Status:** Proposed for owner review.
+**Status:** Proposed for owner review. What is built, and where it differs, is in the [sync contract](SYNC_CONTRACT.md).
 
 ## 1. Four situations, kept distinct
 

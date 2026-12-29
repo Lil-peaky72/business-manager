@@ -28,7 +28,7 @@ pub use code::{NewCode, confirm_code, new_code, reset_owner_password};
 pub use container::{Details, Manifest, inspect, open_backup};
 pub use export::{ExportResult, export_everything};
 pub use restore::{RestoreReport, prepare_restore, prepare_rotation};
-pub use swap::{Prepared, finish_pending};
+pub use swap::{Prepared, WORK, finish_pending, remove_leftovers};
 
 pub const DATABASE_FILE: &str = "business.db";
 pub const KEY_FILE: &str = "database.key";

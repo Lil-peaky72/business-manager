@@ -1,6 +1,6 @@
 # Business Manager — Licensing Architecture
 
-**Status:** Proposed for owner review.
+**Status:** Proposed for owner review. What is built is in the [licensing contract](LICENSING_CONTRACT.md).
 
 ## 1. Authority
 

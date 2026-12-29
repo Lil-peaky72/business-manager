@@ -35,4 +35,4 @@ Password length, lockout steps and both timeouts are proposals.
 
 ## Not provided
 
-Owner recovery code (decision D-20 is open), password change and reset, employee sign-in, permissions, audit events.
+Employee sign-in and password change while signed in. The owner can reset a forgotten password with the recovery code; see [Backup and recovery](BACKUP_AND_RECOVERY.md).

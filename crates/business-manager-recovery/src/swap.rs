@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::{DATABASE_FILE, KEY_FILE, RecoveryError, Result, random_id};
 
 const MARKER: &str = "swap.json";
+/// Encrypted copies that exist only while a backup is made or checked.
+pub const WORK: &str = "work";
 
 /// A complete, checked pair waiting in its own folder.
 #[derive(Debug)]
@@ -86,6 +88,29 @@ impl Prepared {
     /// Throws the prepared copy away. The current files were never touched.
     pub fn discard(self) {
         let _ = fs::remove_dir_all(self.path());
+    }
+}
+
+/// Removes unfinished copies that a stopped backup or restore left behind. Call
+/// it when the program starts, after [`finish_pending`] and before any new work.
+pub fn remove_leftovers(data_dir: &Path) {
+    // A marker means the folder is still needed.
+    if data_dir.join(MARKER).exists() {
+        return;
+    }
+    let _ = fs::remove_dir_all(data_dir.join(WORK));
+    let Ok(entries) = fs::read_dir(data_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let unfinished = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("new-"))
+            .is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        if unfinished {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 

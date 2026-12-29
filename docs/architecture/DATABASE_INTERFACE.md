@@ -10,8 +10,10 @@
 The host obtains the random 32-byte database key from the platform key provider and opens the encrypted database:
 
 ```rust
-let database = business_manager_db::Database::open(database_path, &database_key)?;
+let database = business_manager_db::Database::open_keeping_copy(database_path, &database_key, copies_folder)?;
 ```
+
+If this version must change the structure of an existing database, a checked copy of it is written into `copies_folder` first. Without that copy nothing is changed.
 
 The host owns key generation, Windows DPAPI protection, recovery wrapping, account/device lifecycle and key rotation. The database crate does not persist the plaintext key.
 
@@ -30,6 +32,12 @@ database.transaction(|tx| {
 ```
 
 The transaction uses BEGIN IMMEDIATE. Returning an error rolls back the entire operation. Do not make network calls while the transaction is open. The caller may report local success only after this method returns successfully.
+
+When the computer is connected to a central service, the same transaction also writes one outbox event with the final state of every row it touched. No service has to do this itself, so none can forget it.
+
+## Replication
+
+`replicate(|tx| ...)` applies records that were already accepted elsewhere: from the central service, or this computer's own after a restore. Triggers are off, nothing is queued, and foreign keys are checked at the commit. Only the sync and recovery crates use it, after checking signatures.
 
 ## Read and diagnostics
 

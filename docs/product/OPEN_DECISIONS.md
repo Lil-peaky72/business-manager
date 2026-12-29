@@ -32,7 +32,10 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-24 | Pilot validation | Owner test, consenting pilot customer, structured interviews | Validate real wholesale workflows with consent | Open |
 | D-25 | Multiple PCs in one location without internet | Independent local databases, local-network host/server, or another coordination model; affects availability, stock visibility and recovery | Do not assume devices share data while disconnected; define the operating model before architecture | Open |
 | D-26 | Existing-business opening balances and migration | Manual entry, spreadsheet import, controlled opening events, or staged migration for customer debts, supplier debts, stock and cash | Preserve source, date, amount/quantity, approval and opening-event traceability; scope and import validation remain owner decisions | Open |
-| D-27 | Inventory costing method | Weighted average, FIFO or another reviewed method; affects stock value, cost of goods sold and gross margin | Do not publish cost-based valuation or margin as reliable until a method is approved | Open |
+| D-27 | Inventory costing method | Weighted average, FIFO or another reviewed method; affects stock value, cost of goods sold and gross margin | Do not publish cost-based valuation or margin as reliable until a method is approved. The backend shows a moving weighted average, labelled as an estimate | Open |
+| D-28 | Cash below zero | Refuse, warn or allow when a cash account would go below zero | Refused for cash, allowed for bank and mobile money | Open |
+| D-29 | Who hosts and administers the central service | Vendor, customer or a hosting company; whoever administers its database could read customers' records | Not deployed. Decide together with the rule that the vendor has no routine access | Open |
+| D-30 | Advance payments to suppliers | Allow money paid before an invoice, or refuse | Refused | Open |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.
