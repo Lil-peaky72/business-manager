@@ -61,7 +61,8 @@ export function Shell({ appVersion }: { appVersion: string }) {
       setProfile(business);
       setEmployees(staff);
       setRoles(roleRows);
-      if (!selectedRole && roleRows.length) setSelectedRole((roleRows.find((role) => !role.isSystem) ?? roleRows[0]).id);
+      const firstEditableRole = roleRows.find((role) => !role.isSystem) ?? roleRows.at(0);
+      if (!selectedRole && firstEditableRole) setSelectedRole(firstEditableRole.id);
     } catch (error) {
       setNotice({ kind: "error", text: messageOf(error) });
     } finally {
