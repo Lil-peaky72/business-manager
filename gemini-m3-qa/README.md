@@ -11,12 +11,12 @@ This is Gemini's independent QA workstream, isolated under `gemini-m3-qa/`. It d
 
 ## Run
 
-From this directory:
+From this directory (the Cargo manifest explicitly registers both integration-test files under `rust/tests/`):
 
 ```sh
-cargo fmt --check
-cargo test -- --nocapture
-npm install
+cargo fmt --manifest-path Cargo.toml
+cargo test --manifest-path Cargo.toml -- --nocapture
+npm install --no-audit --no-fund
 npm run typecheck
 npm test
 npm run build
