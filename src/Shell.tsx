@@ -254,7 +254,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
       <div className="nav-caption">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
         {modules.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} aria-current={page === item.id ? "page" : undefined} onClick={() => setPage(item.id)}>
-          <span className="nav-icon">{moduleIcons[item.id]}</span><span>{item.name}</span>{page === item.id && <span className="nav-active" />}
+          <span className="nav-icon" aria-hidden="true">{moduleIcons[item.id]}</span><span>{item.name}</span>{page === item.id && <span className="nav-active" />}
         </button>)}
       </nav>
       <div className="sidebar-bottom">
