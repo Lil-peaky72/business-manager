@@ -81,3 +81,17 @@ fn a_damaged_key_file_is_reported_as_key_unavailable() {
     );
     assert!(!dir.path().join(DATABASE_FILE).exists());
 }
+
+#[test]
+fn refuses_to_recreate_a_missing_database_when_the_protected_key_remains() {
+    let (dir, context) = context();
+    open(&context).unwrap();
+    fs::remove_file(dir.path().join(DATABASE_FILE)).unwrap();
+
+    assert_eq!(
+        open(&context).unwrap_err().code,
+        DatabaseErrorCode::KeyUnavailable
+    );
+    assert!(dir.path().join(KEY_FILE).exists());
+    assert!(!dir.path().join(DATABASE_FILE).exists());
+}
