@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { modules, type ModuleId } from "./navigation";
 import {
   businessRegistered, businessProfile, createEmployee, createRole, currentSession,
   listAudit, listEmployees, listPermissions, listRoles, login, logout, registerBusiness,
@@ -8,21 +9,17 @@ import {
 } from "./commands";
 
 type Gate = "loading" | "setup" | "login" | "ready";
-type Page = "dashboard" | "employees" | "roles" | "audit" | "profile";
-
-const navigation: { id: Page; label: string; icon: string }[] = [
-  { id: "dashboard", label: "Overview", icon: "⌂" },
-  { id: "employees", label: "Employees", icon: "♙" },
-  { id: "roles", label: "Roles & permissions", icon: "◇" },
-  { id: "audit", label: "Audit history", icon: "◷" },
-  { id: "profile", label: "Business profile", icon: "▤" },
-];
+type AdminPage = "employees" | "roles" | "audit" | "profile";
+type Page = ModuleId;
+const moduleIcons: Record<ModuleId, string> = { dashboard: "⌂", administration: "⚙", inventory: "▦", sales: "↗", purchasing: "▤", cash: "◉", reports: "◷" };
 
 export function Shell({ appVersion }: { appVersion: string }) {
   const [gate, setGate] = useState<Gate>("loading");
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [profile, setProfile] = useState<BusinessProfile | null>(null);
   const [page, setPage] = useState<Page>("dashboard");
+  const [adminPage, setAdminPage] = useState<AdminPage>("employees");
+  const activeModule = modules.find((item) => item.id === page) ?? modules[0];
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
@@ -78,16 +75,16 @@ export function Shell({ appVersion }: { appVersion: string }) {
 
   useEffect(() => {
     if (gate !== "ready") return;
-    if (page === "roles") {
+    if (page === "administration" && adminPage === "roles") {
       Promise.all([listPermissions(), selectedRole ? rolePermissions(selectedRole) : Promise.resolve([])])
         .then(([catalog, assigned]) => { setPermissions(catalog); setSelectedPermissions(assigned); })
         .catch((error: unknown) => setNotice({ kind: "error", text: messageOf(error) }));
     }
-    if (page === "audit") {
+    if (page === "administration" && adminPage === "audit") {
       listAudit(100, 0).then(setAudit)
         .catch((error: unknown) => setNotice({ kind: "error", text: messageOf(error) }));
     }
-  }, [gate, page, selectedRole]);
+  }, [gate, page, adminPage, selectedRole]);
 
   const filteredEmployees = useMemo(() => {
     const q = employeeSearch.trim().toLowerCase();
@@ -256,8 +253,8 @@ export function Shell({ appVersion }: { appVersion: string }) {
       <div className="business-chip"><span className="online-dot" />{profile?.name ?? "Local business"}<small>{profile?.currency ?? "TZS"} · Offline-first</small></div>
       <div className="nav-caption">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
-        {navigation.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} onClick={() => setPage(item.id)}>
-          <span className="nav-icon">{item.icon}</span><span>{item.label}</span>{page === item.id && <span className="nav-active" />}
+        {modules.map((item) => <button key={item.id} className={page === item.id ? "active" : ""} onClick={() => setPage(item.id)}>
+          <span className="nav-icon">{moduleIcons[item.id]}</span><span>{item.name}</span>{page === item.id && <span className="nav-active" />}
         </button>)}
       </nav>
       <div className="sidebar-bottom">
@@ -269,10 +266,11 @@ export function Shell({ appVersion }: { appVersion: string }) {
     </aside>
     <section className="workspace">
       <header className="topbar">
-        <div><span className="eyebrow">BUSINESS WORKSPACE</span><h1>{navigation.find((item) => item.id === page)?.label}</h1></div>
+        <div><span className="eyebrow">BUSINESS WORKSPACE</span><h1>{activeModule.name}</h1></div>
         <div className="topbar-right"><span className="local-pill"><span className="online-dot" />Local database ready</span><span className="date-label">This computer</span></div>
       </header>
       {notice && <div className={`notice-bar ${notice.kind}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div>}
+      {page === "administration" && <div className="admin-tabs">{([["employees","Employees"],["roles","Roles & permissions"],["audit","Audit history"],["profile","Business profile"]] as [AdminPage,string][]).map(([id,label]) => <button key={id} className={adminPage === id ? "selected" : ""} onClick={() => setAdminPage(id)}>{label}</button>)}</div>}
       <main className="page-content">
         {page === "dashboard" && <section className="page-stack">
           <div className="welcome-row"><div><h2>Good to see you, {session?.displayName?.split(" ")[0] ?? "Owner"}.</h2><p>Your business workspace is ready. Your day-to-day records stay on this computer.</p></div><span className="status-tag"><span className="online-dot" />Offline mode active</span></div>
@@ -284,17 +282,17 @@ export function Shell({ appVersion }: { appVersion: string }) {
           </div>
           <div className="panel-grid">
             <div className="panel"><div className="panel-heading"><div><h3>Quick actions</h3><p>Common administration tasks</p></div></div>
-              <div className="quick-actions"><button onClick={() => { setPage("employees"); setShowEmployeeForm(true); }}><b>＋</b><span><strong>Add employee</strong><small>Register a staff member</small></span></button><button onClick={() => setPage("roles")}><b>◇</b><span><strong>Manage roles</strong><small>Review access permissions</small></span></button><button onClick={() => setPage("audit")}><b>◷</b><span><strong>View audit history</strong><small>Review recent changes</small></span></button></div>
+              <div className="quick-actions"><button onClick={() => { setPage("administration"); setAdminPage("employees"); setShowEmployeeForm(true); }}><b>＋</b><span><strong>Add employee</strong><small>Register a staff member</small></span></button><button onClick={() => setPage("administration"); setAdminPage("roles")}><b>◇</b><span><strong>Manage roles</strong><small>Review access permissions</small></span></button><button onClick={() => setPage("administration"); setAdminPage("audit")}><b>◷</b><span><strong>View audit history</strong><small>Review recent changes</small></span></button></div>
             </div>
             <div className="panel"><div className="panel-heading"><div><h3>Workspace status</h3><p>Local operating environment</p></div><span className="status-tag">Ready</span></div>
               <div className="status-list"><div><span>Encrypted local database</span><strong className="good">Ready</strong></div><div><span>Internet connection</span><strong>Not required</strong></div><div><span>Signed in as</span><strong>{session?.displayName}</strong></div></div>
             </div>
           </div>
-          <div className="panel"><div className="panel-heading"><div><h3>Recent employees</h3><p>Latest staff records</p></div><button className="text-button" onClick={() => setPage("employees")}>View directory →</button></div>
+          <div className="panel"><div className="panel-heading"><div><h3>Recent employees</h3><p>Latest staff records</p></div><button className="text-button" onClick={() => setPage("administration"); setAdminPage("employees")}>View directory →</button></div>
             {employees.length ? <div className="compact-list">{employees.slice(0, 5).map((e) => <div key={e.id}><div className="mini-avatar">{e.full_name.slice(0,1).toUpperCase()}</div><span><strong>{e.full_name}</strong><small>{e.job_title || "Position not set"}</small></span><Status value={e.status} /></div>)}</div> : <Empty title="No employees yet" text="Add your first staff member to start building your team." action="Add employee" onAction={() => { setPage("employees"); setShowEmployeeForm(true); }} />}
           </div>
         </section>}
-        {page === "employees" && <section className="page-stack">
+        {page === "administration" && adminPage === "employees" && <section className="page-stack">
           <PageIntro title="Employee directory" subtitle="Maintain staff details and employment status on this computer." action={<button className="button primary" onClick={() => setShowEmployeeForm((v) => !v)}>＋ Add employee</button>} />
           {showEmployeeForm && <div className="panel"><div className="panel-heading"><div><h3>New employee</h3><p>Enter the employee's details and position.</p></div><button className="icon-button" onClick={() => setShowEmployeeForm(false)}>×</button></div>
             <form className="employee-form" onSubmit={handleCreateEmployee}>
@@ -311,7 +309,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
           </div>
           <p className="inline-note">Employee positions include Seller, Cashier, Store Manager and Inventory Clerk. Account sign-in and linking permissions to individual staff are handled in a later identity extension; this screen does not pretend to create staff login accounts.</p>
         </section>}
-        {page === "roles" && <section className="page-stack">
+        {page === "administration" && adminPage === "roles" && <section className="page-stack">
           <PageIntro title="Roles & permissions" subtitle="Create role profiles and manage the permissions currently supported by the local backend." />
           <div className="panel"><form className="inline-create" onSubmit={handleCreateRole}><Field label="Create a role"><input name="roleName" required maxLength={80} placeholder="e.g. Warehouse Supervisor" /></Field><button className="button primary">＋ Create role</button></form></div>
           <div className="role-layout"><div className="panel role-list"><div className="panel-heading"><div><h3>Business roles</h3><p>{roles.length} role profiles</p></div></div>{roles.map((role) => <button key={role.id} className={selectedRole === role.id ? "role-choice selected" : "role-choice"} onClick={() => setSelectedRole(role.id)}><span><strong>{role.name}</strong><small>{role.isSystem ? "Protected system role" : "Business role"}</small></span><span>{role.isSystem ? "●" : "›"}</span></button>)}</div>
@@ -321,12 +319,13 @@ export function Shell({ appVersion }: { appVersion: string }) {
             </div>
           </div>
         </section>}
-        {page === "audit" && <section className="page-stack"><PageIntro title="Audit history" subtitle="Read-only history of employee and role administration changes." />
+        {page === "administration" && adminPage === "audit" && <section className="page-stack"><PageIntro title="Audit history" subtitle="Read-only history of employee and role administration changes." />
           <div className="panel"><div className="panel-heading"><div><h3>Recent activity</h3><p>Latest 100 records · newest first</p></div><span className="status-tag">Read only</span></div>
             {audit.length ? <div className="table-wrap"><table><thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>{audit.map((item) => <tr key={item.id}><td>{item.occurredAt}</td><td>{item.actorUserId.slice(0, 8)}</td><td>{item.action}</td><td>{item.entityType} {item.entityId?.slice(0, 8) ?? ""}</td><td>{item.reason || "—"}</td></tr>)}</tbody></table></div> : <Empty title="No audit events yet" text="Changes made through employee and role administration will appear here." />}
           </div>
         </section>}
-        {page === "profile" && <section className="page-stack"><PageIntro title="Business profile" subtitle="Manage the identity details used by this local workspace." />
+        {page !== "dashboard" && page !== "administration" && <section className="page-stack"><PageIntro title={activeModule.name} subtitle={activeModule.areas} /><div className="panel"><Empty title="This workspace is being built" text="The navigation is in place. This module will be connected as its milestone is implemented." /></div></section>}
+        {page === "administration" && adminPage === "profile" && <section className="page-stack"><PageIntro title="Business profile" subtitle="Manage the identity details used by this local workspace." />
           {profile && <div className="panel profile-panel"><form className="form-stack" onSubmit={handleProfile}><Field label="Business name"><input name="name" required maxLength={160} defaultValue={profile.name} /></Field><Field label="Currency"><input value={profile.currency} readOnly /></Field><Field label="Time zone"><input name="timeZone" required defaultValue={profile.timeZone} /></Field><Field label="Locale"><input name="locale" required defaultValue={profile.locale} /></Field><div className="form-actions"><button className="button primary">Save profile</button></div></form></div>}
         </section>}
       </main>
