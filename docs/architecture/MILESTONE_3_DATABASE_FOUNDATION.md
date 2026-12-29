@@ -52,7 +52,7 @@ The database transaction API accepts caller-defined error types, so domain error
 - Domain posting services and business screens.
 - Power-loss testing, WAL stress tests and full independent security assessment.
 - A clean-machine installation test of the actual NSIS installer and code signing.
-- User-accessible third-party licence notices for SQLCipher Community Edition and vendored OpenSSL in the distributed installer.
+- The Windows bundle must pass CI verification that the newly configured SQLCipher/OpenSSL licence resources are present; a broader transitive-dependency notice audit remains.
 
 ## 7. Verification evidence
 
