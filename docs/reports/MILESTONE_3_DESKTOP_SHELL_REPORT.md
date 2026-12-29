@@ -1,52 +1,64 @@
 # Milestone 3 — Desktop shell implementation report
 
-**Author:** Claude, desktop workstream. **Branch:** `feat/milestone-3-desktop-shell`. Not merged or deployed.
-**Database input:** `feat/milestone-3-database-foundation` at `ca5d833`, merged into this branch unchanged.
+**Status:** Implemented and owner-smoke-tested; PR #2 remains draft, open and unmerged. Not deployed.
+**Branch:** `feat/milestone-3-desktop-shell`.
+**Current integration base:** main at the database-hardening merge; the desktop branch also contains the PR #4 hardening changes.
 
-## What was built
+## What is implemented
 
-- Tauri 2 application with React and strict TypeScript; NSIS installer configuration with offline WebView2.
-- Shell with the seven navigation groups, plus starting, failure and retry states. Modules are placeholders.
-- One typed command, `app_startup`. The webview receives no key, path, connection or SQL.
-- `bm-core`: startup sequence behind a small `LocalDatabase` port.
-- `src-tauri/src/database.rs`: adapter from the port to `business_manager_db::Database`, held behind a mutex.
-- `src-tauri/src/key.rs`: host key provider. Random 32-byte key, wrapped with Windows DPAPI (current user), written durably before the database is created. An existing database never gets a new key. No plaintext fallback on any platform.
-- `.gitattributes` keeps `*.sql` as LF, because the migration checksum is computed over the file bytes.
-- Single-instance plugin, so two processes do not open one database. Strict content security policy.
+- Tauri 2 desktop application with React and strict TypeScript.
+- Seven approved navigation groups with startup, failure and retry states. Business modules remain placeholders; this milestone is the desktop/database foundation, not the business workflows.
+- One typed Tauri command, `app_startup`. The webview does not receive the key, database path, connection or SQL capability.
+- Rust `bm-core` startup sequence behind a `LocalDatabase` port and a mutex-guarded adapter to `business-manager-db`.
+- Random 32-byte database key, protected for the current Windows user with DPAPI. The protected key is durably written before database creation. There is no plaintext fallback.
+- Refusal to silently create a replacement database when the protected key exists but the database file is missing; refusal to create a replacement key when the database exists but its key is missing.
+- `.gitattributes` preserves LF bytes for SQL migrations so checksums remain stable on Windows.
+- Single-instance plugin and restrictive Tauri content security policy.
 
-## Dependencies added
+## Database integration status
 
-React, `@tauri-apps/api` and Tauri (required stack); Vite, Vitest, Testing Library, jsdom (build and tests); `tauri-plugin-log`, `tauri-plugin-single-instance`; `getrandom` (key generation), `zeroize` (wipe key material), `windows-sys` (DPAPI); `rusqlite` without features (to read error codes); `tempfile` (tests). No paid services.
+The original report described an earlier database input. The current desktop branch includes the subsequent database hardening work.
 
-## Verification (Linux)
+- Transaction closures support caller-defined error types, with rollback on operation or commit failure.
+- Migration checksum mismatch maps to `migration_failed`.
+- A schema newer than the application maps to `unsupported_schema`.
+- SQLite busy/locked and WAL checkpoint contention map to `locked`.
+- DPAPI/key-file failures map to `key_unavailable`.
+- A wrong database key and a damaged encrypted database cannot be reliably distinguished by the current SQLCipher/SQLite error surface; both map to the generic `open_failed` code. The UI now gives conservative advice: do not delete or replace either file and contact support.
 
-- `npm run typecheck`, `npm run build`: pass.
-- `npm test`: 6 passed.
-- `cargo test --manifest-path src-tauri/Cargo.toml --workspace`: 10 passed.
-- `cargo clippy` on the shell crates with `-D warnings`: pass.
-- `cargo test --all-targets` on the database crate at `ca5d833`: 6 passed.
-- Release build, launched with networking disabled: shows the expected `key_unavailable` failure and creates no files.
+## Verification evidence
 
-Windows results come from the `desktop` GitHub Actions workflow for this branch. DPAPI code cannot be compiled or tested on Linux.
+### GitHub Actions
 
-## Findings for the database workstream (crate not modified)
+Windows desktop workflow run #11 (`52452424827`) completed successfully on the PR head previously at `9794da97df609cf4e6558926478f5cb78ea646cb`.
 
-1. Its CI fails at `cargo fmt --check` on both platforms, so tests and Clippy never ran there.
-2. Without `*.sql text eol=lf`, a Windows checkout could change the migration checksum. This branch adds the rule.
-3. `transaction` accepts only `rusqlite::Error`, so domain services cannot roll back with their own typed errors.
-4. A wrong key and a damaged file both surface as a generic SQLite error, as does a failed migration. The shell reports these as `open_failed`; typed variants would give better advice.
+Passed steps:
+- `npm ci`
+- `npm run typecheck`
+- `npm test`
+- `npm run build`
+- Rust workspace tests with `--locked`
+- Tauri release build and NSIS bundle creation
+- Launch/reopen check: launches the release executable twice, verifies the database and key files remain present, checks startup logs, and confirms the protected key does not change
+- Installer artifact upload
 
-## Known limitations
+This workflow builds the NSIS installer but its launch check runs the release executable directly; it does not itself install the NSIS package.
 
-- No recovery key: a lost Windows profile means an unreadable database. Needed before real data is stored.
-- No backup, restore or key rotation. A second migration needs a verified backup first.
-- If `business.db` is deleted while `database.key` remains, an empty database is created without warning.
-- The installer is unsigned and has not been installed by a person on a Windows PC.
-- The ready state has not been visually checked in the native window.
-- SQLCipher and OpenSSL licence notices still need to ship with the installer.
+### Owner-observed Windows smoke test
 
-## Integration checks for the owner of integration
+The owner downloaded and launched the Windows build, confirmed the dashboard and navigation rendered, confirmed the local database reached its ready state, and closed/reopened the application successfully. This is a practical smoke test, not a full security assessment or proof of every module.
 
-- Confirm the key provider matches the intended key lifecycle.
-- Decide whether to fix findings 1, 3 and 4 in the crate.
-- Install the CI artifact on a clean, offline Windows 10/11 PC.
+## Remaining limitations and release gates
+
+1. **Recovery:** DPAPI protection is scoped to the current Windows user. Loss of the Windows profile can make the database unreadable. A tested recovery mechanism is required before real customer data is stored.
+2. **Backup/restore:** No supported backup/restore workflow or restore drill exists. Do not copy a live database file as a backup; WAL must be handled safely.
+3. **Key rotation:** Not implemented. Plan it with verified backup and recovery.
+4. **Installer validation:** The NSIS bundle is unsigned. CI builds it, but a clean Windows installation/uninstallation test of the actual installer is not evidenced by the workflow.
+5. **Third-party notices:** The distributed build uses SQLCipher Community Edition and vendored OpenSSL. Their required copyright/license notices, plus applicable dependency notices, must be included in a user-accessible location and in the distribution before release. SQLCipher's official licensing requirements are documented at https://www.zetetic.net/sqlcipher/license/; OpenSSL 4.x uses Apache License 2.0.
+6. **Stress/security validation:** No power-loss/WAL stress test, recovery drill or full independent security assessment is claimed here.
+
+## Scope boundary
+
+This milestone supplies the Windows desktop shell and encrypted local database foundation. Navigation screens are placeholders. Business setup, employee permissions, inventory, sales, purchasing, cash and reporting workflows remain in their later milestones.
+
+No production readiness, pilot readiness or deployment is claimed.
