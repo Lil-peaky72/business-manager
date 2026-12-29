@@ -2,8 +2,10 @@
 //! The protector is a test double; DPAPI has its own test on Windows.
 
 use std::fs;
+use std::sync::Arc;
 
 use bm_core::database::*;
+use business_manager_identity::{Identity, IdentityError, Registration};
 use business_manager_lib::database::{EncryptedDatabase, DATABASE_FILE, KEY_FILE};
 use business_manager_lib::key::KeyProtector;
 use zeroize::Zeroizing;
@@ -39,11 +41,11 @@ fn open(context: &DatabaseContext) -> Result<DatabaseInfo, DatabaseError> {
 #[test]
 fn creates_an_encrypted_database_and_reopens_it_with_the_same_key() {
     let (dir, context) = context();
-    assert_eq!(open(&context).unwrap().schema_version, 1);
+    assert_eq!(open(&context).unwrap().schema_version, 2);
     let key = fs::read(dir.path().join(KEY_FILE)).unwrap();
     let header = fs::read(dir.path().join(DATABASE_FILE)).unwrap();
     assert!(!header.starts_with(b"SQLite format 3"));
-    assert_eq!(open(&context).unwrap().schema_version, 1);
+    assert_eq!(open(&context).unwrap().schema_version, 2);
     assert_eq!(fs::read(dir.path().join(KEY_FILE)).unwrap(), key);
 }
 
@@ -94,4 +96,25 @@ fn refuses_to_recreate_a_missing_database_when_the_protected_key_remains() {
     );
     assert!(dir.path().join(KEY_FILE).exists());
     assert!(!dir.path().join(DATABASE_FILE).exists());
+}
+
+#[test]
+fn identity_works_through_the_startup_adapter_once_it_is_open() {
+    let (_dir, context) = context();
+    let database = Arc::new(adapter());
+    let identity = Identity::new(database.clone()).unwrap();
+    assert_eq!(identity.is_registered(), Err(IdentityError::Unavailable));
+    database.initialize(&context).unwrap();
+    identity
+        .register(Registration {
+            business_name: "Test Traders".into(),
+            owner_name: "Test Owner".into(),
+            login: "owner".into(),
+            password: "correct horse battery".to_owned().into(),
+        })
+        .unwrap();
+    identity
+        .login("owner", "correct horse battery".to_owned().into())
+        .unwrap();
+    identity.logout();
 }

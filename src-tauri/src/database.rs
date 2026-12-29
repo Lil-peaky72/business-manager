@@ -7,6 +7,7 @@ use bm_core::database::{
     DatabaseContext, DatabaseError, DatabaseErrorCode, DatabaseInfo, LocalDatabase,
 };
 use business_manager_db::{Database, DatabaseError as EngineError};
+use business_manager_identity::{IdentityError, Store};
 use rusqlite::ErrorCode;
 
 use crate::key::{self, KeyProtector};
@@ -30,6 +31,15 @@ impl EncryptedDatabase {
 
     fn lock(&self) -> MutexGuard<'_, Option<Database>> {
         self.database.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Store for EncryptedDatabase {
+    fn with_database<T>(
+        &self,
+        operation: impl FnOnce(&mut Database) -> Result<T, IdentityError>,
+    ) -> Result<T, IdentityError> {
+        operation(self.lock().as_mut().ok_or(IdentityError::Unavailable)?)
     }
 }
 

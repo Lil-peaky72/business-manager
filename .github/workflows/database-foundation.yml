@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - feat/milestone-3-database-foundation
+      - feat/milestone-4-a1-identity
   pull_request:
     paths:
       - "crates/business-manager-db/**"
+      - "crates/business-manager-identity/**"
+      - "src-tauri/crates/bm-core/**"
       - ".github/workflows/database-foundation.yml"
 
 jobs:
@@ -28,3 +31,9 @@ jobs:
         run: cargo test --manifest-path crates/business-manager-db/Cargo.toml --all-targets
       - name: Clippy
         run: cargo clippy --manifest-path crates/business-manager-db/Cargo.toml --all-targets -- -D warnings
+      - name: Identity format
+        run: cargo fmt --manifest-path crates/business-manager-identity/Cargo.toml -p business-manager-identity -- --check
+      - name: Identity tests
+        run: cargo test --manifest-path crates/business-manager-identity/Cargo.toml --all-targets
+      - name: Identity Clippy
+        run: cargo clippy --manifest-path crates/business-manager-identity/Cargo.toml --all-targets -- -D warnings
