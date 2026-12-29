@@ -107,14 +107,16 @@ pub struct Employee {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Role {
     pub id: String,
     pub name: String,
     pub is_system: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Permission {
     pub code: String,
     pub label: String,
@@ -122,7 +124,8 @@ pub struct Permission {
     pub sensitive: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AuditRecord {
     pub id: String,
     pub actor_user_id: String,
