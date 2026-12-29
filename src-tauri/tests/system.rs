@@ -175,11 +175,14 @@ fn a_business_survives_its_computer() {
     // The disk is damaged. The program cannot open the records, but restores.
     app.call("logout", json!({})).unwrap();
     drop(app);
-    let database = pc.path().join(DATABASE_FILE);
-    let mut bytes = fs::read(&database).unwrap();
+    // In its own folder: the test window above keeps the first file open for as
+    // long as this process lives, and Windows does not move open files.
+    let first = pc;
+    let pc = tempfile::tempdir().unwrap();
+    fs::copy(first.path().join(KEY_FILE), pc.path().join(KEY_FILE)).unwrap();
+    let mut bytes = fs::read(first.path().join(DATABASE_FILE)).unwrap();
     bytes[..8192].fill(0x5a);
-    fs::write(&database, &bytes).unwrap();
-    let _ = fs::remove_file(pc.path().join("business.db-wal"));
+    fs::write(pc.path().join(DATABASE_FILE), &bytes).unwrap();
     let app = start(pc.path());
     assert!(!app.started);
     assert_eq!(
