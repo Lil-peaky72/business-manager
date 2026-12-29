@@ -7,6 +7,14 @@ description = "Independent QA adapters for Business Manager milestone 3"
 [lib]
 path = "rust/src/lib.rs"
 
+[[test]]
+name = "db_reliability"
+path = "rust/tests/db_reliability.rs"
+
+[[test]]
+name = "startup_reliability"
+path = "rust/tests/startup_reliability.rs"
+
 [dependencies]
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 sha2 = "0.10"
