@@ -1,0 +1,39 @@
+name: Database Recovery QA
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  frontend-and-security:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gemini-recovery-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: gemini-recovery-qa/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  rust-recovery-qa:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: gemini-recovery-qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+      - run: cargo test -- --nocapture

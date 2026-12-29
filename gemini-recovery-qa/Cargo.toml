@@ -1,0 +1,11 @@
+[package]
+name = "gemini-recovery-qa"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone SQLCipher database recovery, backup/restore, and startup failure QA toolkit"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
+sha2 = "0.10"
+tempfile = "3.13"
+thiserror = "1.0"
