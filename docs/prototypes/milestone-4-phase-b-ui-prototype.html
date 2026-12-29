@@ -1,0 +1,1586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Manager — Milestone 4 Phase B (Business Identity &amp; Administration)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bm-green: #134E3A;
+      --bm-green-dark: #0F3D2E;
+      --bm-green-hover: #1B664C;
+      --bm-gold: #C59B27;
+      --bm-gold-dark: #B5891E;
+      --bm-bg: #F4F6F5;
+      --bm-surface: #FFFFFF;
+      --bm-border: #E2E7E4;
+      --bm-text: #1E2924;
+      --bm-muted: #5A6B63;
+      --bm-success: #16865B;
+      --bm-danger: #D64545;
+      --bm-warning: #B7791F;
+      --bm-info: #1769AA;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--bm-bg);
+      color: var(--bm-text);
+      margin: 0;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle custom scrollbars for Windows desktop feel */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #CBD3CE;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #A9B5AE;
+    }
+
+    .nav-item {
+      border-left: 3px solid transparent;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+    .nav-item:hover {
+      background-color: var(--bm-green-hover);
+    }
+    .nav-item.active {
+      background-color: var(--bm-green-dark);
+      border-left-color: var(--bm-gold);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    .state-btn {
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    .state-btn.active {
+      background-color: var(--bm-green);
+      color: #FFFFFF;
+      border-color: var(--bm-green);
+    }
+
+    .card {
+      background-color: var(--bm-surface);
+      border: 1px solid var(--bm-border);
+      border-radius: 6px;
+      box-shadow: 0 1px 2px rgba(16, 24, 20, 0.04);
+    }
+
+    .btn-primary {
+      background-color: var(--bm-green);
+      color: #FFFFFF;
+      border: 1px solid var(--bm-green-dark);
+      border-radius: 4px;
+      font-weight: 500;
+      transition: background-color 0.12s ease;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--bm-green-hover);
+    }
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background-color: #FFFFFF;
+      color: var(--bm-text);
+      border: 1px solid #CFD6D2;
+      border-radius: 4px;
+      font-weight: 500;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background-color: #F4F6F5;
+      border-color: #B9C3BD;
+    }
+
+    .btn-danger {
+      background-color: #D64545;
+      color: #FFFFFF;
+      border: 1px solid #BA3535;
+      border-radius: 4px;
+      font-weight: 500;
+    }
+    .btn-danger:hover {
+      background-color: #C03A3A;
+    }
+
+    .input-field {
+      border: 1px solid #CFD6D2;
+      border-radius: 4px;
+      background-color: #FFFFFF;
+      color: var(--bm-text);
+      font-size: 0.875rem;
+      padding: 0.45rem 0.65rem;
+      outline: none;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .input-field:focus {
+      border-color: var(--bm-green);
+      box-shadow: 0 0 0 2px rgba(19, 78, 58, 0.14);
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      animation: spin 0.75s linear infinite;
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden text-sm">
+
+  <!-- ===================================================================== -->
+  <!-- TOP WINDOWS-LIKE TITLE BAR & PROTOTYPE STATE SWITCHER                 -->
+  <!-- ===================================================================== -->
+  <header class="bg-[#0F3D2E] text-white border-b border-[#0A291F] flex flex-col shrink-0 z-30">
+    <!-- App Title Bar -->
+    <div class="h-9 px-3 flex items-center justify-between border-b border-white/10">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-5 h-5 rounded-sm bg-[#C59B27] flex items-center justify-center shrink-0">
+          <svg class="w-3.5 h-3.5 text-[#0F3D2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" />
+          </svg>
+        </div>
+        <span class="font-semibold text-[13px] tracking-wide truncate">Business Manager — Milestone 4 Phase B</span>
+        <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wider uppercase bg-[#C59B27]/20 text-[#F1D57A] border border-[#C59B27]/40 shrink-0">
+          ILLUSTRATIVE DEMO DATA
+        </span>
+      </div>
+      <div class="flex items-center gap-3 text-[11px] text-white/75">
+        <span class="hidden md:inline-flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-[#34D399]"></span>
+          Offline-First Local Mode
+        </span>
+        <!-- Mock Windows Window Controls -->
+        <div class="hidden sm:flex items-center gap-2 pl-2 border-l border-white/15">
+          <span class="w-6 h-5 flex items-center justify-center hover:bg-white/10 rounded-sm cursor-default" title="Minimize">—</span>
+          <span class="w-6 h-5 flex items-center justify-center hover:bg-white/10 rounded-sm cursor-default" title="Maximize">□</span>
+          <span class="w-6 h-5 flex items-center justify-center hover:bg-[#D64545] rounded-sm cursor-default" title="Close">×</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Prototype State Switcher Bar -->
+    <div class="bg-[#EDF1EF] text-[#1E2924] px-3 py-1.5 border-b border-[#D5DDD8] flex items-center gap-2 overflow-x-auto">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-[#5A6B63] shrink-0 mr-1">
+        Prototype State:
+      </span>
+      <div id="state-switcher" class="flex items-center gap-1.5 shrink-0">
+        <button data-state="first-launch" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          First Launch (Setup)
+        </button>
+        <button data-state="logged-out" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Logged Out (Sign In)
+        </button>
+        <button data-state="logged-in" class="state-btn active text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Logged In (Full Access)
+        </button>
+        <button data-state="empty-employees" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Empty Employees
+        </button>
+        <button data-state="empty-audit" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Empty Audit History
+        </button>
+        <button data-state="permission-restricted" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Permission-Restricted
+        </button>
+        <button data-state="auth-error" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Auth Error
+        </button>
+        <button data-state="loading" class="state-btn text-[11.5px] px-2.5 py-1 rounded border border-[#CBD3CE] bg-white hover:bg-[#F4F6F5] font-medium">
+          Loading State
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN APPLICATION CONTAINER                                            -->
+  <!-- ===================================================================== -->
+  <div id="app-root" class="flex-1 flex min-h-0 overflow-hidden relative">
+    <!-- Rendered dynamically by JavaScript based on active state & view -->
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODALS & SLIDE-OVER DRAWERS CONTAINER                                 -->
+  <!-- ===================================================================== -->
+  <div id="modal-root"></div>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST NOTIFICATION CONTAINER                                          -->
+  <!-- ===================================================================== -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // ILLUSTRATIVE DEMO STATE & DATA (Clearly labelled; NOT real backend data)
+    // =========================================================================
+    const initialEmployees = [
+      {
+        id: 'EMP-001',
+        name: 'Amina Mwangi',
+        email: 'amina.m@kilimanjarowholesale.example',
+        phone: '+255 713 000 101',
+        role: 'Owner',
+        status: 'Active',
+        lastActive: '2026-12-29 09:14 EAT',
+        notes: 'Primary business owner account created during initial setup.'
+      },
+      {
+        id: 'EMP-002',
+        name: 'Baraka Juma',
+        email: 'baraka.j@kilimanjarowholesale.example',
+        phone: '+255 754 000 204',
+        role: 'Store Manager',
+        status: 'Active',
+        lastActive: '2026-12-29 08:42 EAT',
+        notes: 'Oversees daily Kariakoo branch stock and cashier shifts.'
+      },
+      {
+        id: 'EMP-003',
+        name: 'Neema Mushi',
+        email: 'neema.m@kilimanjarowholesale.example',
+        phone: '+255 688 000 319',
+        role: 'Cashier',
+        status: 'Active',
+        lastActive: '2026-12-28 17:55 EAT',
+        notes: 'Assigned to POS terminal 1.'
+      },
+      {
+        id: 'EMP-004',
+        name: 'David Kimaro',
+        email: 'david.k@kilimanjarowholesale.example',
+        phone: '+255 712 000 482',
+        role: 'Inventory Clerk',
+        status: 'Inactive',
+        lastActive: '2026-11-19 14:20 EAT',
+        notes: 'Seasonal stock-take account; currently deactivated.'
+      }
+    ];
+
+    const initialRoles = [
+      {
+        id: 'role-owner',
+        name: 'Owner',
+        description: 'Full business identity, administrative, and operational access (illustrative).',
+        employeeCount: 1,
+        systemDefined: true,
+        permissions: [
+          'sales.view', 'sales.create', 'sales.discount', 'sales.void',
+          'inv.view', 'inv.adjust', 'inv.transfer',
+          'sup.view', 'sup.manage', 'sup.po',
+          'rep.view', 'rep.export',
+          'adm.employees', 'adm.roles', 'adm.audit', 'adm.business'
+        ]
+      },
+      {
+        id: 'role-manager',
+        name: 'Store Manager',
+        description: 'Daily operations, inventory adjustments, and staff supervision.',
+        employeeCount: 1,
+        systemDefined: false,
+        permissions: [
+          'sales.view', 'sales.create', 'sales.discount',
+          'inv.view', 'inv.adjust', 'inv.transfer',
+          'sup.view', 'sup.po',
+          'rep.view', 'rep.export',
+          'adm.employees'
+        ]
+      },
+      {
+        id: 'role-cashier',
+        name: 'Cashier',
+        description: 'Point-of-sale checkout and basic receipt viewing.',
+        employeeCount: 1,
+        systemDefined: false,
+        permissions: ['sales.view', 'sales.create', 'inv.view']
+      },
+      {
+        id: 'role-clerk',
+        name: 'Inventory Clerk',
+        description: 'Stock counting, receiving, and warehouse transfers.',
+        employeeCount: 1,
+        systemDefined: false,
+        permissions: ['inv.view', 'inv.adjust', 'inv.transfer', 'sup.view']
+      }
+    ];
+
+    const permissionGroups = [
+      {
+        group: 'Sales & Checkout',
+        description: 'Backend-defined permission group placeholder for POS operations.',
+        items: [
+          { key: 'sales.view', label: 'View sales & receipts' },
+          { key: 'sales.create', label: 'Create wholesale/retail sales' },
+          { key: 'sales.discount', label: 'Apply manual discounts' },
+          { key: 'sales.void', label: 'Void or refund completed sales' }
+        ]
+      },
+      {
+        group: 'Inventory & Stock',
+        description: 'Backend-defined permission group placeholder for stock control.',
+        items: [
+          { key: 'inv.view', label: 'View stock levels & product catalog' },
+          { key: 'inv.adjust', label: 'Record stock adjustments' },
+          { key: 'inv.transfer', label: 'Transfer stock between locations' }
+        ]
+      },
+      {
+        group: 'Suppliers & Purchasing',
+        description: 'Backend-defined permission group placeholder for supplier records.',
+        items: [
+          { key: 'sup.view', label: 'View supplier directory' },
+          { key: 'sup.manage', label: 'Create or edit suppliers' },
+          { key: 'sup.po', label: 'Approve purchase orders' }
+        ]
+      },
+      {
+        group: 'Reports & Exports',
+        description: 'Backend-defined permission group placeholder for business reporting.',
+        items: [
+          { key: 'rep.view', label: 'View operational & summary reports' },
+          { key: 'rep.export', label: 'Export reports to local files' }
+        ]
+      },
+      {
+        group: 'Administration & Audit',
+        description: 'Backend-defined permission group placeholder for Milestone 4 governance.',
+        items: [
+          { key: 'adm.employees', label: 'Manage employee directory & status' },
+          { key: 'adm.roles', label: 'Manage roles & permission assignments' },
+          { key: 'adm.audit', label: 'View audit history log' },
+          { key: 'adm.business', label: 'Update business identity & setup' }
+        ]
+      }
+    ];
+
+    const initialAuditLogs = [
+      {
+        id: 'AUD-1042',
+        timestamp: '2026-12-29 09:14:22 EAT',
+        actor: 'Amina Mwangi',
+        actorRole: 'Owner',
+        action: 'Session Sign-In',
+        target: 'Local Desktop Session',
+        summary: 'Authenticated into Business Manager local workspace.'
+      },
+      {
+        id: 'AUD-1041',
+        timestamp: '2026-12-28 16:40:05 EAT',
+        actor: 'Amina Mwangi',
+        actorRole: 'Owner',
+        action: 'Employee Updated',
+        target: 'EMP-002 (Baraka Juma)',
+        summary: 'Updated contact phone number (illustrative record).'
+      },
+      {
+        id: 'AUD-1040',
+        timestamp: '2026-12-27 11:08:51 EAT',
+        actor: 'Amina Mwangi',
+        actorRole: 'Owner',
+        action: 'Role Permissions Changed',
+        target: 'Role: Store Manager',
+        summary: 'Modified permission assignment group (illustrative record).'
+      },
+      {
+        id: 'AUD-1039',
+        timestamp: '2026-12-22 14:22:10 EAT',
+        actor: 'Amina Mwangi',
+        actorRole: 'Owner',
+        action: 'Employee Deactivated',
+        target: 'EMP-004 (David Kimaro)',
+        summary: 'Account status changed from Active to Inactive.'
+      },
+      {
+        id: 'AUD-1038',
+        timestamp: '2026-12-20 08:30:00 EAT',
+        actor: 'System Setup',
+        actorRole: 'System',
+        action: 'Business Registered',
+        target: 'Kilimanjaro Wholesale Ltd (Illustrative)',
+        summary: 'Initial business identity and owner account created.'
+      }
+    ];
+
+    // Global UI state
+    const state = {
+      appMode: 'logged-in', // first-launch | logged-out | logged-in | empty-employees | empty-audit | permission-restricted | auth-error | loading
+      activeNav: 'employees', // dashboard | inventory | sales | suppliers | reports | employees | roles | audit | profile
+      business: {
+        name: 'Kilimanjaro Wholesale Ltd',
+        tin: '123-456-789 (Illustrative)',
+        region: 'Dar es Salaam — Ilala',
+        currency: 'TZS'
+      },
+      currentUser: {
+        name: 'Amina Mwangi',
+        role: 'Owner',
+        email: 'amina.m@kilimanjarowholesale.example',
+        lastSignIn: '2026-12-29 09:14 EAT'
+      },
+      employees: JSON.parse(JSON.stringify(initialEmployees)),
+      roles: JSON.parse(JSON.stringify(initialRoles)),
+      auditLogs: JSON.parse(JSON.stringify(initialAuditLogs)),
+      selectedRoleId: 'role-manager',
+      empSearch: '',
+      empStatusFilter: 'All',
+      empRoleFilter: 'All',
+      auditSearch: '',
+      auditActionFilter: 'All',
+      showPassword: false
+    };
+
+    // =========================================================================
+    // TOAST NOTIFICATION HELPER
+    // =========================================================================
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-[#134E3A] text-white border-[#0F3D2E]',
+        error: 'bg-[#D64545] text-white border-[#B03232]',
+        warning: 'bg-[#B7791F] text-white border-[#966114]',
+        info: 'bg-[#1769AA] text-white border-[#125285]'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-2.5 rounded shadow-lg border text-[13px] font-medium flex items-center gap-2.5 max-w-sm ${colors[type] || colors.info}`;
+      el.innerHTML = `
+        <span class="shrink-0">${type === 'success' ? '✓' : type === 'error' ? '✕' : type === 'warning' ? '!' : 'i'}</span>
+        <span>${message}</span>
+      `;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 3200);
+    }
+
+    // =========================================================================
+    // STATE SWITCHER BUTTON BINDINGS
+    // =========================================================================
+    document.querySelectorAll('#state-switcher button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextState = btn.getAttribute('data-state');
+        state.appMode = nextState;
+
+        if (nextState === 'empty-employees') state.activeNav = 'employees';
+        if (nextState === 'empty-audit') state.activeNav = 'audit';
+        if (nextState === 'logged-in') state.activeNav = 'employees';
+        if (nextState === 'permission-restricted') state.activeNav = 'roles';
+
+        updateStateSwitcherUI();
+        render();
+      });
+    });
+
+    function updateStateSwitcherUI() {
+      document.querySelectorAll('#state-switcher button').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-state') === state.appMode);
+      });
+    }
+
+    // =========================================================================
+    // RENDER ENTRYPOINT
+    // =========================================================================
+    function render() {
+      const root = document.getElementById('app-root');
+
+      if (state.appMode === 'first-launch') {
+        root.innerHTML = renderFirstLaunchScreen();
+        bindFirstLaunchEvents();
+        return;
+      }
+
+      if (state.appMode === 'logged-out' || state.appMode === 'auth-error' || state.appMode === 'loading') {
+        root.innerHTML = renderSignInScreen();
+        bindSignInEvents();
+        return;
+      }
+
+      // Main Authenticated Desktop Shell
+      root.innerHTML = `
+        <div class="flex-1 flex min-w-0 h-full overflow-hidden">
+          ${renderSidebar()}
+          <main class="flex-1 flex flex-col min-w-0 h-full bg-[#F4F6F5] overflow-hidden">
+            ${renderMainContent()}
+          </main>
+        </div>
+      `;
+      bindShellEvents();
+    }
+
+    // =========================================================================
+    // 1. FIRST-TIME BUSINESS REGISTRATION (FIRST LAUNCH)
+    // =========================================================================
+    function renderFirstLaunchScreen() {
+      return `
+        <div class="flex-1 bg-[#F4F6F5] overflow-y-auto flex items-center justify-center p-4 sm:p-8">
+          <div class="w-full max-w-4xl card overflow-hidden grid grid-cols-1 md:grid-cols-12 shadow-md">
+            <!-- Left Branding Column -->
+            <div class="md:col-span-4 bg-[#134E3A] text-white p-7 flex flex-col justify-between border-r border-[#0F3D2E]">
+              <div>
+                <div class="flex items-center gap-2.5 mb-6">
+                  <div class="w-8 h-8 rounded bg-[#C59B27] flex items-center justify-center">
+                    <svg class="w-5 h-5 text-[#0F3D2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                      <path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div class="font-bold text-base leading-tight">Business Manager</div>
+                    <div class="text-[11px] text-[#F1D57A] uppercase tracking-wider font-medium">First-Time Setup</div>
+                  </div>
+                </div>
+                <h1 class="text-xl font-semibold mb-3 leading-snug">Register your wholesale business</h1>
+                <p class="text-[13px] text-white/80 leading-relaxed mb-5">
+                  Configure your business identity and create the primary Owner account for this offline-first Windows desktop installation.
+                </p>
+                <div class="space-y-2.5 text-[12px] text-white/85">
+                  <div class="flex items-start gap-2">
+                    <span class="text-[#C59B27] font-bold">1.</span>
+                    <span>Business profile &amp; Tanzanian regional defaults</span>
+                  </div>
+                  <div class="flex items-start gap-2">
+                    <span class="text-[#C59B27] font-bold">2.</span>
+                    <span>Primary Owner sign-in credentials</span>
+                  </div>
+                  <div class="flex items-start gap-2">
+                    <span class="text-[#C59B27] font-bold">3.</span>
+                    <span>Local identity stored via Rust backend command</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-8 pt-4 border-t border-white/15 text-[11px] text-white/65">
+                Milestone 4 Phase B — UI Reference Prototype.<br/>
+                No real backend command is executed in this demo.
+              </div>
+            </div>
+
+            <!-- Right Form Column -->
+            <div class="md:col-span-8 p-6 sm:p-8 bg-white">
+              <div class="flex items-center justify-between mb-5">
+                <div>
+                  <h2 class="text-lg font-semibold text-[#1E2924]">Business &amp; Owner Registration</h2>
+                  <p class="text-[12.5px] text-[#5A6B63]">Complete all required fields to initialize your local workspace.</p>
+                </div>
+                <span class="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-[#EDF1EF] text-[#5A6B63] border border-[#D5DDD8]">
+                  Demo Form
+                </span>
+              </div>
+
+              <div id="setup-error-banner" class="hidden mb-4 p-3 rounded border border-[#D64545]/40 bg-[#FDF2F2] text-[#A82C2C] text-[12.5px]">
+                <strong>Registration preview error:</strong> Example error state returned from backend setup command.
+              </div>
+
+              <form id="setup-form" class="space-y-5">
+                <div>
+                  <h3 class="text-[11px] font-bold uppercase tracking-wider text-[#5A6B63] mb-2.5 pb-1 border-b border-[#E2E7E4]">
+                    Business Identity
+                  </h3>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div class="sm:col-span-2">
+                      <label class="block text-[12px] font-medium mb-1">Business Name <span class="text-[#D64545]">*</span></label>
+                      <input type="text" required class="input-field w-full" value="Kilimanjaro Wholesale Ltd" placeholder="e.g., Kilimanjaro Wholesale Ltd" />
+                    </div>
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">TIN / Registration Number <span class="text-[#5A6B63] font-normal">(optional)</span></label>
+                      <input type="text" class="input-field w-full" placeholder="e.g., 123-456-789" />
+                    </div>
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">Region / City <span class="text-[#D64545]">*</span></label>
+                      <select class="input-field w-full">
+                        <option>Dar es Salaam — Ilala</option>
+                        <option>Dar es Salaam — Kinondoni</option>
+                        <option>Dodoma</option>
+                        <option>Arusha</option>
+                        <option>Mwanza</option>
+                        <option>Mbeya</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">Operating Currency</label>
+                      <input type="text" class="input-field w-full bg-[#F4F6F5] text-[#5A6B63]" value="TZS — Tanzanian Shilling" readonly />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <h3 class="text-[11px] font-bold uppercase tracking-wider text-[#5A6B63] mb-2.5 pb-1 border-b border-[#E2E7E4]">
+                    Owner Account
+                  </h3>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">Owner Full Name <span class="text-[#D64545]">*</span></label>
+                      <input type="text" required class="input-field w-full" placeholder="e.g., Amina Mwangi" />
+                    </div>
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">Email or Username <span class="text-[#D64545]">*</span></label>
+                      <input type="text" required class="input-field w-full" placeholder="owner@business.co.tz" />
+                    </div>
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">Password <span class="text-[#D64545]">*</span></label>
+                      <input type="password" required class="input-field w-full" placeholder="Create strong password" />
+                    </div>
+                    <div>
+                      <label class="block text-[12px] font-medium mb-1">Confirm Password <span class="text-[#D64545]">*</span></label>
+                      <input type="password" required class="input-field w-full" placeholder="Re-enter password" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="p-3 rounded bg-[#F4F6F5] border border-[#E2E7E4] text-[12px] text-[#5A6B63] flex items-start gap-2">
+                  <svg class="w-4 h-4 text-[#1769AA] shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>
+                  </svg>
+                  <span>Submitting this form in the production desktop app invokes the existing Rust backend setup command. No data leaves this device.</span>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <button type="button" id="btn-toggle-setup-err" class="btn-secondary px-3 py-1.5 text-[12px]">
+                    Preview Error Banner
+                  </button>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="btn-go-signin" class="btn-secondary px-3.5 py-2 text-[13px]">
+                      Already registered? Sign In
+                    </button>
+                    <button type="submit" class="btn-primary px-5 py-2 text-[13px]">
+                      Complete Setup
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindFirstLaunchEvents() {
+      document.getElementById('btn-toggle-setup-err')?.addEventListener('click', () => {
+        document.getElementById('setup-error-banner')?.classList.toggle('hidden');
+      });
+      document.getElementById('btn-go-signin')?.addEventListener('click', () => {
+        state.appMode = 'logged-out';
+        updateStateSwitcherUI();
+        render();
+      });
+      document.getElementById('setup-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        showToast('Demo: Setup submitted — transitioning to logged-in workspace.', 'success');
+        state.appMode = 'logged-in';
+        state.activeNav = 'employees';
+        updateStateSwitcherUI();
+        render();
+      });
+    }
+
+    // =========================================================================
+    // 2. OWNER SIGN-IN (LOGGED OUT / AUTH ERROR / LOADING)
+    // =========================================================================
+    function renderSignInScreen() {
+      const isError = state.appMode === 'auth-error';
+      const isLoading = state.appMode === 'loading';
+
+      return `
+        <div class="flex-1 bg-[#F4F6F5] flex items-center justify-center p-4 overflow-y-auto">
+          <div class="w-full max-w-[420px] card overflow-hidden shadow-md">
+            <div class="bg-[#134E3A] px-6 py-5 text-white border-b-2 border-[#C59B27]">
+              <div class="flex items-center gap-2.5 mb-2">
+                <div class="w-7 h-7 rounded bg-[#C59B27] flex items-center justify-center">
+                  <svg class="w-4 h-4 text-[#0F3D2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" />
+                  </svg>
+                </div>
+                <span class="font-semibold text-[15px] tracking-wide">Business Manager</span>
+              </div>
+              <div class="text-[12.5px] text-white/80">${state.business.name} — Sign in to continue</div>
+            </div>
+
+            <div class="p-6 bg-white">
+              ${isError ? `
+                <div class="mb-4 p-3 rounded border border-[#D64545]/40 bg-[#FDF2F2] text-[#A82C2C] text-[12.5px] flex items-start gap-2">
+                  <span class="font-bold mt-0.5">✕</span>
+                  <div>
+                    <div class="font-semibold">Authentication Failed</div>
+                    <div>Invalid credentials provided by backend. Please verify your username and password.</div>
+                  </div>
+                </div>
+              ` : ''}
+
+              <form id="signin-form" class="space-y-4">
+                <div>
+                  <label class="block text-[12px] font-medium mb-1">Username or Email</label>
+                  <input type="text" class="input-field w-full" value="amina.m@kilimanjarowholesale.example" ${isLoading ? 'disabled' : ''} />
+                </div>
+
+                <div>
+                  <label class="block text-[12px] font-medium mb-1">Password</label>
+                  <div class="relative">
+                    <input id="signin-password" type="${state.showPassword ? 'text' : 'password'}" class="input-field w-full pr-14" value="••••••••••••" ${isLoading ? 'disabled' : ''} />
+                    <button type="button" id="toggle-pw-btn" class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[#134E3A] hover:underline px-1">
+                      ${state.showPassword ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </div>
+
+                <button type="submit" class="btn-primary w-full py-2.5 text-[13px] flex items-center justify-center gap-2" ${isLoading ? 'disabled' : ''}>
+                  ${isLoading ? `<span class="w-4 h-4 border-2 border-white/40 border-t-white rounded-full spinner"></span> Signing in...` : 'Sign In'}
+                </button>
+              </form>
+
+              <div class="mt-5 pt-4 border-t border-[#E2E7E4] flex items-center justify-between text-[11.5px] text-[#5A6B63]">
+                <span>Offline-first local session</span>
+                <button type="button" id="btn-back-setup" class="text-[#134E3A] font-medium hover:underline">
+                  First-time setup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindSignInEvents() {
+      document.getElementById('toggle-pw-btn')?.addEventListener('click', () => {
+        state.showPassword = !state.showPassword;
+        render();
+      });
+      document.getElementById('btn-back-setup')?.addEventListener('click', () => {
+        state.appMode = 'first-launch';
+        updateStateSwitcherUI();
+        render();
+      });
+      document.getElementById('signin-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        state.appMode = 'logged-in';
+        state.activeNav = 'employees';
+        updateStateSwitcherUI();
+        render();
+        showToast('Demo: Signed in as Owner (Illustrative session).', 'success');
+      });
+    }
+
+    // =========================================================================
+    // SIDEBAR NAVIGATION RAIL (PRESERVED GREEN & GOLD DESKTOP SHELL)
+    // =========================================================================
+    function renderSidebar() {
+      const mainModules = [
+        { id: 'dashboard', label: 'Dashboard', icon: 'M3 12l9-9 9 9M5 10v10h14V10' },
+        { id: 'inventory', label: 'Inventory', icon: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4' },
+        { id: 'sales', label: 'Sales & POS', icon: 'M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z' },
+        { id: 'suppliers', label: 'Suppliers', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z' },
+        { id: 'reports', label: 'Reports', icon: 'M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' }
+      ];
+
+      const adminModules = [
+        { id: 'employees', label: 'Employees', icon: 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z' },
+        { id: 'roles', label: 'Roles & Permissions', icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z' },
+        { id: 'audit', label: 'Audit History', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
+        { id: 'profile', label: 'Session & Profile', icon: 'M5.121 17.804A13.937 13.937 0 0112 16c2.5 0 4.847.655 6.879 1.804M15 10a3 3 0 11-6 0 3 3 0 016 0z' }
+      ];
+
+      const isRestricted = state.appMode === 'permission-restricted';
+
+      return `
+        <aside class="w-56 lg:w-60 bg-[#134E3A] text-white/90 flex flex-col shrink-0 border-r border-[#0F3D2E] select-none">
+          <!-- Business Identity Header -->
+          <div class="px-4 py-3.5 border-b border-white/10">
+            <div class="text-[13px] font-semibold text-white truncate">${state.business.name}</div>
+            <div class="text-[11px] text-[#F1D57A]/90 truncate mt-0.5">${state.business.region} • ${state.business.currency}</div>
+          </div>
+
+          <div class="flex-1 overflow-y-auto py-3 space-y-5">
+            <!-- Existing Modules -->
+            <div>
+              <div class="px-4 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/50">
+                Existing Shell Context
+              </div>
+              <nav class="space-y-0.5">
+                ${mainModules.map(m => `
+                  <button data-nav="${m.id}" class="nav-item w-full flex items-center gap-2.5 px-4 py-2 text-[13px] text-left ${state.activeNav === m.id ? 'active' : 'text-white/80'}">
+                    <svg class="w-4 h-4 shrink-0 opacity-85" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="${m.icon}"/>
+                    </svg>
+                    <span class="truncate">${m.label}</span>
+                  </button>
+                `).join('')}
+              </nav>
+            </div>
+
+            <!-- Administration Section (Milestone 4 Focus) -->
+            <div>
+              <div class="px-4 mb-1.5 flex items-center justify-between">
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-[#F1D57A]">Administration</span>
+                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#C59B27]/25 text-[#F1D57A]">M4</span>
+              </div>
+              <nav class="space-y-0.5">
+                ${adminModules.map(m => `
+                  <button data-nav="${m.id}" class="nav-item w-full flex items-center justify-between gap-2 px-4 py-2 text-[13px] text-left ${state.activeNav === m.id ? 'active' : 'text-white/90'}">
+                    <span class="flex items-center gap-2.5 truncate">
+                      <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="${m.icon}"/>
+                      </svg>
+                      <span class="truncate">${m.label}</span>
+                    </span>
+                    ${isRestricted && m.id !== 'profile' ? `<span class="text-[10px] text-[#F1D57A]" title="Restricted">🔒</span>` : ''}
+                  </button>
+                `).join('')}
+              </nav>
+            </div>
+          </div>
+
+          <!-- Bottom User Card + Logout -->
+          <div class="p-3 border-t border-white/10 bg-[#0F3D2E]">
+            <div class="flex items-center gap-2.5 mb-2.5">
+              <div class="w-8 h-8 rounded bg-[#C59B27] text-[#0F3D2E] font-bold text-xs flex items-center justify-center shrink-0">
+                ${isRestricted ? 'NM' : 'AM'}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="text-[12.5px] font-semibold text-white truncate flex items-center gap-1.5">
+                  <span class="truncate">${isRestricted ? 'Neema Mushi' : state.currentUser.name}</span>
+                  <span class="w-2 h-2 rounded-full bg-[#34D399] shrink-0" title="Active Session"></span>
+                </div>
+                <div class="text-[11px] text-white/65 truncate">${isRestricted ? 'Cashier (Restricted)' : state.currentUser.role}</div>
+              </div>
+            </div>
+            <button id="btn-sidebar-logout" class="w-full py-1.5 rounded border border-white/20 hover:bg-white/10 text-[12px] font-medium text-white/90 transition-colors">
+              Sign Out
+            </button>
+          </div>
+        </aside>
+      `;
+    }
+
+    // =========================================================================
+    // MAIN CONTENT ROUTER
+    // =========================================================================
+    function renderMainContent() {
+      const isRestricted = state.appMode === 'permission-restricted';
+
+      if (isRestricted && ['employees', 'roles', 'audit'].includes(state.activeNav)) {
+        return renderAccessDeniedView();
+      }
+
+      switch (state.activeNav) {
+        case 'employees':
+          return renderEmployeesView();
+        case 'roles':
+          return renderRolesView();
+        case 'audit':
+          return renderAuditView();
+        case 'profile':
+          return renderProfileView();
+        default:
+          return renderExistingModulePlaceholder(state.activeNav);
+      }
+    }
+
+    function renderPageHeader(title, subtitle, rightHtml = '') {
+      return `
+        <div class="px-6 py-4 bg-white border-b border-[#E2E7E4] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-[18px] font-semibold text-[#1E2924]">${title}</h1>
+              <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#EDF1EF] text-[#5A6B63] border border-[#D5DDD8]">
+                Illustrative
+              </span>
+            </div>
+            <p class="text-[12.5px] text-[#5A6B63] mt-0.5">${subtitle}</p>
+          </div>
+          <div class="flex items-center gap-2">${rightHtml}</div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 3. EMPLOYEE DIRECTORY & MANAGEMENT
+    // =========================================================================
+    function renderEmployeesView() {
+      const isEmpty = state.appMode === 'empty-employees' || state.employees.length === 0;
+      const filtered = isEmpty ? [] : state.employees.filter(emp => {
+        const matchesSearch = !state.empSearch ||
+          emp.name.toLowerCase().includes(state.empSearch.toLowerCase()) ||
+          emp.id.toLowerCase().includes(state.empSearch.toLowerCase()) ||
+          emp.email.toLowerCase().includes(state.empSearch.toLowerCase());
+        const matchesStatus = state.empStatusFilter === 'All' || emp.status === state.empStatusFilter;
+        const matchesRole = state.empRoleFilter === 'All' || emp.role === state.empRoleFilter;
+        return matchesSearch && matchesStatus && matchesRole;
+      });
+
+      return `
+        ${renderPageHeader(
+          'Employee Directory',
+          'Manage staff accounts, assigned roles, and active/inactive access states.',
+          `<button id="btn-add-employee" class="btn-primary px-3.5 py-1.5 text-[13px] flex items-center gap-1.5">+ Register Employee</button>`
+        )}
+
+        <div class="flex-1 overflow-y-auto p-6 space-y-4">
+          <!-- Filters Bar -->
+          <div class="card p-3 flex flex-wrap items-center gap-2.5">
+            <input id="emp-search" type="text" class="input-field flex-1 min-w-[200px]" placeholder="Search by name, ID, or email..." value="${state.empSearch}" />
+            <select id="emp-status-filter" class="input-field">
+              <option value="All" ${state.empStatusFilter === 'All' ? 'selected' : ''}>Status: All</option>
+              <option value="Active" ${state.empStatusFilter === 'Active' ? 'selected' : ''}>Active</option>
+              <option value="Inactive" ${state.empStatusFilter === 'Inactive' ? 'selected' : ''}>Inactive</option>
+            </select>
+            <select id="emp-role-filter" class="input-field">
+              <option value="All" ${state.empRoleFilter === 'All' ? 'selected' : ''}>Role: All</option>
+              ${state.roles.map(r => `<option value="${r.name}" ${state.empRoleFilter === r.name ? 'selected' : ''}>${r.name}</option>`).join('')}
+            </select>
+          </div>
+
+          <!-- Table or Empty State -->
+          <div class="card overflow-hidden">
+            ${isEmpty ? `
+              <div class="py-16 px-6 text-center">
+                <div class="w-12 h-12 mx-auto rounded-full bg-[#EDF1EF] text-[#5A6B63] flex items-center justify-center mb-3">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                  </svg>
+                </div>
+                <h3 class="text-[15px] font-semibold text-[#1E2924]">No employees registered yet</h3>
+                <p class="text-[13px] text-[#5A6B63] max-w-md mx-auto mt-1 mb-5">
+                  Register your store managers, cashiers, or inventory clerks to assign roles and track accountability in the audit log.
+                </p>
+                <button id="btn-empty-add-emp" class="btn-primary px-4 py-2 text-[13px]">+ Register First Employee</button>
+              </div>
+            ` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[#F4F6F5] border-b border-[#E2E7E4] text-[11.5px] font-semibold uppercase tracking-wider text-[#5A6B63]">
+                    <tr>
+                      <th class="py-2.5 px-4">Employee</th>
+                      <th class="py-2.5 px-4">Contact</th>
+                      <th class="py-2.5 px-4">Role</th>
+                      <th class="py-2.5 px-4">Status</th>
+                      <th class="py-2.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#E2E7E4] text-[13px]">
+                    ${filtered.length === 0 ? `
+                      <tr><td colspan="5" class="py-10 text-center text-[#5A6B63]">No employees match your current filters.</td></tr>
+                    ` : filtered.map(emp => `
+                      <tr class="hover:bg-[#F9FBFA]">
+                        <td class="py-3 px-4">
+                          <div class="font-semibold text-[#1E2924]">${emp.name}</div>
+                          <div class="text-[11.5px] text-[#5A6B63]">${emp.id}</div>
+                        </td>
+                        <td class="py-3 px-4">
+                          <div>${emp.phone}</div>
+                          <div class="text-[11.5px] text-[#5A6B63]">${emp.email}</div>
+                        </td>
+                        <td class="py-3 px-4">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded text-[11.5px] font-medium bg-[#EDF1EF] text-[#1E2924] border border-[#D5DDD8]">
+                            ${emp.role}
+                          </span>
+                        </td>
+                        <td class="py-3 px-4">
+                          ${emp.status === 'Active'
+                            ? `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11.5px] font-medium bg-[#E8F5EF] text-[#16865B] border border-[#16865B]/25"><span class="w-1.5 h-1.5 rounded-full bg-[#16865B]"></span>Active</span>`
+                            : `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11.5px] font-medium bg-[#FDF2F2] text-[#D64545] border border-[#D64545]/25"><span class="w-1.5 h-1.5 rounded-full bg-[#D64545]"></span>Inactive</span>`
+                          }
+                        </td>
+                        <td class="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                          <button data-view-emp="${emp.id}" class="btn-secondary px-2.5 py-1 text-[12px]">View</button>
+                          <button data-edit-emp="${emp.id}" class="btn-secondary px-2.5 py-1 text-[12px]">Edit</button>
+                          <button data-toggle-emp="${emp.id}" class="btn-secondary px-2.5 py-1 text-[12px] ${emp.status === 'Active' ? 'text-[#D64545] hover:bg-[#FDF2F2]' : 'text-[#16865B] hover:bg-[#E8F5EF]'}">
+                            ${emp.status === 'Active' ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+              <div class="px-4 py-2.5 bg-[#F4F6F5] border-t border-[#E2E7E4] text-[11.5px] text-[#5A6B63] flex items-center justify-between">
+                <span>Showing ${filtered.length} of ${state.employees.length} illustrative records</span>
+                <span>Data represents output from existing Rust backend commands</span>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 4. ROLES & PERMISSIONS MATRIX
+    // =========================================================================
+    function renderRolesView() {
+      const selectedRole = state.roles.find(r => r.id === state.selectedRoleId) || state.roles[0];
+
+      return `
+        ${renderPageHeader(
+          'Roles & Permissions',
+          'Configure business roles and review backend-defined permission groups.',
+          `<button id="btn-new-role" class="btn-primary px-3.5 py-1.5 text-[13px]">+ New Role</button>`
+        )}
+
+        <div class="flex-1 overflow-y-auto p-6">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <!-- Left Roles List -->
+            <div class="lg:col-span-4 card overflow-hidden">
+              <div class="px-4 py-3 bg-[#F4F6F5] border-b border-[#E2E7E4] text-[11.5px] font-semibold uppercase tracking-wider text-[#5A6B63]">
+                Business Roles (Illustrative)
+              </div>
+              <div class="divide-y divide-[#E2E7E4]">
+                ${state.roles.map(r => `
+                  <button data-select-role="${r.id}" class="w-full text-left px-4 py-3 transition-colors ${r.id === selectedRole.id ? 'bg-[#EDF5F1] border-l-[3px] border-[#C59B27]' : 'hover:bg-[#F9FBFA] border-l-[3px] border-transparent'}">
+                    <div class="flex items-center justify-between">
+                      <span class="font-semibold text-[13.5px] text-[#1E2924]">${r.name}</span>
+                      <span class="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[#D5DDD8] text-[#5A6B63]">
+                        ${r.employeeCount} staff
+                      </span>
+                    </div>
+                    <p class="text-[12px] text-[#5A6B63] mt-1 line-clamp-2">${r.description}</p>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Right Permission Matrix -->
+            <div class="lg:col-span-8 card overflow-hidden">
+              <div class="px-5 py-4 border-b border-[#E2E7E4] flex flex-wrap items-center justify-between gap-3 bg-white">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h2 class="text-[16px] font-semibold text-[#1E2924]">${selectedRole.name}</h2>
+                    ${selectedRole.systemDefined ? `<span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded bg-[#C59B27]/15 text-[#8A6A10] border border-[#C59B27]/35">System Role</span>` : ''}
+                  </div>
+                  <p class="text-[12.5px] text-[#5A6B63] mt-0.5">${selectedRole.description}</p>
+                </div>
+                <button id="btn-save-role-perms" class="btn-primary px-4 py-1.5 text-[13px]">Save Changes</button>
+              </div>
+
+              <div class="p-5 space-y-5 bg-white">
+                <div class="p-3 rounded bg-[#F4F6F5] border border-[#E2E7E4] text-[12px] text-[#5A6B63]">
+                  <strong>Note:</strong> Permission groups below are illustrative UI placeholders representing backend-defined capability groups. No backend capability strings are invented.
+                </div>
+
+                ${permissionGroups.map(group => `
+                  <div class="border border-[#E2E7E4] rounded overflow-hidden">
+                    <div class="px-4 py-2.5 bg-[#F4F6F5] border-b border-[#E2E7E4]">
+                      <div class="font-semibold text-[13px] text-[#1E2924]">${group.group}</div>
+                      <div class="text-[11.5px] text-[#5A6B63]">${group.description}</div>
+                    </div>
+                    <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      ${group.items.map(item => {
+                        const checked = selectedRole.permissions.includes(item.key);
+                        return `
+                          <label class="flex items-center gap-2.5 cursor-pointer select-none text-[13px]">
+                            <input type="checkbox" data-perm-key="${item.key}" class="w-4 h-4 accent-[#134E3A] rounded" ${checked ? 'checked' : ''} ${selectedRole.systemDefined ? 'disabled' : ''} />
+                            <span class="${selectedRole.systemDefined ? 'text-[#5A6B63]' : 'text-[#1E2924]'}">${item.label}</span>
+                          </label>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 5. AUDIT HISTORY
+    // =========================================================================
+    function renderAuditView() {
+      const isEmpty = state.appMode === 'empty-audit';
+      const filtered = isEmpty ? [] : state.auditLogs.filter(log => {
+        const matchesSearch = !state.auditSearch ||
+          log.actor.toLowerCase().includes(state.auditSearch.toLowerCase()) ||
+          log.target.toLowerCase().includes(state.auditSearch.toLowerCase()) ||
+          log.summary.toLowerCase().includes(state.auditSearch.toLowerCase());
+        const matchesAction = state.auditActionFilter === 'All' || log.action === state.auditActionFilter;
+        return matchesSearch && matchesAction;
+      });
+
+      return `
+        ${renderPageHeader(
+          'Audit History',
+          'Read-only record of identity, role, and administrative events.',
+          `<button id="btn-export-audit" class="btn-secondary px-3 py-1.5 text-[12.5px]">Export Log (Demo)</button>`
+        )}
+
+        <div class="flex-1 overflow-y-auto p-6 space-y-4">
+          <div class="card p-3 flex flex-wrap items-center gap-2.5">
+            <input id="audit-search" type="text" class="input-field flex-1 min-w-[200px]" placeholder="Search actor, affected record, or summary..." value="${state.auditSearch}" />
+            <select id="audit-action-filter" class="input-field">
+              <option value="All" ${state.auditActionFilter === 'All' ? 'selected' : ''}>Action: All</option>
+              <option value="Session Sign-In" ${state.auditActionFilter === 'Session Sign-In' ? 'selected' : ''}>Session Sign-In</option>
+              <option value="Employee Updated" ${state.auditActionFilter === 'Employee Updated' ? 'selected' : ''}>Employee Updated</option>
+              <option value="Role Permissions Changed" ${state.auditActionFilter === 'Role Permissions Changed' ? 'selected' : ''}>Role Permissions Changed</option>
+              <option value="Employee Deactivated" ${state.auditActionFilter === 'Employee Deactivated' ? 'selected' : ''}>Employee Deactivated</option>
+            </select>
+            <input type="text" class="input-field w-44 bg-[#F4F6F5] text-[#5A6B63]" value="Date: Last 30 days" readonly />
+          </div>
+
+          <div class="card overflow-hidden">
+            ${isEmpty ? `
+              <div class="py-16 px-6 text-center">
+                <div class="w-12 h-12 mx-auto rounded-full bg-[#EDF1EF] text-[#5A6B63] flex items-center justify-center mb-3">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                  </svg>
+                </div>
+                <h3 class="text-[15px] font-semibold text-[#1E2924]">No audit records found</h3>
+                <p class="text-[13px] text-[#5A6B63] max-w-md mx-auto mt-1">
+                  Administrative events such as employee registrations, role updates, and session sign-ins will appear here automatically.
+                </p>
+              </div>
+            ` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[#F4F6F5] border-b border-[#E2E7E4] text-[11.5px] font-semibold uppercase tracking-wider text-[#5A6B63]">
+                    <tr>
+                      <th class="py-2.5 px-4">Timestamp</th>
+                      <th class="py-2.5 px-4">Actor</th>
+                      <th class="py-2.5 px-4">Action</th>
+                      <th class="py-2.5 px-4">Affected Record</th>
+                      <th class="py-2.5 px-4">Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#E2E7E4] text-[13px]">
+                    ${filtered.map(log => `
+                      <tr class="hover:bg-[#F9FBFA]">
+                        <td class="py-3 px-4 whitespace-nowrap text-[12px] text-[#5A6B63] font-mono">${log.timestamp}</td>
+                        <td class="py-3 px-4 whitespace-nowrap">
+                          <div class="font-medium text-[#1E2924]">${log.actor}</div>
+                          <div class="text-[11px] text-[#5A6B63]">${log.actorRole}</div>
+                        </td>
+                        <td class="py-3 px-4 whitespace-nowrap">
+                          <span class="inline-flex px-2 py-0.5 rounded text-[11.5px] font-medium bg-[#EDF1EF] text-[#1E2924] border border-[#D5DDD8]">
+                            ${log.action}
+                          </span>
+                        </td>
+                        <td class="py-3 px-4 font-medium text-[#1E2924]">${log.target}</td>
+                        <td class="py-3 px-4 text-[#5A6B63]">${log.summary}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+              <div class="px-4 py-2.5 bg-[#F4F6F5] border-t border-[#E2E7E4] text-[11.5px] text-[#5A6B63]">
+                Illustrative demo audit records • Read-only administrative history
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 6. SESSION & PROFILE
+    // =========================================================================
+    function renderProfileView() {
+      const isRestricted = state.appMode === 'permission-restricted';
+      return `
+        ${renderPageHeader(
+          'Session & Profile',
+          'Current authenticated account state and local desktop business identity.'
+        )}
+
+        <div class="flex-1 overflow-y-auto p-6">
+          <div class="max-w-3xl space-y-5">
+            <div class="card p-6 flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-4">
+                <div class="w-14 h-14 rounded-full bg-[#134E3A] text-[#F1D57A] font-bold text-lg flex items-center justify-center border-2 border-[#C59B27]">
+                  ${isRestricted ? 'NM' : 'AM'}
+                </div>
+                <div>
+                  <h2 class="text-[17px] font-semibold text-[#1E2924]">${isRestricted ? 'Neema Mushi' : state.currentUser.name}</h2>
+                  <div class="text-[13px] text-[#5A6B63]">${isRestricted ? 'neema.m@kilimanjarowholesale.example' : state.currentUser.email}</div>
+                  <div class="mt-1.5 flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded text-[11.5px] font-semibold bg-[#E8F5EF] text-[#16865B] border border-[#16865B]/25">
+                      ● Active Local Session
+                    </span>
+                    <span class="px-2 py-0.5 rounded text-[11.5px] font-medium bg-[#EDF1EF] text-[#1E2924] border border-[#D5DDD8]">
+                      Role: ${isRestricted ? 'Cashier' : state.currentUser.role}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <button id="btn-profile-logout" class="btn-danger px-4 py-2 text-[13px]">Sign Out</button>
+            </div>
+
+            <div class="card p-6">
+              <h3 class="text-[13px] font-semibold uppercase tracking-wider text-[#5A6B63] mb-4 pb-2 border-b border-[#E2E7E4]">
+                Business Identity Summary
+              </h3>
+              <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
+                <div>
+                  <dt class="text-[#5A6B63] text-[12px]">Business Name</dt>
+                  <dd class="font-medium mt-0.5">${state.business.name}</dd>
+                </div>
+                <div>
+                  <dt class="text-[#5A6B63] text-[12px]">TIN / Registration Number</dt>
+                  <dd class="font-medium mt-0.5">${state.business.tin}</dd>
+                </div>
+                <div>
+                  <dt class="text-[#5A6B63] text-[12px]">Region / Branch</dt>
+                  <dd class="font-medium mt-0.5">${state.business.region}</dd>
+                </div>
+                <div>
+                  <dt class="text-[#5A6B63] text-[12px]">Last Sign-In (Illustrative)</dt>
+                  <dd class="font-medium mt-0.5">${state.currentUser.lastSignIn}</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. ACCESS-DENIED / PERMISSION-RESTRICTED STATE
+    // =========================================================================
+    function renderAccessDeniedView() {
+      return `
+        ${renderPageHeader('Administration Access', 'Role-based permission check preview.')}
+        <div class="flex-1 flex items-center justify-center p-6">
+          <div class="card max-w-md w-full p-8 text-center">
+            <div class="w-12 h-12 mx-auto rounded-full bg-[#FDF2F2] text-[#D64545] border border-[#D64545]/25 flex items-center justify-center mb-4">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0110 0v4"/>
+              </svg>
+            </div>
+            <h2 class="text-[17px] font-semibold text-[#1E2924]">Access Restricted</h2>
+            <p class="text-[13px] text-[#5A6B63] mt-2 mb-6 leading-relaxed">
+              Access to this administration screen is restricted by your current role permissions (<strong>Cashier</strong>). Contact the business owner if you require access.
+            </p>
+            <div class="flex flex-wrap justify-center gap-2">
+              <button id="btn-go-profile" class="btn-primary px-4 py-2 text-[13px]">Return to Session &amp; Profile</button>
+              <button id="btn-restore-owner" class="btn-secondary px-4 py-2 text-[13px]">Switch to Full Access</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Placeholder for existing non-M4 shell modules
+    function renderExistingModulePlaceholder(moduleId) {
+      const names = {
+        dashboard: 'Dashboard',
+        inventory: 'Inventory',
+        sales: 'Sales & POS',
+        suppliers: 'Suppliers',
+        reports: 'Reports'
+      };
+      return `
+        ${renderPageHeader(names[moduleId] || moduleId, 'Existing Business Manager module (outside Milestone 4 Phase B scope).')}
+        <div class="flex-1 flex items-center justify-center p-6">
+          <div class="card max-w-md w-full p-7 text-center">
+            <h3 class="text-[15px] font-semibold text-[#1E2924]">${names[moduleId]} Module</h3>
+            <p class="text-[13px] text-[#5A6B63] mt-1.5 mb-5">
+              This module is preserved in the navigation rail as existing shell context. Use the <strong>Administration</strong> section to inspect Milestone 4 Phase B screens.
+            </p>
+            <button data-nav="employees" class="btn-primary px-4 py-2 text-[13px]">Go to Employees</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MODALS & SLIDE-OVERS (Register/Edit, Details, Confirmations)
+    // =========================================================================
+    function openModal(html) {
+      const modalRoot = document.getElementById('modal-root');
+      modalRoot.innerHTML = `
+        <div id="modal-backdrop" class="fixed inset-0 bg-black/40 z-40 flex items-center justify-center p-4">
+          ${html}
+        </div>
+      `;
+      document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
+        if (e.target.id === 'modal-backdrop') closeModal();
+      });
+    }
+
+    function closeModal() {
+      document.getElementById('modal-root').innerHTML = '';
+    }
+
+    function openLogoutConfirm() {
+      openModal(`
+        <div class="card w-full max-w-sm bg-white p-6 shadow-xl">
+          <h3 class="text-[16px] font-semibold text-[#1E2924]">Confirm Sign Out</h3>
+          <p class="text-[13px] text-[#5A6B63] mt-2 mb-5">
+            Are you sure you want to end your current local session? Unsaved changes will not be submitted.
+          </p>
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="btn-secondary px-3.5 py-1.5 text-[13px]">Cancel</button>
+            <button id="confirm-logout-btn" class="btn-danger px-4 py-1.5 text-[13px]">Sign Out</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('confirm-logout-btn').addEventListener('click', () => {
+        closeModal();
+        state.appMode = 'logged-out';
+        updateStateSwitcherUI();
+        render();
+        showToast('Signed out of local session (Demo).', 'info');
+      });
+    }
+
+    function openEmployeeFormModal(emp = null) {
+      const isEdit = Boolean(emp);
+      openModal(`
+        <div class="card w-full max-w-md bg-white overflow-hidden shadow-xl">
+          <div class="px-5 py-3.5 bg-[#F4F6F5] border-b border-[#E2E7E4] flex items-center justify-between">
+            <h3 class="text-[15px] font-semibold text-[#1E2924]">${isEdit ? 'Edit Employee' : 'Register New Employee'}</h3>
+            <button onclick="closeModal()" class="text-[#5A6B63] hover:text-[#1E2924] text-lg leading-none">×</button>
+          </div>
+          <form id="emp-form" class="p-5 space-y-3.5">
+            <div>
+              <label class="block text-[12px] font-medium mb-1">Full Name <span class="text-[#D64545]">*</span></label>
+              <input id="f-emp-name" type="text" required class="input-field w-full" value="${emp ? emp.name : ''}" placeholder="e.g., Grace Mollel" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[12px] font-medium mb-1">Phone Number</label>
+                <input id="f-emp-phone" type="text" class="input-field w-full" value="${emp ? emp.phone : '+255 '}" />
+              </div>
+              <div>
+                <label class="block text-[12px] font-medium mb-1">Assigned Role</label>
+                <select id="f-emp-role" class="input-field w-full">
+                  ${state.roles.map(r => `<option value="${r.name}" ${emp && emp.role === r.name ? 'selected' : ''}>${r.name}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[12px] font-medium mb-1">Email / Username <span class="text-[#D64545]">*</span></label>
+              <input id="f-emp-email" type="text" required class="input-field w-full" value="${emp ? emp.email : ''}" placeholder="staff@business.example" />
+            </div>
+            ${!isEdit ? `
+              <div>
+                <label class="block text-[12px] font-medium mb-1">Temporary Password</label>
+                <input type="password" class="input-field w-full" placeholder="Set initial password" />
+              </div>
+            ` : ''}
+            <div class="pt-3 border-t border-[#E2E7E4] flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="btn-secondary px-3.5 py-1.5 text-[13px]">Cancel</button>
+              <button type="submit" class="btn-primary px-4 py-1.5 text-[13px]">${isEdit ? 'Save Changes' : 'Register Employee'}</button>
+            </div>
+          </form>
+        </div>
+      `);
+
+      document.getElementById('emp-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = document.getElementById('f-emp-name').value.trim();
+        const phone = document.getElementById('f-emp-phone').value.trim();
+        const email = document.getElementById('f-emp-email').value.trim();
+        const role = document.getElementById('f-emp-role').value;
+
+        if (isEdit) {
+          emp.name = name; emp.phone = phone; emp.email = email; emp.role = role;
+          showToast(`Updated ${emp.name} (Illustrative demo).`, 'success');
+        } else {
+          state.employees.push({
+            id: `EMP-00${state.employees.length + 1}`,
+            name, phone, email, role,
+            status: 'Active',
+            lastActive: 'Just now (Demo)',
+            notes: 'Added via UI prototype demo.'
+          });
+          if (state.appMode === 'empty-employees') state.appMode = 'logged-in';
+          updateStateSwitcherUI();
+          showToast(`Registered ${name} (Illustrative demo).`, 'success');
+        }
+        closeModal();
+        render();
+      });
+    }
+
+    function openEmployeeDetailsModal(emp) {
+      openModal(`
+        <div class="card w-full max-w-md bg-white overflow-hidden shadow-xl">
+          <div class="px-5 py-3.5 bg-[#134E3A] text-white flex items-center justify-between">
+            <div>
+              <h3 class="text-[15px] font-semibold">${emp.name}</h3>
+              <div class="text-[11.5px] text-white/75">${emp.id} • ${emp.role}</div>
+            </div>
+            <button onclick="closeModal()" class="text-white/80 hover:text-white text-xl leading-none">×</button>
+          </div>
+          <div class="p-5 space-y-3 text-[13px]">
+            <div class="flex justify-between py-1.5 border-b border-[#E2E7E4]">
+              <span class="text-[#5A6B63]">Status</span>
+              <span class="font-semibold ${emp.status === 'Active' ? 'text-[#16865B]' : 'text-[#D64545]'}">${emp.status}</span>
+            </div>
+            <div class="flex justify-between py-1.5 border-b border-[#E2E7E4]">
+              <span class="text-[#5A6B63]">Phone</span>
+              <span>${emp.phone}</span>
+            </div>
+            <div class="flex justify-between py-1.5 border-b border-[#E2E7E4]">
+              <span class="text-[#5A6B63]">Email</span>
+              <span class="truncate max-w-[230px]">${emp.email}</span>
+            </div>
+            <div class="flex justify-between py-1.5 border-b border-[#E2E7E4]">
+              <span class="text-[#5A6B63]">Last Active</span>
+              <span>${emp.lastActive}</span>
+            </div>
+            <div class="pt-1">
+              <div class="text-[12px] text-[#5A6B63] mb-1">Notes</div>
+              <div class="p-2.5 rounded bg-[#F4F6F5] border border-[#E2E7E4] text-[12.5px]">${emp.notes}</div>
+            </div>
+          </div>
+          <div class="px-5 py-3 bg-[#F4F6F5] border-t border-[#E2E7E4] flex justify-end gap-2">
+            <button onclick="closeModal()" class="btn-secondary px-3 py-1.5 text-[12.5px]">Close</button>
+            <button id="det-edit-btn" class="btn-primary px-3.5 py-1.5 text-[12.5px]">Edit</button>
+          </div>
+        </div>
+      `);
+      document.getElementById('det-edit-btn').addEventListener('click', () => {
+        closeModal();
+        openEmployeeFormModal(emp);
+      });
+    }
+
+    function openToggleStatusConfirm(emp) {
+      const deactivating = emp.status === 'Active';
+      openModal(`
+        <div class="card w-full max-w-sm bg-white p-6 shadow-xl">
+          <h3 class="text-[16px] font-semibold text-[#1E2924]">${deactivating ? 'Deactivate' : 'Activate'} Employee?</h3>
+          <p class="text-[13px] text-[#5A6B63] mt-2 mb-5">
+            Are you sure you want to ${deactivating ? 'deactivate' : 'reactivate'} <strong>${emp.name}</strong> (${emp.id})?
+          </p>
+          <div class="flex justify-end gap-2">
+            <button onclick="closeModal()" class="btn-secondary px-3.5 py-1.5 text-[13px]">Cancel</button>
+            <button id="confirm-toggle-emp" class="${deactivating ? 'btn-danger' : 'btn-primary'} px-4 py-1.5 text-[13px]">
+              ${deactivating ? 'Deactivate' : 'Activate'}
+            </button>
+          </div>
+        </div>
+      `);
+      document.getElementById('confirm-toggle-emp').addEventListener('click', () => {
+        emp.status = deactivating ? 'Inactive' : 'Active';
+        closeModal();
+        render();
+        showToast(`${emp.name} marked as ${emp.status} (Demo).`, deactivating ? 'warning' : 'success');
+      });
+    }
+
+    // =========================================================================
+    // EVENT BINDINGS FOR AUTHENTICATED SHELL
+    // =========================================================================
+    function bindShellEvents() {
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeNav = btn.getAttribute('data-nav');
+          render();
+        });
+      });
+
+      document.getElementById('btn-sidebar-logout')?.addEventListener('click', openLogoutConfirm);
+      document.getElementById('btn-profile-logout')?.addEventListener('click', openLogoutConfirm);
+
+      // Employees events
+      document.getElementById('btn-add-employee')?.addEventListener('click', () => openEmployeeFormModal(null));
+      document.getElementById('btn-empty-add-emp')?.addEventListener('click', () => openEmployeeFormModal(null));
+      document.getElementById('emp-search')?.addEventListener('input', (e) => {
+        state.empSearch = e.target.value;
+        render();
+        const input = document.getElementById('emp-search');
+        if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+      });
+      document.getElementById('emp-status-filter')?.addEventListener('change', (e) => {
+        state.empStatusFilter = e.target.value;
+        render();
+      });
+      document.getElementById('emp-role-filter')?.addEventListener('change', (e) => {
+        state.empRoleFilter = e.target.value;
+        render();
+      });
+
+      document.querySelectorAll('[data-view-emp]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const emp = state.employees.find(x => x.id === btn.getAttribute('data-view-emp'));
+          if (emp) openEmployeeDetailsModal(emp);
+        });
+      });
+      document.querySelectorAll('[data-edit-emp]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const emp = state.employees.find(x => x.id === btn.getAttribute('data-edit-emp'));
+          if (emp) openEmployeeFormModal(emp);
+        });
+      });
+      document.querySelectorAll('[data-toggle-emp]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const emp = state.employees.find(x => x.id === btn.getAttribute('data-toggle-emp'));
+          if (emp) openToggleStatusConfirm(emp);
+        });
+      });
+
+      // Roles events
+      document.querySelectorAll('[data-select-role]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedRoleId = btn.getAttribute('data-select-role');
+          render();
+        });
+      });
+      document.querySelectorAll('[data-perm-key]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const role = state.roles.find(r => r.id === state.selectedRoleId);
+          const key = chk.getAttribute('data-perm-key');
+          if (!role) return;
+          if (chk.checked && !role.permissions.includes(key)) role.permissions.push(key);
+          if (!chk.checked) role.permissions = role.permissions.filter(p => p !== key);
+        });
+      });
+      document.getElementById('btn-save-role-perms')?.addEventListener('click', () => {
+        showToast('Role permission matrix saved (Illustrative demo).', 'success');
+      });
+      document.getElementById('btn-new-role')?.addEventListener('click', () => {
+        showToast('New role dialog placeholder (UI prototype demo).', 'info');
+      });
+
+      // Audit events
+      document.getElementById('audit-search')?.addEventListener('input', (e) => {
+        state.auditSearch = e.target.value;
+        render();
+        const input = document.getElementById('audit-search');
+        if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+      });
+      document.getElementById('audit-action-filter')?.addEventListener('change', (e) => {
+        state.auditActionFilter = e.target.value;
+        render();
+      });
+      document.getElementById('btn-export-audit')?.addEventListener('click', () => {
+        showToast('Export restricted in illustrative demo mode.', 'warning');
+      });
+
+      // Access denied buttons
+      document.getElementById('btn-go-profile')?.addEventListener('click', () => {
+        state.activeNav = 'profile';
+        render();
+      });
+      document.getElementById('btn-restore-owner')?.addEventListener('click', () => {
+        state.appMode = 'logged-in';
+        state.activeNav = 'employees';
+        updateStateSwitcherUI();
+        render();
+      });
+    }
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
