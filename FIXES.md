@@ -2,7 +2,7 @@
 
 This document accompanies `REVIEW_REPORT.md`, summarizes every concrete fix applied to `crates/business-manager-db/`, explains why each change is necessary, and separates items that require architectural/owner approval.
 
-> **Important checksum notice:** PR #1 (`feat/milestone-3-database-foundation`) is open/draft and unreleased. Amending `crates/business-manager-db/migrations/0001_foundation.sql` changes its SHA-256 checksum. If any persistent database already exists using the prior PR #1 checksum, **do not** amend `0001_foundation.sql`; apply the schema fixes as `0002_*.sql` with owner approval instead.
+> **Important checksum notice:** PR #1 (`feat/milestone-3-database-foundation`) has since been squash-merged into `main`. The fixes in this follow-up review are not yet merged; amending the migration here changes its SHA-256 checksum. Amending `crates/business-manager-db/migrations/0001_foundation.sql` changes its SHA-256 checksum. If any persistent database already exists using the prior PR #1 checksum, **do not** amend `0001_foundation.sql`; apply the schema fixes as `0002_*.sql` with owner approval instead.
 
 > **Interface guarantee:** `Database`, `DatabaseError`, `IntegrityReport`, and every public method signature remain **unchanged**.
 
