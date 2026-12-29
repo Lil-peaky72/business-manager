@@ -157,6 +157,29 @@ impl<'c> Session<'c> {
         )
     }
 
+    /// Like [`Self::branches_with`], but only branches where every permission is held.
+    pub(crate) fn branches_with_all(&self, permissions: &[&str]) -> (bool, String) {
+        let mut common: Option<Vec<String>> = None;
+        for permission in permissions {
+            let (all, branches) = self.branches_with(&[permission]);
+            if all {
+                continue;
+            }
+            let held: Vec<String> = serde_json::from_str(&branches).expect("own list");
+            common = Some(match common {
+                None => held,
+                Some(so_far) => so_far.into_iter().filter(|b| held.contains(b)).collect(),
+            });
+        }
+        match common {
+            None => (true, "[]".to_owned()),
+            Some(list) => (
+                false,
+                serde_json::to_string(&list).expect("strings serialise"),
+            ),
+        }
+    }
+
     pub fn permissions(&self) -> Result<MyPermissions> {
         let mut any: Vec<String>;
         let mut business_wide: Vec<String>;
@@ -202,6 +225,19 @@ impl<'c> Session<'c> {
         } else {
             Err(OpsError::invalid(field, "Enter a real date as YYYY-MM-DD."))
         }
+    }
+
+    /// Checks that both ends of a period are real dates in order.
+    pub(crate) fn period(&self, from: &str, to: &str) -> Result<()> {
+        self.check_date("dateFrom", from)?;
+        self.check_date("dateTo", to)?;
+        if from > to {
+            return Err(OpsError::invalid(
+                "dateTo",
+                "The end date is before the start date.",
+            ));
+        }
+        Ok(())
     }
 
     /// Trims an optional date range and checks that it is real and in order.

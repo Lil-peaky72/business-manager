@@ -13,6 +13,7 @@ use business_manager_operations::catalog::{
 };
 use business_manager_operations::context;
 use business_manager_operations::locations::{self, LocationInput};
+use business_manager_operations::money::{self, RecordInput, RecordType};
 use business_manager_operations::stock::{
     self, BalanceFilter, DocumentInput, DocumentType, LineInput,
 };
@@ -183,6 +184,38 @@ impl World {
         let base = detail.units.iter().find(|u| u.is_base).unwrap().id.clone();
         let carton = detail.units.iter().find(|u| !u.is_base).unwrap().id.clone();
         (product.product.id, base, carton)
+    }
+
+    /// The branch's usual account of a kind.
+    pub fn account(&self, branch: &str, kind: &str) -> String {
+        money::list_accounts(&self.db, &self.owner)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.branch_id == branch && a.kind == kind && a.is_default)
+            .unwrap()
+            .id
+    }
+
+    /// Puts opening cash in a branch.
+    pub fn fund(&mut self, branch: &str, amount: &str) {
+        let account_id = self.account(branch, "cash");
+        money::create_record(
+            &mut self.db,
+            &self.owner,
+            &format!("fund-{branch}"),
+            &RecordInput {
+                doc_type: RecordType::Opening,
+                account_id,
+                to_account_id: None,
+                category_id: None,
+                amount: amount.into(),
+                payee: None,
+                reference: None,
+                note: None,
+                post_now: false,
+            },
+        )
+        .unwrap();
     }
 
     pub fn category(&mut self, name: &str, parent: Option<&str>) -> String {

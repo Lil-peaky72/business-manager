@@ -277,14 +277,15 @@ pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
 #[serde(rename_all = "camelCase")]
 pub struct Alert {
     /// `stock_approvals`, `transfers_in_transit`, `sale_drafts`, `out_of_stock`,
-    /// `over_credit_limit` or `denied_attempts`.
+    /// `over_credit_limit`, `purchase_approvals`, `supplier_bills_overdue`,
+    /// `expense_approvals`, `cash_differences` or `denied_attempts`.
     pub kind: &'static str,
     pub count: i64,
 }
 
 /// Things that need someone's attention now. An entry disappears once dealt with.
 pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
-    const QUERIES: [(&str, &[&str], &str); 6] = [
+    const QUERIES: [(&str, &[&str], &str); 10] = [
         (
             "stock_approvals",
             &["stock.adjust.approve"],
@@ -320,6 +321,31 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
                      WHERE b.business_id=c.business_id AND b.customer_id=c.id),0)
                    -COALESCE((SELECT sum(available_minor) FROM customer_credit_balance k
                      WHERE k.business_id=c.business_id AND k.customer_id=c.id),0)",
+        ),
+        (
+            "purchase_approvals",
+            &["purchase.approve"],
+            "SELECT count(*) FROM purchase_order WHERE business_id=?1 AND status='draft'
+               AND (?2 OR branch_id IN (SELECT value FROM json_each(?3)))",
+        ),
+        (
+            "supplier_bills_overdue",
+            &["supplier_payment.record"],
+            "SELECT count(*) FROM supplier_invoice_balance b JOIN supplier_invoice i ON i.business_id=b.business_id AND i.id=b.invoice_id
+             WHERE b.business_id=?1 AND b.outstanding_minor>0 AND i.due_date<date('now','localtime')
+               AND (?2 OR b.branch_id IN (SELECT value FROM json_each(?3)))",
+        ),
+        (
+            "expense_approvals",
+            &["expense.approve"],
+            "SELECT count(*) FROM cash_document WHERE business_id=?1 AND status='pending'
+               AND (?2 OR branch_id IN (SELECT value FROM json_each(?3)))",
+        ),
+        (
+            "cash_differences",
+            &["cash.adjust.approve"],
+            "SELECT count(*) FROM cash_count WHERE business_id=?1 AND status='pending'
+               AND (?2 OR branch_id IN (SELECT value FROM json_each(?3)))",
         ),
         (
             "denied_attempts",
@@ -489,14 +515,7 @@ pub fn sales_report(
     context::read(db, actor, |session| {
         session.require("sale.view", Scope::Any)?;
         let (from, to) = (date_from.trim(), date_to.trim());
-        session.check_date("dateFrom", from)?;
-        session.check_date("dateTo", to)?;
-        if to < from {
-            return Err(OpsError::invalid(
-                "dateTo",
-                "The end date is before the start date.",
-            ));
-        }
+        session.period(from, to)?;
         let (all, branches) = session.branches_with(&["sale.view"]);
         let connection = session.connection();
         let money = |minor| format_money(minor, &session.currency);

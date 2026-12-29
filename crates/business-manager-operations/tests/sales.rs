@@ -93,6 +93,7 @@ fn cash() -> Tender {
     Tender {
         method: Method::Cash,
         reference: None,
+        account_id: None,
         allow_repeated_reference: false,
     }
 }
@@ -501,6 +502,7 @@ fn a_payment_is_never_posted_twice() {
     input.tender = Tender {
         method: Method::MobileMoney,
         reference: Some("QX12".into()),
+        account_id: None,
         allow_repeated_reference: false,
     };
     let first = payments::record_payment(&mut s.w.db, &owner, "pay-000001", &input).unwrap();

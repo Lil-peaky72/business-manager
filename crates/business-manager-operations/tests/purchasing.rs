@@ -52,6 +52,7 @@ fn yard() -> Yard {
     )
     .unwrap()
     .id;
+    w.fund(&branch, "1000000");
     Yard {
         w,
         owner,
@@ -68,6 +69,7 @@ fn cash() -> Tender {
     Tender {
         method: Method::Cash,
         reference: None,
+        account_id: None,
         allow_repeated_reference: false,
     }
 }
@@ -832,6 +834,8 @@ fn suppliers_keep_contacts_and_history() {
     );
 }
 
+type Work = dyn Fn(&mut Database, usize) -> bool + Send + Sync;
+
 /// Several computers' worth of clicks at once: never more received, invoiced or
 /// paid than is there.
 #[test]
@@ -841,7 +845,7 @@ fn concurrent_deliveries_and_payments_stay_within_limits() {
     let bill = y.bill(&receipt, "2", "48000", "2026-12-01");
     let file = path(&y.w.dir);
     let count = 6;
-    let run = |work: Arc<dyn Fn(&mut Database, usize) -> bool + Send + Sync>| -> usize {
+    let run = |work: Arc<Work>| -> usize {
         let barrier = Arc::new(Barrier::new(count));
         let threads: Vec<_> = (0..count)
             .map(|n| {

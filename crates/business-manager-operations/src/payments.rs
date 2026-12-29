@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::amounts::{format_money, parse_money};
 use crate::context::{self, Scope, Session, new_id, optional_text, text};
 use crate::stock::next_number;
-use crate::{OpsError, Result};
+use crate::{OpsError, Result, money};
 
 /// Recorded by hand; nothing talks to a bank or mobile-money service (D-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,9 @@ impl Method {
 pub struct Tender {
     pub method: Method,
     pub reference: Option<String>,
+    /// The money account used. Left out, the branch's usual one for the method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     /// Confirms that a bank or mobile-money reference seen before is not a mistake.
     #[serde(default)]
     pub allow_repeated_reference: bool,
@@ -181,6 +184,20 @@ pub(crate) fn insert_payment(session: &Session<'_>, new: &NewPayment<'_>) -> Res
             session.now,
             session.today
         ],
+    )?;
+    let (entry_type, change) = if new.incoming {
+        ("customer_payment", new.amount)
+    } else {
+        ("customer_refund", -new.amount)
+    };
+    money::post_payment(
+        session,
+        new.branch_id,
+        new.tender,
+        entry_type,
+        change,
+        "payment",
+        &id,
     )?;
     Ok(id)
 }
@@ -514,6 +531,7 @@ pub fn reverse_payment(
              VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![new_id()?, session.business_id, id, reason, session.user_id, session.now, session.today],
         )?;
+        money::reverse_source(session, "payment", id)?;
         session.audit(
             "payment.reversed",
             "payment",

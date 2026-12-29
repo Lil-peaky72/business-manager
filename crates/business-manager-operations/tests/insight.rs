@@ -90,6 +90,7 @@ fn sell(
                 tender: Tender {
                     method: Method::Cash,
                     reference: None,
+                    account_id: None,
                     allow_repeated_reference: false,
                 },
             }),
@@ -142,6 +143,7 @@ fn dashboard_and_report_follow_sales_returns_and_payments() {
             refund: Some(Tender {
                 method: Method::Cash,
                 reference: None,
+                account_id: None,
                 allow_repeated_reference: false,
             }),
         },
@@ -212,7 +214,7 @@ fn health_reports_what_is_really_wrong() {
     let (mut w, _, piece, store) = trading();
     sell(&mut w, "sale-000001", &store, &piece, "1", "1000");
     let health = insight::system_health(&w.db, &w.owner).unwrap();
-    assert_eq!((health.percent.as_str(), health.checks.len()), ("100", 6));
+    assert_eq!((health.percent.as_str(), health.checks.len()), ("100", 7));
     w.db.transaction(|tx| tx.execute("UPDATE stock_balance SET on_hand_base=1", []))
         .unwrap();
     let health = insight::system_health(&w.db, &w.owner).unwrap();
@@ -224,7 +226,7 @@ fn health_reports_what_is_really_wrong() {
         .collect();
     assert_eq!(
         (health.percent.as_str(), failed),
-        ("83", vec!["stock_ledger"])
+        ("85", vec!["stock_ledger"])
     );
     // Someone edits history behind the app's back.
     w.db.transaction(|tx| {
@@ -234,7 +236,7 @@ fn health_reports_what_is_really_wrong() {
     .unwrap();
     assert_eq!(
         insight::system_health(&w.db, &w.owner).unwrap().percent,
-        "66"
+        "71"
     );
 }
 

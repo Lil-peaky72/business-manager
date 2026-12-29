@@ -50,6 +50,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_7_purchasing",
         include_str!("../migrations/0007_purchasing.sql"),
     ),
+    (
+        8,
+        "milestone_8_money",
+        include_str!("../migrations/0008_money.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1451,13 +1456,72 @@ mod tests {
         assert_eq!(
             codes,
             [
+                "cash.close",
+                "cash.open",
                 "customer.view",
+                "expense.create",
                 "payment.receive",
                 "product.view",
                 "sale.post",
                 "sale.view"
             ]
         );
+        assert!(database.integrity_check().unwrap().is_clean());
+    }
+
+    #[test]
+    fn upgrading_puts_earlier_payments_into_the_cash_ledger() {
+        let mut database = database_at(7);
+        database
+            .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
+                     INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
+                       VALUES ('u', 'b', 'owner', 'Owner', 'x', 'x', 'x');
+                     INSERT INTO branch (id, business_id, code, name, created_at, updated_at)
+                       VALUES ('br', 'b', 'MAIN', 'Main', 'x', 'x'), ('b2', 'b', 'TWO', 'Two', 'x', 'x');
+                     INSERT INTO device (id, business_id, branch_id, kind, number_prefix, created_at, updated_at)
+                       VALUES ('d', 'b', 'br', 'hub', 'MAIN', 'x', 'x');
+                     INSERT INTO payment (id, business_id, branch_id, device_id, direction, doc_number, method, currency, amount_minor, created_by, created_at, business_date)
+                       VALUES ('p1', 'b', 'br', 'd', 'in', 'P1', 'mobile_money', 'TZS', 900, 'u', '1', '2026-01-01'),
+                              ('p2', 'b', 'br', 'd', 'out', 'P2', 'cash', 'TZS', 300, 'u', '2', '2026-01-02'),
+                              ('p3', 'b', 'b2', 'd', 'in', 'P3', 'cash', 'TZS', 500, 'u', '3', '2026-01-03');
+                     INSERT INTO payment_reversal VALUES ('r', 'b', 'p3', 'Mistake', 'u', '4', '2026-01-04');",
+                )
+            })
+            .unwrap();
+        database.migrate_to(LATEST_VERSION).unwrap();
+        let held: Vec<(String, String, i64)> = database
+            .read(|c| {
+                c.prepare("SELECT branch_id, kind, balance_minor FROM money_account_balance ORDER BY 1, 2")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect()
+            })
+            .unwrap();
+        let expected = [
+            ("b2", "bank", 0),
+            ("b2", "cash", 0),
+            ("b2", "mobile_money", 0),
+            ("br", "bank", 0),
+            // Cash was refunded that nobody had recorded as received.
+            ("br", "cash", -300),
+            ("br", "mobile_money", 900),
+        ]
+        .map(|(b, k, v)| (b.to_owned(), k.to_owned(), v));
+        assert_eq!(held, expected);
+        let entries: i64 = database
+            .read(|c| c.query_row("SELECT count(*) FROM cash_entry", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(entries, 4);
+        // New branches get their accounts too.
+        database
+            .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch("INSERT INTO branch (id, business_id, code, name, created_at, updated_at) VALUES ('b3', 'b', 'NEW', 'New', 'x', 'x');")?;
+                assert_eq!(tx.query_row("SELECT count(*) FROM money_account WHERE branch_id='b3'", [], |r| r.get::<_, i64>(0))?, 3);
+                assert!(tx.execute("UPDATE cash_entry SET amount_minor=1", []).is_err());
+                Ok(())
+            })
+            .unwrap();
         assert!(database.integrity_check().unwrap().is_clean());
     }
 }

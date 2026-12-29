@@ -147,7 +147,7 @@ pub fn verify_chain(
 }
 
 /// Filter groups offered on screen, and the action prefixes each one covers.
-const CATEGORIES: [(&str, &[&str]); 16] = [
+const CATEGORIES: [(&str, &[&str]); 19] = [
     ("products", &["product.", "product_unit.", "unit."]),
     ("categories", &["category."]),
     ("prices", &["price."]),
@@ -170,6 +170,9 @@ const CATEGORIES: [(&str, &[&str]); 16] = [
             "supplier_return.",
         ],
     ),
+    ("cash", &["cash."]),
+    ("expenses", &["expense."]),
+    ("reports", &["report."]),
     ("employees", &["employee."]),
     ("roles", &["role."]),
     ("settings", &["business."]),
@@ -260,6 +263,12 @@ const ENTITY_LABEL: &str = "
     WHEN 'supplier_payment' THEN (SELECT doc_number FROM supplier_payment x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'supplier_credit' THEN (SELECT doc_number FROM supplier_credit x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'supplier_return' THEN (SELECT doc_number FROM supplier_return x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'money_account' THEN (SELECT name FROM money_account x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'cash_document' THEN (SELECT doc_number FROM cash_document x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'cash_count' THEN (SELECT doc_number FROM cash_count x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'expense_category' THEN (SELECT name FROM expense_category x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
+    WHEN 'cash_shift' THEN (SELECT m.name FROM cash_shift x JOIN money_account m ON m.business_id=x.business_id AND m.id=x.account_id
+        WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'employee' THEN (SELECT full_name FROM employee x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'role' THEN (SELECT name FROM role x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'user_role' THEN (SELECT u.display_name || ' · ' || r.name FROM app_user u, role r

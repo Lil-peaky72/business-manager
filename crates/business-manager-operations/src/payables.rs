@@ -16,7 +16,7 @@ use crate::context::{self, Scope, Session, new_id, optional_text, text};
 use crate::payments::Tender;
 use crate::purchasing::{Page, PurchaseFilter, page};
 use crate::stock::{self, next_number};
-use crate::{OpsError, Result};
+use crate::{OpsError, Result, money};
 
 fn supplier_terms(session: &Session<'_>, id: &str) -> Result<Option<i64>> {
     session
@@ -692,6 +692,20 @@ fn insert_payment(session: &Session<'_>, new: &NewSupplierPayment<'_>) -> Result
             next_number(session, "supplier_payment", &format!("direction='{direction}'"), code)?, method, reference,
             new.note, session.currency, new.amount, session.user_id, session.now, session.today],
     )?;
+    let (entry_type, change) = if new.outgoing {
+        ("supplier_payment", -new.amount)
+    } else {
+        ("supplier_refund", new.amount)
+    };
+    money::post_payment(
+        session,
+        new.branch_id,
+        new.tender,
+        entry_type,
+        change,
+        "supplier_payment",
+        &id,
+    )?;
     Ok(id)
 }
 
@@ -874,6 +888,7 @@ pub fn reverse_supplier_payment(
              VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![new_id()?, session.business_id, id, reason, session.user_id, session.now, session.today],
         )?;
+        money::reverse_source(session, "supplier_payment", id)?;
         session.audit(
             "supplier_payment.reversed",
             "supplier_payment",

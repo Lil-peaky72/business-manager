@@ -43,7 +43,29 @@ const SUPPLIERS: &str = "
             AND NOT EXISTS(SELECT 1 FROM supplier_payment_reversal v WHERE v.business_id=p.business_id AND v.payment_id=p.id)),0)
         +COALESCE((SELECT sum(amount_minor) FROM supplier_payment WHERE business_id=?1 AND direction='in'),0)";
 
-/// `stock_ledger`, `customer_balances`, `supplier_balances` and `audit_history`.
+/// Every payment, money record and accepted difference has exactly the cash
+/// movement it should, and no cash account is below zero.
+const CASH: &str = "
+  SELECT NOT EXISTS(SELECT 1 FROM money_account_balance WHERE business_id=?1 AND kind='cash' AND balance_minor<0)
+     AND NOT EXISTS(
+       SELECT 1 FROM (
+         SELECT 'payment' AS source,p.id AS id,CASE WHEN v.id IS NOT NULL THEN 0 WHEN p.direction='in' THEN p.amount_minor ELSE -p.amount_minor END AS amount
+           FROM payment p LEFT JOIN payment_reversal v ON v.business_id=p.business_id AND v.payment_id=p.id WHERE p.business_id=?1
+         UNION ALL
+         SELECT 'supplier_payment',p.id,CASE WHEN v.id IS NOT NULL THEN 0 WHEN p.direction='in' THEN p.amount_minor ELSE -p.amount_minor END
+           FROM supplier_payment p LEFT JOIN supplier_payment_reversal v ON v.business_id=p.business_id AND v.payment_id=p.id WHERE p.business_id=?1
+         UNION ALL
+         SELECT 'cash_document',d.id,CASE WHEN d.status<>'posted' OR d.doc_type='transfer' THEN 0
+                WHEN d.doc_type IN ('opening','contribution') THEN d.amount_minor ELSE -d.amount_minor END
+           FROM cash_document d WHERE d.business_id=?1
+         UNION ALL
+         SELECT 'cash_count',n.id,CASE n.status WHEN 'posted' THEN n.counted_minor-n.expected_minor ELSE 0 END
+           FROM cash_count n WHERE n.business_id=?1) s
+       WHERE s.amount<>COALESCE((SELECT sum(e.amount_minor) FROM cash_entry e
+               WHERE e.business_id=?1 AND e.source_type=s.source AND e.source_id=s.id),0))";
+
+/// `stock_ledger`, `customer_balances`, `supplier_balances`,
+/// `cash_ledger` and `audit_history`.
 pub fn record_checks(
     connection: &Connection,
     business_id: &str,
@@ -61,6 +83,10 @@ pub fn record_checks(
         HealthCheck {
             code: "supplier_balances",
             ok: holds(SUPPLIERS)?,
+        },
+        HealthCheck {
+            code: "cash_ledger",
+            ok: holds(CASH)?,
         },
         HealthCheck {
             code: "audit_history",

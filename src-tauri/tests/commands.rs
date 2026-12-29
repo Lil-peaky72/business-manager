@@ -304,13 +304,36 @@ fn milestone_5_operations_work_over_ipc() {
         assert_eq!((&board["productsInStock"]["value"], &board["team"]["value"]), (&json!("1"), &json!("1")));
         assert_eq!(board["roles"], json!([{"role": "Owner", "count": 1}]));
         let health = call(&w, "system_health", json!({})).unwrap();
-        assert_eq!((&health["percent"], health["checks"].as_array().unwrap().len()), (&json!("100"), 5));
+        assert_eq!((&health["percent"], health["checks"].as_array().unwrap().len()), (&json!("100"), 7));
         assert!(call(&w, "list_alerts", json!({})).unwrap().is_array());
         let hits = call(&w, "search_everything", json!({"query": "juma"})).unwrap();
         assert!(hits.as_array().unwrap().iter().any(|hit| hit["kind"] == "customer" && hit["id"] == customer["id"]));
         let report = call(&w, "sales_report", json!({"dateFrom": today, "dateTo": today})).unwrap();
         assert_eq!((&report["sold"], &report["returned"], &report["net"], &report["received"], &report["refunded"]),
             (&json!("28,000"), &json!("14,000"), &json!("14,000"), &json!("23,000"), &json!("9,000")));
+        // Milestones 7 to 9: buy, pay, count the cash and read the reports.
+        let supplier = call(&w, "create_supplier", json!({"input": {"name": "Mills"}})).unwrap();
+        let order = call(&w, "save_purchase_order", json!({"requestId": "order-000001", "draft": null, "input": {
+            "supplierId": supplier["id"], "locationId": store, "expectedDate": null, "note": null,
+            "lines": [{"productUnitId": crate_unit, "quantity": "2", "unitCost": "10000"}]}})).unwrap();
+        let order = call(&w, "approve_purchase_order", json!({"order": {"id": order["id"], "version": order["version"]}})).unwrap();
+        let delivery = call(&w, "receive_goods", json!({"requestId": "goods-000001", "input": {"orderId": order["id"],
+            "lines": [{"orderLineId": order["lines"][0]["id"], "quantity": "2"}]}})).unwrap();
+        call(&w, "record_supplier_invoice", json!({"requestId": "bill-0000001", "input": {"supplierId": supplier["id"], "branchId": branch,
+            "invoiceDate": today, "total": "20,000", "lines": [{"receiptLineId": delivery["lines"][0]["id"], "quantity": "2", "amount": "20000"}]}})).unwrap();
+        // 15,000 came in as cash and 9,000 was refunded, so 6,000 is there to pay with.
+        let pay = |id: &str, amount: &str| call(&w, "pay_supplier", json!({"requestId": id, "input": {"supplierId": supplier["id"],
+            "branchId": branch, "amount": amount, "tender": {"method": "cash", "reference": null}}}));
+        assert_eq!(pay("supplier-0001", "6001").unwrap_err()["code"], "conflict");
+        assert_eq!(pay("supplier-0002", "6000").unwrap()["number"], "MAIN-SPY-000001");
+        assert_eq!(call(&w, "supplier_statement", json!({"id": supplier["id"]})).unwrap()["closingBalance"], "14,000");
+        let accounts = call(&w, "list_money_accounts", json!({})).unwrap();
+        assert_eq!((&accounts[0]["kind"], &accounts[0]["balance"]), (&json!("cash"), &json!("0")));
+        assert_eq!(call(&w, "cash_position", json!({"dateFrom": today, "dateTo": today})).unwrap()["closing"], "8,000");
+        for kind in call(&w, "available_reports", json!({})).unwrap().as_array().unwrap() {
+            let request = json!({"kind": kind, "dateFrom": today, "dateTo": today});
+            assert!(call(&w, "run_report", json!({"request": request})).unwrap()["columns"].is_array(), "{kind}");
+        }
         let details = json!({"name": "Test Traders", "timeZone": "Africa/Dar_es_Salaam", "locale": "en-TZ",
             "taxNumber": null, "address": "Arusha", "phone": null, "email": null});
         assert_eq!(call(&w, "update_business_details", json!({"input": details})).unwrap()["address"], "Arusha");
@@ -330,6 +353,6 @@ fn milestone_5_operations_work_over_ipc() {
     assert!(call(&w, "list_products", json!({"filter": {}})).is_err(), "a restart signs out");
     call(&w, "login", login).unwrap();
     let balances = call(&w, "list_balances", json!({"filter": {"locationId": store}})).unwrap();
-    assert_eq!((&balances["items"][0]["productId"], &balances["items"][0]["onHand"]), (&product, &json!("288")));
-    assert_eq!(balances["items"][0]["equivalent"], "12 crt");
+    assert_eq!((&balances["items"][0]["productId"], &balances["items"][0]["onHand"]), (&product, &json!("336")));
+    assert_eq!(balances["items"][0]["equivalent"], "14 crt");
 }
