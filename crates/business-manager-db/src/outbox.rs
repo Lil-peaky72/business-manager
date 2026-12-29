@@ -76,7 +76,7 @@ pub const BRANCH_TABLES: [&str; 35] = [
 ];
 
 /// Never leave this computer: settings, secrets, queues and rebuildable totals.
-pub const LOCAL_TABLES: [&str; 14] = [
+pub const LOCAL_TABLES: [&str; 15] = [
     "schema_migrations",
     "permission_catalog",
     "default_role_permission",
@@ -91,6 +91,7 @@ pub const LOCAL_TABLES: [&str; 14] = [
     "user_auth",
     "stock_balance",
     "device",
+    "licence_file",
 ];
 
 /// Drafts are private to the screen that makes them. Once the parent is posted

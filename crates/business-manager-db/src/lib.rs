@@ -65,6 +65,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_10_sync",
         include_str!("../migrations/0009_sync.sql"),
     ),
+    (
+        10,
+        "milestone_11_licensing",
+        include_str!("../migrations/0010_licensing.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
