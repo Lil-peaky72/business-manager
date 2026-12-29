@@ -1,0 +1,2 @@
+# The migration runner checksums these bytes: CRLF conversion on Windows would change them.
+*.sql text eol=lf

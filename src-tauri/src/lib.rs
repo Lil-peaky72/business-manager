@@ -1,0 +1,67 @@
+use std::sync::{Arc, Mutex};
+
+use bm_core::database::{LocalDatabase, NotInstalledDatabase};
+use bm_core::startup::{run_startup, StartupReport};
+use tauri::{Manager, Runtime};
+
+pub struct AppState {
+    database: Arc<dyn LocalDatabase>,
+    /// Stops a retry from overlapping a startup that is still running.
+    startup_lock: Arc<Mutex<()>>,
+}
+
+impl AppState {
+    pub fn new(database: Arc<dyn LocalDatabase>) -> Self {
+        Self { database, startup_lock: Arc::default() }
+    }
+}
+
+#[tauri::command]
+async fn app_startup<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+) -> Result<StartupReport, String> {
+    let database = state.database.clone();
+    let lock = state.startup_lock.clone();
+    let data_dir = app.path().app_local_data_dir().map_err(|e| e.to_string());
+    let version = app.package_info().version.to_string();
+    // Opening and migrating a database blocks, so keep it off the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        run_startup(database.as_ref(), data_dir, &version, &|line| log::error!("{line}"))
+    })
+    .await
+    .map_err(|e| {
+        log::error!("startup task failed: {e}");
+        "startup_task_failed".to_owned()
+    })
+}
+
+/// Shared by the application and its tests so both register the same commands.
+pub fn configure<R: Runtime>(
+    builder: tauri::Builder<R>,
+    database: Arc<dyn LocalDatabase>,
+) -> tauri::Builder<R> {
+    builder
+        .manage(AppState::new(database))
+        .invoke_handler(tauri::generate_handler![app_startup])
+}
+
+pub fn run() {
+    // Integration point: replace with the SQLite implementation of the port.
+    let database = Arc::new(NotInstalledDatabase);
+    let builder = tauri::Builder::default()
+        // A second process must never open the same local database.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build());
+    if let Err(error) = configure(builder, database).run(tauri::generate_context!()) {
+        log::error!("application failed to run: {error}");
+        eprintln!("Business Manager failed to start: {error}");
+        std::process::exit(1);
+    }
+}
