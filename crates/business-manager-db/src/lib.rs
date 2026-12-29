@@ -70,6 +70,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_11_licensing",
         include_str!("../migrations/0010_licensing.sql"),
     ),
+    (
+        11,
+        "milestone_12_recovery",
+        include_str!("../migrations/0011_recovery.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -144,6 +149,34 @@ impl Database {
         }
         let connection = Connection::open(path)?;
         Self::initialize(connection, key, true, LATEST_VERSION)
+    }
+
+    /// Like [`Self::open`], but if this version must change the schema of an
+    /// existing database, first writes a verified copy of it, unchanged and
+    /// under the same key, into `copies`. Without that copy nothing is changed.
+    pub fn open_keeping_copy(
+        path: impl AsRef<Path>,
+        key: &[u8],
+        copies: impl AsRef<Path>,
+    ) -> Result<Self, DatabaseError> {
+        validate_key(key)?;
+        let path = path.as_ref();
+        if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            // Target 0 opens the database as it is.
+            let current = Self::initialize(Connection::open(path)?, key, true, 0)?;
+            let version = current.schema_version()?;
+            if version > 0 && version < LATEST_VERSION {
+                std::fs::create_dir_all(&copies)?;
+                let stamp: String = current.connection.query_row(
+                    "SELECT strftime('%Y%m%d-%H%M%S','now')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let name = format!("before-upgrade-v{version}-{stamp}.db");
+                current.backup_to(copies.as_ref().join(name), key)?;
+            }
+        }
+        Self::open(path, key)
     }
 
     /// Opens an encrypted in-memory database for tests and isolated operations.
@@ -445,7 +478,8 @@ impl Database {
             )?;
 
             let backup = Backup::new(&self.connection, &mut target)?;
-            backup.run_to_completion(128, Duration::from_millis(50), None)?;
+            // The caller already holds the only connection, so pausing helps nobody.
+            backup.run_to_completion(1024, Duration::ZERO, None)?;
             drop(backup);
 
             let cipher_version: String =
@@ -1423,6 +1457,38 @@ mod tests {
         let database = Database::initialize(connection, &KEY, false, version).unwrap();
         assert_eq!(database.schema_version().unwrap(), version);
         database
+    }
+
+    #[test]
+    fn an_upgrade_first_keeps_a_copy_of_the_old_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, copies) = (dir.path().join("business.db"), dir.path().join("copies"));
+        drop(Database::initialize(Connection::open(&path).unwrap(), &KEY, true, 6).unwrap());
+        let now = Database::open_keeping_copy(&path, &KEY, &copies).unwrap();
+        assert_eq!(now.schema_version().unwrap(), LATEST_VERSION);
+        drop(now);
+        let copy = std::fs::read_dir(&copies)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let old = Database::initialize(Connection::open(&copy).unwrap(), &KEY, false, 0).unwrap();
+        assert_eq!(old.schema_version().unwrap(), 6);
+        drop(old);
+        // Only an upgrade makes one; a new or current database does not.
+        drop(Database::open_keeping_copy(&path, &KEY, &copies).unwrap());
+        drop(Database::open_keeping_copy(dir.path().join("new.db"), &KEY, &copies).unwrap());
+        assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 1);
+
+        // Without room for the copy, nothing is changed.
+        let blocked = dir.path().join("blocked.db");
+        drop(Database::initialize(Connection::open(&blocked).unwrap(), &KEY, true, 6).unwrap());
+        std::fs::write(dir.path().join("file"), b"x").unwrap();
+        assert!(Database::open_keeping_copy(&blocked, &KEY, dir.path().join("file")).is_err());
+        let same =
+            Database::initialize(Connection::open(&blocked).unwrap(), &KEY, true, 0).unwrap();
+        assert_eq!(same.schema_version().unwrap(), 6);
     }
 
     #[test]

@@ -278,14 +278,15 @@ pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
 pub struct Alert {
     /// `stock_approvals`, `transfers_in_transit`, `sale_drafts`, `out_of_stock`,
     /// `over_credit_limit`, `purchase_approvals`, `supplier_bills_overdue`,
-    /// `expense_approvals`, `cash_differences` or `denied_attempts`.
+    /// `expense_approvals`, `cash_differences`, `backup_due` (owner only) or
+    /// `denied_attempts`.
     pub kind: &'static str,
     pub count: i64,
 }
 
 /// Things that need someone's attention now. An entry disappears once dealt with.
 pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
-    const QUERIES: [(&str, &[&str], &str); 10] = [
+    const QUERIES: [(&str, &[&str], &str); 11] = [
         (
             "stock_approvals",
             &["stock.adjust.approve"],
@@ -346,6 +347,14 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
             &["cash.adjust.approve"],
             "SELECT count(*) FROM cash_count WHERE business_id=?1 AND status='pending'
                AND (?2 OR branch_id IN (SELECT value FROM json_each(?3)))",
+        ),
+        // Held by nobody but the owner, who may do everything.
+        (
+            "backup_due",
+            &["owner"],
+            "SELECT count(*) FROM backup_setting s WHERE s.business_id=?1 AND s.every_days IS NOT NULL AND ?2 AND ?3 IS NOT NULL
+               AND COALESCE((SELECT max(created_at) FROM backup_record r WHERE r.business_id=s.business_id),s.updated_at)
+                   <strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||s.every_days||' days')",
         ),
         (
             "denied_attempts",

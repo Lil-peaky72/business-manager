@@ -1128,7 +1128,7 @@ pub struct ReportFile {
 }
 
 /// One CSV field. Text that a spreadsheet would run as a formula is disarmed.
-pub(crate) fn csv_field(value: &str, is_text: bool) -> String {
+pub fn csv_field(value: &str, is_text: bool) -> String {
     let value = if is_text && value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{value}")
     } else {
