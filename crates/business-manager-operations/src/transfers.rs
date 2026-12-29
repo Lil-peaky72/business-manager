@@ -344,6 +344,11 @@ pub fn dispatch_transfer(
                 "Choose two different locations.",
             ));
         }
+        if session.is_connected() && to.branch_id != from.branch_id {
+            return Err(OpsError::conflict(
+                "Transfers to a branch with its own computer are not available yet.",
+            ));
+        }
         from.require_active()?;
         to.require_active()?;
         if input.lines.is_empty() || input.lines.len() > MAX_LINES {

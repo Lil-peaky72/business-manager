@@ -3,12 +3,17 @@
 //! The host is responsible for obtaining the key from the Windows-protected key
 //! provider. This crate never persists or logs the plaintext database key.
 
+pub mod outbox;
+
+use outbox::Change;
 use rusqlite::backup::Backup;
 use rusqlite::config::DbConfig;
+use rusqlite::hooks::Action;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -54,6 +59,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         8,
         "milestone_8_money",
         include_str!("../migrations/0008_money.sql"),
+    ),
+    (
+        9,
+        "milestone_10_sync",
+        include_str!("../migrations/0009_sync.sql"),
     ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -105,6 +115,8 @@ impl IntegrityReport {
 /// connection or arbitrary SQL execution to the React webview.
 pub struct Database {
     connection: Connection,
+    /// Rows touched by the transaction in progress.
+    changes: Arc<Mutex<Vec<Change>>>,
 }
 
 impl Database {
@@ -137,7 +149,7 @@ impl Database {
     }
 
     fn initialize(
-        connection: Connection,
+        mut connection: Connection,
         key: &[u8],
         use_wal: bool,
         target: i64,
@@ -181,7 +193,23 @@ impl Database {
             }
         }
 
-        let mut database = Self { connection };
+        let changes: Arc<Mutex<Vec<Change>>> = Arc::default();
+        let log = changes.clone();
+        connection.update_hook(Some(
+            move |action: Action, _: &str, table: &str, rowid: i64| {
+                log.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Change {
+                        table: table.to_owned(),
+                        rowid,
+                        deleted: action == Action::SQLITE_DELETE,
+                    });
+            },
+        ))?;
+        let mut database = Self {
+            connection,
+            changes,
+        };
         database.migrate_to(target)?;
         let report = database.integrity_check()?;
         if !report.is_clean() {
@@ -211,9 +239,49 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(E::from)?;
+        let changes = || self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        changes().clear();
         let result = operation(&transaction)?;
+        let touched = std::mem::take(&mut *changes());
+        outbox::capture(&transaction, &touched).map_err(E::from)?;
         transaction.commit().map_err(E::from)?;
         Ok(result)
+    }
+
+    /// Writes records that another trusted copy already accepted: events from
+    /// the central service, or this computer's own after a restore.
+    ///
+    /// Triggers guard how people change records, so they are off here; keys,
+    /// uniqueness and checks still apply. Nothing is queued for sending. The
+    /// caller must have verified where the records came from, and must rebuild
+    /// and check derived totals before the business continues.
+    pub fn replicate<T, E>(
+        &mut self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        const TRIGGERS: DbConfig = DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+        self.connection
+            .set_db_config(TRIGGERS, false)
+            .map_err(E::from)?;
+        let result = (|| {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(E::from)?;
+            transaction
+                .execute_batch("PRAGMA defer_foreign_keys = ON;")
+                .map_err(E::from)?;
+            let result = operation(&transaction)?;
+            transaction.commit().map_err(E::from)?;
+            Ok(result)
+        })();
+        self.connection
+            .set_db_config(TRIGGERS, true)
+            .map_err(E::from)?;
+        result
     }
 
     /// Provides read-only access to the connection for Rust domain services.
@@ -1356,9 +1424,8 @@ mod tests {
     fn upgrades_a_foundation_only_database_and_keeps_its_data() {
         let mut database = database_at(1);
         database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch("INSERT INTO app_meta VALUES ('kept', 'yes', 'x');")
-            })
+            .connection
+            .execute_batch("INSERT INTO app_meta VALUES ('kept', 'yes', 'x');")
             .unwrap();
         database.migrate_to(LATEST_VERSION).unwrap();
         assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
@@ -1376,9 +1443,7 @@ mod tests {
     #[test]
     fn upgrades_a_milestone_4_business_with_its_history_and_staff_roles() {
         let mut database = database_at(3);
-        database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(
+        database.connection.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
                        VALUES ('u', 'b', 'owner', 'Owner', 'x', 'x', 'x');
@@ -1390,10 +1455,7 @@ mod tests {
                        ('o', 'b', 'Owner', 1, 'x'), ('s', 'b', 'Seller', 0, 'x'), ('c', 'b', 'Our own role', 0, 'x');
                      INSERT INTO role_permission VALUES ('b', 's', 'employee.view');
                      INSERT INTO audit_log (id, business_id, branch_id, device_id, actor_user_id, action, entity_type, occurred_at, hash)
-                       VALUES ('a', 'b', 'br', 'd', 'u', 'role.created', 'role', 'x', zeroblob(32));",
-                )
-            })
-            .unwrap();
+                       VALUES ('a', 'b', 'br', 'd', 'u', 'role.created', 'role', 'x', zeroblob(32));").unwrap();
         database.migrate_to(LATEST_VERSION).unwrap();
         let permissions = |role: &str| -> Vec<String> {
             database
@@ -1435,15 +1497,10 @@ mod tests {
     #[test]
     fn upgrades_milestone_5_without_restoring_permissions_the_owner_removed() {
         let mut database = database_at(4);
-        database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(
+        database.connection.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO role (id, business_id, name, is_system, created_at) VALUES ('c', 'b', 'Cashier', 0, 'x');
-                     INSERT INTO role_permission VALUES ('b', 'c', 'product.view');",
-                )
-            })
-            .unwrap();
+                     INSERT INTO role_permission VALUES ('b', 'c', 'product.view');").unwrap();
         database.migrate_to(LATEST_VERSION).unwrap();
         let codes: Vec<String> = database
             .read(|c| {
@@ -1472,9 +1529,7 @@ mod tests {
     #[test]
     fn upgrading_puts_earlier_payments_into_the_cash_ledger() {
         let mut database = database_at(7);
-        database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(
+        database.connection.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
                        VALUES ('u', 'b', 'owner', 'Owner', 'x', 'x', 'x');
@@ -1486,10 +1541,7 @@ mod tests {
                        VALUES ('p1', 'b', 'br', 'd', 'in', 'P1', 'mobile_money', 'TZS', 900, 'u', '1', '2026-01-01'),
                               ('p2', 'b', 'br', 'd', 'out', 'P2', 'cash', 'TZS', 300, 'u', '2', '2026-01-02'),
                               ('p3', 'b', 'b2', 'd', 'in', 'P3', 'cash', 'TZS', 500, 'u', '3', '2026-01-03');
-                     INSERT INTO payment_reversal VALUES ('r', 'b', 'p3', 'Mistake', 'u', '4', '2026-01-04');",
-                )
-            })
-            .unwrap();
+                     INSERT INTO payment_reversal VALUES ('r', 'b', 'p3', 'Mistake', 'u', '4', '2026-01-04');").unwrap();
         database.migrate_to(LATEST_VERSION).unwrap();
         let held: Vec<(String, String, i64)> = database
             .read(|c| {
@@ -1523,5 +1575,41 @@ mod tests {
             })
             .unwrap();
         assert!(database.integrity_check().unwrap().is_clean());
+    }
+
+    #[test]
+    fn every_table_is_shared_branch_owned_or_local() {
+        let database = Database::open_in_memory(&KEY).unwrap();
+        let mut tables: Vec<String> = database
+            .read(|c| {
+                c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY 1")?
+                    .query_map([], |r| r.get(0))?
+                    .collect()
+            })
+            .unwrap();
+        let mut known: Vec<&str> = [
+            &outbox::SHARED_TABLES[..],
+            &outbox::BRANCH_TABLES[..],
+            &outbox::LOCAL_TABLES[..],
+        ]
+        .concat();
+        known.sort_unstable();
+        tables.sort_unstable();
+        assert_eq!(tables, known, "decide whether a new table is synced");
+    }
+
+    #[test]
+    fn replication_turns_triggers_off_only_for_itself() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        let failed: Result<(), rusqlite::Error> = database.replicate(|tx| {
+            tx.execute("INSERT INTO unit VALUES ('u','nobody','A','a','x','x')", [])?;
+            Ok(())
+        });
+        assert!(failed.is_err(), "keys are still checked at the end");
+        let enabled = database
+            .connection
+            .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
+            .unwrap();
+        assert!(enabled);
     }
 }

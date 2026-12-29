@@ -1,0 +1,733 @@
+//! Two computers with real encrypted databases against the real service.
+//!
+//! Needs Node and PostgreSQL, so these run only when asked for:
+//! `BM_TEST_DATABASE_URL=postgres://… cargo test -- --ignored`
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use bm_core::actor::{Actor, ActorProvider};
+use business_manager_db::Database;
+use business_manager_identity::{Identity, Registration};
+use business_manager_operations::catalog::{self, ProductInput, UnitInput};
+use business_manager_operations::customers::{self, CustomerInput};
+use business_manager_operations::locations::{self, LocationInput};
+use business_manager_operations::payments::{Method, Tender};
+use business_manager_operations::pricing::{self, PriceInput};
+use business_manager_operations::sales::{
+    self, PostSaleInput, Sale, SaleInput, SaleLineInput, SalePayment,
+};
+use business_manager_operations::stock::{self, DocumentInput, DocumentType, LineInput};
+use business_manager_operations::{OpsError, context, integrity, money};
+use business_manager_sync::*;
+
+const DB_KEY: [u8; 32] = [0x33; 32];
+const PASSWORD: &str = "correct horse battery";
+
+struct Service {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    url: String,
+}
+
+impl Service {
+    fn start() -> Self {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server");
+        let mut child = Command::new("node")
+            .arg("test/live.ts")
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("node is needed for this test");
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut service = Self {
+            child,
+            input,
+            output,
+            url: String::new(),
+        };
+        service.url = service.line();
+        assert!(service.url.starts_with("http"), "the service did not start");
+        service
+    }
+    fn line(&mut self) -> String {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    }
+    fn code(&mut self, request: &str) -> String {
+        writeln!(self.input, "{request}").unwrap();
+        self.line()
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = writeln!(self.input, "stop");
+        let _ = self.child.wait();
+    }
+}
+
+/// Fails on purpose: `1` loses the request, `2` loses the answer.
+#[derive(Default)]
+struct Faults(AtomicU32);
+
+struct Flaky(HttpTransport, Arc<Faults>);
+
+impl Transport for Flaky {
+    fn send(&self, request: &Request) -> Result<Reply, String> {
+        match self.1.0.swap(0, Ordering::SeqCst) {
+            1 => Err("no route to host".into()),
+            2 => {
+                self.0.send(request)?;
+                Err("connection reset".into())
+            }
+            _ => self.0.send(request),
+        }
+    }
+}
+
+struct Pc {
+    dir: tempfile::TempDir,
+    store: Mutex<Database>,
+    client: Client,
+    faults: Arc<Faults>,
+    owner: Actor,
+    branch: String,
+    location: String,
+}
+
+fn client(url: &str, key: u8, faults: &Arc<Faults>) -> Client {
+    Client::new(
+        Box::new(Flaky(HttpTransport::new(url).unwrap(), faults.clone())),
+        &[key; 32],
+    )
+}
+
+fn open(dir: &tempfile::TempDir) -> Database {
+    Database::open(dir.path().join("business.db"), &DB_KEY).unwrap()
+}
+
+fn sign_in(dir: &tempfile::TempDir) -> Actor {
+    let identity = Identity::new(Mutex::new(open(dir))).unwrap();
+    identity.login("owner", PASSWORD.to_owned().into()).unwrap();
+    identity.require_actor().unwrap()
+}
+
+impl Pc {
+    fn db<T>(&self, work: impl FnOnce(&mut Database) -> T) -> T {
+        work(&mut self.store.lock().unwrap())
+    }
+    fn sync(&self) -> Result<Outcome, SyncError> {
+        sync_once(&self.store, &self.client)
+    }
+    fn count(&self, sql: &str) -> i64 {
+        self.db(|db| db.read(|c| c.query_row(sql, [], |r| r.get(0))).unwrap())
+    }
+    fn state(&self) -> &'static str {
+        self.db(|db| status(db, &self.owner).unwrap().state)
+    }
+    fn assert_sound(&self) {
+        let failed: Vec<_> = self
+            .db(|db| {
+                assert!(db.integrity_check().unwrap().is_clean());
+                db.read(|c| integrity::record_checks(c, &self.owner.business_id))
+            })
+            .unwrap()
+            .into_iter()
+            .filter(|c| !c.ok)
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    /// The first computer: a registered business with a year behind it.
+    fn first(url: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        Identity::new(Mutex::new(open(&dir)))
+            .unwrap()
+            .register(Registration {
+                business_name: "Test Traders".into(),
+                owner_name: "Test Owner".into(),
+                login: "owner".into(),
+                password: PASSWORD.to_owned().into(),
+            })
+            .unwrap();
+        let owner = sign_in(&dir);
+        let mut db = open(&dir);
+        let branch = locations::list_branches(&db, &owner).unwrap()[0].id.clone();
+        let location = add_location(&mut db, &owner, &branch, "Store");
+        let faults = Arc::new(Faults::default());
+        Self {
+            client: client(url, 1, &faults),
+            dir,
+            store: Mutex::new(db),
+            faults,
+            owner,
+            branch,
+            location,
+        }
+    }
+
+    fn product(&self, sku: &str) -> String {
+        self.db(|db| {
+            let units = catalog::list_units(db, &self.owner).unwrap();
+            let unit = match units.iter().find(|u| u.name == "Piece") {
+                Some(unit) => unit.id.clone(),
+                None => {
+                    catalog::create_unit(
+                        db,
+                        &self.owner,
+                        &UnitInput {
+                            name: "Piece".into(),
+                            symbol: "pc".into(),
+                        },
+                    )
+                    .unwrap()
+                    .id
+                }
+            };
+            let made = catalog::create_product(
+                db,
+                &self.owner,
+                &ProductInput {
+                    sku: sku.into(),
+                    name: format!("Product {sku}"),
+                    description: None,
+                    category_id: None,
+                    base_unit_id: unit,
+                    qty_scale: 0,
+                },
+            )
+            .unwrap();
+            let piece = made.units[0].id.clone();
+            let today = context::my_permissions(db, &self.owner).unwrap().today;
+            pricing::set_price(
+                db,
+                &self.owner,
+                &format!("price-{piece}")[..32],
+                &PriceInput {
+                    product_unit_id: piece.clone(),
+                    min_quantity: None,
+                    unit_price: "1000".into(),
+                    valid_from: today,
+                    valid_to: None,
+                },
+            )
+            .unwrap();
+            piece
+        })
+    }
+
+    fn stock_up(&self, request: &str, piece: &str, quantity: &str) {
+        self.db(|db| {
+            stock::create_document(
+                db,
+                &self.owner,
+                request,
+                &DocumentInput {
+                    doc_type: DocumentType::Receipt,
+                    location_id: self.location.clone(),
+                    supplier_name: None,
+                    reference: None,
+                    reason: None,
+                    lines: vec![LineInput {
+                        product_unit_id: piece.into(),
+                        quantity: quantity.into(),
+                        unit_cost: None,
+                        direction: None,
+                    }],
+                    post_now: false,
+                    counted_as_of: None,
+                },
+            )
+            .unwrap();
+        });
+    }
+
+    fn sell(&self, request: &str, piece: &str, quantity: u32) -> Result<Sale, OpsError> {
+        let total = (quantity * 1000).to_string();
+        self.db(|db| {
+            sales::post_sale(
+                db,
+                &self.owner,
+                request,
+                &PostSaleInput {
+                    draft: None,
+                    sale: Some(SaleInput {
+                        location_id: self.location.clone(),
+                        customer_id: None,
+                        note: None,
+                        lines: vec![SaleLineInput {
+                            product_unit_id: piece.into(),
+                            quantity: quantity.to_string(),
+                            unit_price: None,
+                            discount: None,
+                        }],
+                    }),
+                    expected_total: total.clone(),
+                    use_credit: None,
+                    payment: Some(SalePayment {
+                        amount: total,
+                        tender: Tender {
+                            method: Method::Cash,
+                            reference: None,
+                            account_id: None,
+                            allow_repeated_reference: false,
+                        },
+                    }),
+                },
+            )
+        })
+    }
+
+    fn customer(&self, name: &str) -> customers::Customer {
+        self.db(|db| {
+            customers::list_customers(db, &self.owner, &Default::default())
+                .unwrap()
+                .items
+                .into_iter()
+                .find(|c| c.name.starts_with(name))
+                .unwrap_or_else(|| panic!("no customer {name}"))
+        })
+    }
+
+    fn rename(&self, from: &str, to: &str) {
+        let c = self.customer(from);
+        self.db(|db| {
+            customers::update_customer(
+                db,
+                &self.owner,
+                &c.id,
+                c.version,
+                &CustomerInput {
+                    name: to.into(),
+                    phone: None,
+                    note: None,
+                },
+            )
+            .unwrap()
+        });
+    }
+
+    /// Invites a computer for a new branch and sets it up from nothing.
+    fn second(&self, url: &str) -> Pc {
+        let branch = self.db(|db| {
+            locations::create_branch(db, &self.owner, "TWO", "Second")
+                .unwrap()
+                .id
+        });
+        let invitation = invite(&self.store, &self.owner, &branch, "two").unwrap();
+        self.sync().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let faults = Arc::new(Faults::default());
+        let device = client(url, 2, &faults);
+        let store = Mutex::new(open(&dir));
+        join(
+            &store,
+            &device,
+            &JoinRequest {
+                server_url: url,
+                code: &invitation.code,
+                owner_password: PASSWORD,
+            },
+        )
+        .unwrap();
+        // The code worked once and is now useless.
+        let other = tempfile::tempdir().unwrap();
+        let again = join(
+            &Mutex::new(open(&other)),
+            &client(url, 3, &faults),
+            &JoinRequest {
+                server_url: url,
+                code: &invitation.code,
+                owner_password: PASSWORD,
+            },
+        );
+        assert!(matches!(again, Err(SyncError::Refused { code, .. }) if code == "invalid_code"));
+        let owner = sign_in(&dir);
+        let location = add_location(&mut store.lock().unwrap(), &owner, &branch, "Second store");
+        Pc {
+            dir,
+            store,
+            client: device,
+            faults,
+            owner,
+            branch,
+            location,
+        }
+    }
+}
+
+fn add_location(db: &mut Database, owner: &Actor, branch: &str, name: &str) -> String {
+    locations::create_location(
+        db,
+        owner,
+        &LocationInput {
+            branch_id: branch.into(),
+            kind: "warehouse".into(),
+            name: name.into(),
+            address: None,
+            notes: None,
+        },
+    )
+    .unwrap()
+    .id
+}
+
+fn connected() -> (Service, Pc, String) {
+    let mut service = Service::start();
+    let a = Pc::first(&service.url);
+    let piece = a.product("SODA");
+    a.stock_up("receipt-0001", &piece, "100");
+    a.sell("sale-000001", &piece, 5).unwrap();
+    a.db(|db| {
+        customers::create_customer(
+            db,
+            &a.owner,
+            &CustomerInput {
+                name: "Juma".into(),
+                phone: None,
+                note: None,
+            },
+        )
+        .unwrap()
+    });
+    assert_eq!(a.state(), "local_only");
+    assert_eq!(a.count("SELECT count(*) FROM outbox"), 0);
+    let code = service.code("enrol");
+    let url = service.url.clone();
+    connect(&a.store, &a.owner, &a.client, &url, &code).unwrap();
+    assert_eq!(a.state(), "pending");
+    let sent = a.sync().unwrap();
+    assert!(sent.sent > 5 && sent.conflicts == 0, "{sent:?}");
+    assert_eq!(a.state(), "synced");
+    (service, a, piece)
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn work_goes_on_offline_and_nothing_is_lost_or_doubled() {
+    let (_service, a, piece) = connected();
+    assert_eq!(a.count("SELECT count(*) FROM outbox WHERE instr(payload_json,'password_hash')>0 OR instr(payload_json,'argon2')>0"), 0);
+    a.sell("sale-000002", &piece, 1).unwrap();
+    // The request never leaves.
+    a.faults.0.store(1, Ordering::SeqCst);
+    assert!(matches!(a.sync(), Err(SyncError::Offline(_))));
+    a.sell("sale-000003", &piece, 2).unwrap();
+    assert!(
+        !a.db(|db| is_due(db).unwrap()),
+        "it waits before trying again"
+    );
+    // The service stores it, but the answer is lost on the way back.
+    a.faults.0.store(2, Ordering::SeqCst);
+    assert!(a.sync().is_err());
+    assert_eq!(a.state(), "failed");
+    assert!(a.count("SELECT count(*) FROM outbox WHERE state='pending' AND attempts>=1") >= 2);
+    // The program stops in the middle of sending.
+    a.db(|db| {
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE outbox SET state='sending' WHERE state='pending'",
+                [],
+            )
+        })
+        .unwrap()
+    });
+    a.sync().unwrap();
+    assert_eq!(a.state(), "synced");
+    assert_eq!(
+        a.count("SELECT count(*) FROM outbox WHERE state<>'synced'"),
+        0
+    );
+    assert_eq!(a.sync().unwrap(), Outcome::default());
+    assert!(
+        a.db(|db| db.transaction(|tx| tx.execute("DELETE FROM outbox", [])))
+            .is_err()
+    );
+    a.assert_sound();
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn a_second_branch_shares_the_catalogue_and_keeps_its_own_stock_and_cash() {
+    let (service, a, piece) = connected();
+    let b = a.second(&service.url);
+    b.assert_sound();
+    // Everything needed to trade arrived, and none of the other branch's trade.
+    assert_eq!(b.count("SELECT count(*) FROM price"), 1);
+    assert_eq!(
+        b.count("SELECT count(*) FROM sale") + b.count("SELECT count(*) FROM stock_movement"),
+        0
+    );
+    refused_stock(&b, &piece);
+    b.stock_up("receipt-0001", &piece, "10");
+    let sale = b.sell("sale-000001", &piece, 3).unwrap();
+    assert_eq!(sale.summary.number.as_deref(), Some("TWO-SAL-000001"));
+    b.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(a.count("SELECT count(*) FROM sale"), 1);
+    // Neither computer may write the other's stock or cash.
+    let ours = b.db(|db| money::list_accounts(db, &b.owner).unwrap());
+    assert!(ours.len() == 3 && ours.iter().all(|x| x.branch_id == b.branch));
+    let wrong = b.db(|db| add_result(db, &b.owner, &a.branch));
+    assert!(matches!(wrong, Err(OpsError::Conflict(_))), "{wrong:?}");
+    let raw = b.db(|db| {
+        db.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO money_account(id,business_id,branch_id,name,kind,created_at,updated_at) VALUES ('x',?1,?2,'Sneaky','cash','x','x')",
+                [&b.owner.business_id, &a.branch],
+            )
+        })
+    });
+    assert!(raw.is_err());
+    // New products flow both ways.
+    let oil = b.product("OIL");
+    b.sync().unwrap();
+    a.sync().unwrap();
+    a.stock_up("receipt-0002", &oil, "4");
+    a.sell("sale-000002", &oil, 4).unwrap();
+    let known = devices(&a.store, &a.owner, &a.client).unwrap();
+    assert_eq!(known.len(), 2);
+    a.assert_sound();
+    b.assert_sound();
+
+    // The owner cuts the second computer off: it can read but not record.
+    let device = known.iter().find(|d| d.number_prefix == "TWO").unwrap();
+    revoke_device(&a.store, &a.owner, &device.device_id, "Stolen").unwrap();
+    a.sync().unwrap();
+    b.sell("sale-000002", &piece, 1).unwrap();
+    assert!(matches!(b.sync(), Err(SyncError::Refused { code, .. }) if code == "device_revoked"));
+    assert_eq!(b.state(), "revoked");
+    assert!(matches!(
+        b.sell("sale-000003", &piece, 1),
+        Err(OpsError::Conflict(_))
+    ));
+    assert_eq!(b.count("SELECT count(*) FROM sale"), 2);
+}
+
+fn refused_stock(b: &Pc, piece: &str) {
+    assert!(matches!(
+        b.sell("sale-early1", piece, 1),
+        Err(OpsError::InsufficientStock(_))
+    ));
+}
+
+fn add_result(db: &mut Database, owner: &Actor, branch: &str) -> Result<(), OpsError> {
+    locations::create_location(
+        db,
+        owner,
+        &LocationInput {
+            branch_id: branch.into(),
+            kind: "warehouse".into(),
+            name: "Elsewhere".into(),
+            address: None,
+            notes: None,
+        },
+    )
+    .map(|_| ())
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn clashing_edits_wait_for_a_person_and_both_computers_end_equal() {
+    let (service, a, _) = connected();
+    let b = a.second(&service.url);
+    // Both change the same customer while apart.
+    a.rename("Juma", "Juma Ally");
+    b.rename("Juma", "Juma Bakari");
+    a.sync().unwrap();
+    let outcome = b.sync().unwrap();
+    assert_eq!(outcome.conflicts, 1);
+    assert_eq!(b.state(), "conflict");
+    // Nothing was overwritten while the question is open.
+    assert_eq!(a.customer("Juma").name, "Juma Ally");
+    let waiting = b.db(|db| conflicts(db, &b.owner).unwrap());
+    assert_eq!(
+        (
+            waiting.len(),
+            waiting[0].kind.as_str(),
+            waiting[0].needs_choice
+        ),
+        (1, "edited_elsewhere", true)
+    );
+    assert_eq!(waiting[0].detail["theirs"]["name"], "Juma Ally");
+    b.db(|db| resolve(db, &b.owner, &waiting[0].id, "mine", "Bakari is right").unwrap());
+    b.sync().unwrap();
+    a.sync().unwrap();
+    let (x, y) = (a.customer("Juma"), b.customer("Juma"));
+    assert_eq!((&x.name, x.version), (&y.name, y.version));
+    assert_eq!(x.name, "Juma Bakari");
+    // The other way round.
+    a.rename("Juma", "Juma C");
+    b.rename("Juma", "Juma D");
+    a.sync().unwrap();
+    b.sync().unwrap();
+    let waiting = b.db(|db| conflicts(db, &b.owner).unwrap());
+    b.db(|db| resolve(db, &b.owner, &waiting[0].id, "theirs", "C is right").unwrap());
+    b.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(
+        (a.customer("Juma").name, b.customer("Juma").name),
+        ("Juma C".into(), "Juma C".into())
+    );
+
+    // Both add a product under one SKU. Both are real, so one is renamed.
+    let _ = a.product("TEA");
+    let tea = b.product("TEA");
+    b.stock_up("receipt-0009", &tea, "5");
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert_eq!(b.state(), "conflict");
+    let sku = b.db(|db| {
+        let page = catalog::list_products(db, &b.owner, &Default::default()).unwrap();
+        page.items.into_iter().find(|p| p.sku == "TEA").unwrap()
+    });
+    b.db(|db| {
+        let detail = catalog::get_product(db, &b.owner, &sku.id).unwrap();
+        catalog::update_product(
+            db,
+            &b.owner,
+            &sku.id,
+            detail.product.version,
+            &ProductInput {
+                sku: "TEA-2".into(),
+                name: "Tea of branch two".into(),
+                description: None,
+                category_id: None,
+                base_unit_id: detail.product.base_unit_id.clone(),
+                qty_scale: 0,
+            },
+        )
+        .unwrap()
+    });
+    let taken = b.db(|db| conflicts(db, &b.owner).unwrap());
+    for conflict in taken.iter().filter(|c| c.kind == "name_taken") {
+        b.db(|db| resolve(db, &b.owner, &conflict.id, "mine", "Renamed").unwrap());
+    }
+    for _ in 0..2 {
+        b.sync().unwrap();
+        a.sync().unwrap();
+    }
+    let skus = "SELECT count(*) FROM product WHERE sku IN ('TEA','TEA-2')";
+    assert_eq!((a.count(skus), b.count(skus)), (2, 2));
+    assert_eq!(
+        b.state(),
+        "synced",
+        "{:?}",
+        b.db(|db| conflicts(db, &b.owner).unwrap())
+    );
+    a.assert_sound();
+    b.assert_sound();
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn a_restored_computer_catches_up_before_it_may_record() {
+    let (mut service, a, piece) = connected();
+    a.sell("sale-000002", &piece, 1).unwrap(); // still queued in the backup
+    let backup = a.dir.path().join("copy.db");
+    a.db(|db| db.backup_to(&backup, &DB_KEY).unwrap());
+    a.sell("sale-000003", &piece, 2).unwrap();
+    a.sync().unwrap();
+    let before = a.count("SELECT sum(on_hand_base) FROM stock_balance");
+    let last = a.sell("sale-000004", &piece, 4).unwrap(); // never sent: lost
+    assert_eq!(last.summary.number.as_deref(), Some("MAIN-SAL-000004"));
+
+    // Another PC, another key, the old copy.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(&backup, dir.path().join("business.db")).unwrap();
+    let mut db = open(&dir);
+    db.replicate(|tx| tx.execute("UPDATE sync_connection SET status='recovering'", []))
+        .unwrap();
+    let faults = Arc::new(Faults::default());
+    let r = Pc {
+        client: client(&service.url, 9, &faults),
+        store: Mutex::new(db),
+        owner: a.owner.clone(),
+        branch: a.branch.clone(),
+        location: a.location.clone(),
+        dir,
+        faults,
+    };
+    assert!(matches!(
+        r.sell("sale-000005", &piece, 1),
+        Err(OpsError::Conflict(_))
+    ));
+    assert!(matches!(r.sync(), Err(SyncError::Refused { code, .. }) if code == "recovering"));
+    assert!(finish_recovery(&r.store, &r.owner, &r.client, "Counted").is_err());
+    let device: String = r.db(|db| {
+        db.read(|c| c.query_row("SELECT device_id FROM sync_connection", [], |x| x.get(0)))
+            .unwrap()
+    });
+    let code = service.code(&format!("replace {} {device}", r.owner.business_id));
+    // The line drops half way; doing it again is safe.
+    r.faults.0.store(2, Ordering::SeqCst);
+    assert!(recover(&r.store, &r.client, &code).is_err());
+    let report = recover(&r.store, &r.client, &code).unwrap();
+    assert!(report.recovered > 0, "{report:?}");
+    assert_eq!(
+        r.count("SELECT sum(on_hand_base) FROM stock_balance"),
+        before
+    );
+    assert_eq!(r.count("SELECT count(*) FROM sale"), 3);
+    assert!(matches!(
+        r.sell("sale-000005", &piece, 1),
+        Err(OpsError::Conflict(_))
+    ));
+    finish_recovery(&r.store, &r.owner, &r.client, "Stock and cash counted").unwrap();
+    let sale = r.sell("sale-000005", &piece, 1).unwrap();
+    // The number printed for the lost sale is never given out again.
+    assert_eq!(sale.summary.number.as_deref(), Some("MAINR2-SAL-000004"));
+    r.sync().unwrap();
+    assert_eq!(r.state(), "synced");
+    r.assert_sound();
+    // The old computer's key no longer works.
+    assert!(a.sync().is_err());
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn a_different_service_is_not_trusted() {
+    let mut service = Service::start();
+    let mut other = Service::start();
+    let a = Pc::first(&service.url);
+    let code = other.code("enrol");
+    assert!(matches!(
+        connect(&a.store, &a.owner, &a.client, &service.url, &code),
+        Err(SyncError::Untrusted)
+    ));
+    assert!(matches!(
+        connect(&a.store, &a.owner, &a.client, &service.url, "BM1-short"),
+        Err(SyncError::Refused { .. })
+    ));
+    assert!(HttpTransport::new("http://example.com").is_err());
+    let code = service.code("enrol");
+    let url = service.url.clone();
+    // A branch whose records live here cannot be left without a computer.
+    let two = a.db(|db| {
+        locations::create_branch(db, &a.owner, "TWO", "Second")
+            .unwrap()
+            .id
+    });
+    let other = a.db(|db| add_location(db, &a.owner, &two, "Far store"));
+    let piece = a.product("SODA");
+    let near = Pc {
+        location: other,
+        ..a
+    };
+    near.stock_up("receipt-0001", &piece, "1");
+    let refused = connect(&near.store, &near.owner, &near.client, &url, &code);
+    assert!(
+        matches!(refused, Err(SyncError::Records(OpsError::Conflict(_)))),
+        "{refused:?}"
+    );
+
+    let a = Pc::first(&service.url);
+    connect(&a.store, &a.owner, &a.client, &url, &code).unwrap();
+    assert!(connect(&a.store, &a.owner, &a.client, &url, &code).is_err());
+}

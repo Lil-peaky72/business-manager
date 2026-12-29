@@ -147,7 +147,7 @@ pub fn verify_chain(
 }
 
 /// Filter groups offered on screen, and the action prefixes each one covers.
-const CATEGORIES: [(&str, &[&str]); 19] = [
+const CATEGORIES: [(&str, &[&str]); 20] = [
     ("products", &["product.", "product_unit.", "unit."]),
     ("categories", &["category."]),
     ("prices", &["price."]),
@@ -176,6 +176,7 @@ const CATEGORIES: [(&str, &[&str]); 19] = [
     ("employees", &["employee."]),
     ("roles", &["role."]),
     ("settings", &["business."]),
+    ("sync", &["sync."]),
     ("denied", &["access."]),
 ];
 

@@ -8,7 +8,8 @@ description = "Encrypted local database foundation for Business Manager"
 
 [dependencies]
 hex = "0.4"
-rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup", "hooks"] }
+serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
 zeroize = "1"
