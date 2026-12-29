@@ -308,6 +308,15 @@ impl<S: Store, C: Clock> Identity<S, C> {
                         params![id, business_id, name],
                     )?;
                 }
+                // Same table the upgrade migration uses, so new and existing
+                // businesses start with identical staff permissions.
+                tx.execute(
+                    "INSERT INTO role_permission (business_id, role_id, permission_code)
+                     SELECT r.business_id, r.id, d.permission_code
+                     FROM role r JOIN default_role_permission d ON d.role_name = r.name
+                     WHERE r.business_id = ?1 AND r.is_system = 0",
+                    params![business_id],
+                )?;
                 tx.execute(
                     &format!(
                         "INSERT INTO user_role (id, business_id, user_id, role_id, created_at)

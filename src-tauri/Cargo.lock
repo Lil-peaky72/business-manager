@@ -372,6 +372,7 @@ dependencies = [
  "bm-core",
  "business-manager-db",
  "business-manager-identity",
+ "business-manager-operations",
  "getrandom 0.4.4",
  "log",
  "rusqlite",
@@ -411,6 +412,19 @@ dependencies = [
  "serde",
  "thiserror 2.0.27",
  "zeroize",
+]
+
+[[package]]
+name = "business-manager-operations"
+version = "0.1.0"
+dependencies = [
+ "bm-core",
+ "business-manager-db",
+ "getrandom 0.4.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

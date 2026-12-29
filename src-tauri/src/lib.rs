@@ -3,6 +3,7 @@ pub mod access_control_commands;
 pub mod database;
 pub mod identity;
 pub mod key;
+pub mod operations_commands;
 
 use std::sync::{Arc, Mutex};
 
@@ -73,7 +74,49 @@ pub fn configure<R: Runtime>(
             access_control_commands::role_permissions,
             access_control_commands::create_role,
             access_control_commands::set_role_permissions,
-            access_control_commands::list_audit
+            access_control_commands::list_audit,
+            operations_commands::my_permissions,
+            operations_commands::list_categories,
+            operations_commands::create_category,
+            operations_commands::update_category,
+            operations_commands::set_category_active,
+            operations_commands::list_units,
+            operations_commands::create_unit,
+            operations_commands::update_unit,
+            operations_commands::list_products,
+            operations_commands::product_options,
+            operations_commands::get_product,
+            operations_commands::create_product,
+            operations_commands::update_product,
+            operations_commands::set_product_active,
+            operations_commands::add_product_unit,
+            operations_commands::set_product_unit_use,
+            operations_commands::retire_product_unit,
+            operations_commands::list_prices,
+            operations_commands::set_price,
+            operations_commands::remove_price,
+            operations_commands::applicable_price,
+            operations_commands::list_branches,
+            operations_commands::create_branch,
+            operations_commands::list_locations,
+            operations_commands::create_location,
+            operations_commands::update_location,
+            operations_commands::set_location_active,
+            operations_commands::list_balances,
+            operations_commands::stock_position,
+            operations_commands::list_movements,
+            operations_commands::list_stock_documents,
+            operations_commands::get_stock_document,
+            operations_commands::create_stock_document,
+            operations_commands::approve_stock_document,
+            operations_commands::reject_stock_document,
+            operations_commands::reverse_stock_document,
+            operations_commands::list_transfers,
+            operations_commands::dispatch_transfer,
+            operations_commands::receive_transfer,
+            operations_commands::cancel_transfer,
+            operations_commands::search_audit,
+            operations_commands::audit_actors
         ])
 }
 

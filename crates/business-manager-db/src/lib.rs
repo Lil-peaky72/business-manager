@@ -29,6 +29,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_4_access_control",
         include_str!("../migrations/0003_access_control.sql"),
     ),
+    (
+        4,
+        "milestone_5_inventory",
+        include_str!("../migrations/0004_inventory.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -501,9 +506,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
+        assert_eq!(database.schema_version().unwrap(), 4);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
+        assert_eq!(database.schema_version().unwrap(), 4);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -861,7 +866,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (4, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (5, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -872,7 +877,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 4 }
+            DatabaseError::NewerSchemaVersion { version: 5 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1181,7 +1186,24 @@ mod tests {
         database
             .transaction::<_, rusqlite::Error>(|tx| {
                 tx.execute_batch(
-                    "DROP TRIGGER system_role_permissions_no_delete;
+                    "DROP TABLE stock_balance;
+                     DROP TABLE stock_movement;
+                     DROP TABLE stock_transfer_receipt_line;
+                     DROP TABLE stock_transfer_receipt;
+                     DROP TABLE stock_transfer_line;
+                     DROP TABLE stock_transfer;
+                     DROP TABLE stock_document_line;
+                     DROP TABLE stock_document;
+                     DROP TABLE location;
+                     DROP TABLE price;
+                     DROP TABLE product_unit;
+                     DROP TABLE product;
+                     DROP TABLE category;
+                     DROP TABLE unit;
+                     DROP TABLE default_role_permission;
+                     DROP INDEX idx_audit_time;
+                     DELETE FROM schema_migrations WHERE version = 4;
+                     DROP TRIGGER system_role_permissions_no_delete;
                      DROP TRIGGER system_role_permissions_no_update;
                      DROP TRIGGER system_role_permissions_no_insert;
                      DROP TRIGGER system_role_no_delete;
@@ -1208,7 +1230,7 @@ mod tests {
             .unwrap();
         assert_eq!(database.schema_version().unwrap(), 1);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
+        assert_eq!(database.schema_version().unwrap(), 4);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {

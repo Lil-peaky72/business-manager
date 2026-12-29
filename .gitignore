@@ -8,3 +8,5 @@ src-tauri/gen/
 *.db
 *.db-wal
 *.db-shm
+crates/*/target/
+crates/*/Cargo.lock

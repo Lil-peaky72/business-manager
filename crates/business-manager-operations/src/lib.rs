@@ -1,0 +1,21 @@
+//! Business rules for the catalogue, wholesale prices, stock locations, the
+//! stock ledger and audit history.
+//!
+//! Every public operation takes the authenticated [`bm_core::actor::Actor`],
+//! resolves the tenant, device and permissions inside its own database
+//! transaction, and records its audit event in that same transaction.
+//! Nothing here accepts a business or user identifier from a caller.
+
+pub mod amounts;
+pub mod audit;
+pub mod catalog;
+pub mod context;
+mod error;
+pub mod locations;
+pub mod pricing;
+pub mod stock;
+pub mod transfers;
+
+pub use error::OpsError;
+
+pub type Result<T> = std::result::Result<T, OpsError>;

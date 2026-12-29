@@ -8,6 +8,7 @@ use bm_core::database::{
 };
 use business_manager_db::{Database, DatabaseError as EngineError};
 use business_manager_identity::{IdentityError, Store};
+use business_manager_operations::OpsError;
 use rusqlite::ErrorCode;
 
 use crate::key::{self, KeyProtector};
@@ -44,6 +45,15 @@ impl EncryptedDatabase {
             crate::access_control::AccessError::Storage("database is not initialized".to_owned())
         })?;
         operation(database)
+    }
+
+    /// Runs a catalogue, pricing, location or stock operation. The services
+    /// check the actor again inside their own transaction.
+    pub fn with_operations<T>(
+        &self,
+        operation: impl FnOnce(&mut Database) -> Result<T, OpsError>,
+    ) -> Result<T, OpsError> {
+        operation(self.lock().as_mut().ok_or(OpsError::Unavailable)?)
     }
 }
 
