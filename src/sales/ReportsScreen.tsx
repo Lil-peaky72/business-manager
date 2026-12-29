@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ScreenProps } from "../app";
+import type { ScreenProps } from "../access";
 import { Empty, Loaded, PageIntro, longDate, useLoad } from "../ui";
 import { salesReport } from "../operations/api";
 import { listCustomers } from "./api";

@@ -1,4 +1,4 @@
-import type { ScreenProps } from "./app";
+import type { ScreenProps } from "./access";
 import type { Route } from "./navigation";
 import { PageIntro } from "./ui";
 

@@ -3,7 +3,7 @@ import {
   Activity, ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Box, Building2, CircleAlert, CircleCheck, Clock3, FileText, IdCard, LockKeyhole, Mail, MapPin,
   Package, PackagePlus, Phone, Receipt, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Tag, Undo2, UserPlus, Users, Wallet, Zap, type LucideIcon,
 } from "lucide-react";
-import type { ScreenProps } from "./app";
+import type { ScreenProps } from "./access";
 import businessCity from "./assets/business-city.jpg";
 import heroCity from "./assets/hero-city.jpg";
 import { Donut, RoleBars, Sparkline, roleColour } from "./Charts";
@@ -148,4 +148,3 @@ function SecurityCard({ figures, health, canAudit, go }: { figures: DashboardDat
     <ul>{points.map(([yes, no, ok]) => <li key={yes} className={ok === false ? "bad" : ""}>{ok === false ? <CircleAlert size={20} aria-hidden="true" /> : ok === null ? <Clock3 size={20} aria-hidden="true" /> : <CircleCheck size={20} aria-hidden="true" />}{ok === false ? no : yes}</li>)}</ul>
   </div></Card>;
 }
-

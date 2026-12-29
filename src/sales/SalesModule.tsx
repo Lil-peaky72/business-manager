@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ScreenProps } from "../app";
+import type { ScreenProps } from "../access";
 import { CategoriesScreen } from "../operations/CategoriesScreen";
 import { PricesScreen } from "../operations/PricesScreen";
 import { ProductsScreen } from "../operations/ProductsScreen";

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { ScreenProps } from "../app";
+import type { ScreenProps } from "../access";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Status, optionalOf, textOf, useLoad, useSubmit, type Ask } from "../ui";
 import { listBranches, newRequestId, type Branch } from "../operations/api";
 import { configureCustomerCredit, createCustomer, customerStatement, listCustomers, recordPayment, refundCustomerCredit, setCustomerActive, updateCustomer, type Customer, type StatementEntry } from "./api";

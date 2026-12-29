@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { ScreenProps } from "../app";
+import type { ScreenProps } from "../access";
 import { createEmployee, listEmployees, listRoles, setEmployeeActive, updateEmployee, type Employee, type EmployeeInput } from "../commands";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Status, optionalOf, textOf, useLoad, useSubmit, type Ask } from "../ui";
 

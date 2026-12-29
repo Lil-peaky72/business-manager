@@ -4,7 +4,7 @@ import {
   approveStockDocument, cancelTransfer, getStockDocument, listBalances, listLocations, listMovements, listStockDocuments, listTransfers,
   productOptions, rejectStockDocument, reverseStockDocument, type Location, type ProductOption, type StockDocument, type Transfer,
 } from "./api";
-import type { Access, ScreenProps } from "../app";
+import type { Access, ScreenProps } from "../access";
 import { CountForm, DocumentForm, ReceiveTransferForm, TransferForm } from "./StockForms";
 
 type View = "balances" | "movements" | "entries" | "transfers";

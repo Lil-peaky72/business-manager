@@ -3,7 +3,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessOf } from "../app";
+import { accessOf } from "../access";
 import type { Route } from "../navigation";
 import { CustomersScreen } from "./CustomersScreen";
 import { SalesModule } from "./SalesModule";

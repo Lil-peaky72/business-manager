@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { BarChart3, Boxes, CircleHelp, ClipboardList, House, Settings, ShieldCheck, ShoppingCart, Store, UserRound, Users, type LucideIcon } from "lucide-react";
-import { accessOf, type Access, type ScreenProps } from "./app";
+import { accessOf, type Access, type ScreenProps } from "./access";
 import { EmployeesScreen } from "./admin/EmployeesScreen";
 import { RolesScreen } from "./admin/RolesScreen";
 import { SettingsScreen } from "./admin/SettingsScreen";

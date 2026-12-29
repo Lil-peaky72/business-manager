@@ -1,6 +1,6 @@
 import type { FormEvent } from "react";
 import { CircleAlert, CircleCheck } from "lucide-react";
-import type { ScreenProps } from "../app";
+import type { ScreenProps } from "../access";
 import { systemHealth, updateBusinessDetails, type BusinessDetails } from "../operations/api";
 import { Field, FormError, Loaded, PageIntro, optionalOf, textOf, timeAgo, useLoad, useSubmit } from "../ui";
 

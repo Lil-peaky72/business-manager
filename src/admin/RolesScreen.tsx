@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { ScreenProps } from "../app";
+import type { ScreenProps } from "../access";
 import { createRole, listPermissions, listRoles, rolePermissions, setRolePermissions, type Permission, type Role } from "../commands";
 import { Field, FormError, Loaded, PageIntro, textOf, useLoad, useSubmit } from "../ui";
 

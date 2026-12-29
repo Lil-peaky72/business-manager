@@ -4,7 +4,7 @@ import {
   addProductUnit, createProduct, getProduct, listBalances, listCategories, listPrices, listProducts, listUnits, retireProductUnit,
   setProductActive, setProductUnitUse, updateProduct, type Category, type ProductDetail, type ProductUnit, type Unit,
 } from "./api";
-import type { Access, ScreenProps } from "../app";
+import type { Access, ScreenProps } from "../access";
 import { PriceTable } from "./PricesScreen";
 
 const NO_FILTER = { search: "", categoryId: "", status: "active" };
