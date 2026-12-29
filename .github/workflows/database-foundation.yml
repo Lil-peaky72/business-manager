@@ -1,6 +1,7 @@
 name: Database foundation
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feat/milestone-3-database-foundation
