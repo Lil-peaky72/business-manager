@@ -12,9 +12,13 @@ use std::time::Duration;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+const LATEST_SCHEMA_VERSION: i64 = 2;
 const FOUNDATION_VERSION: i64 = 1;
+const ACCESS_CONTROL_VERSION: i64 = 2;
 const FOUNDATION_NAME: &str = "foundation";
+const ACCESS_CONTROL_NAME: &str = "milestone_4_access_control";
 const FOUNDATION_SQL: &str = include_str!("../migrations/0001_foundation.sql");
+const ACCESS_CONTROL_SQL: &str = include_str!("../migrations/0002_access_control.sql");
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 
@@ -204,34 +208,33 @@ impl Database {
             )?;
         }
 
-        let checksum = migration_checksum(FOUNDATION_SQL);
-        let recorded: Option<String> = transaction
-            .query_row(
-                "SELECT checksum FROM schema_migrations WHERE version = ?1",
-                [FOUNDATION_VERSION],
-                |row| row.get(0),
-            )
-            .optional()?;
-
-        match recorded {
-            Some(existing) if existing != checksum => {
-                return Err(DatabaseError::MigrationChecksumMismatch {
-                    version: FOUNDATION_VERSION,
-                });
+        let migrations = [
+            (FOUNDATION_VERSION, FOUNDATION_NAME, FOUNDATION_SQL),
+            (ACCESS_CONTROL_VERSION, ACCESS_CONTROL_NAME, ACCESS_CONTROL_SQL),
+        ];
+        for (version, name, sql) in migrations {
+            let checksum = migration_checksum(sql);
+            let recorded: Option<String> = transaction
+                .query_row(
+                    "SELECT checksum FROM schema_migrations WHERE version = ?1",
+                    [version],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match recorded {
+                Some(existing) if existing != checksum => {
+                    return Err(DatabaseError::MigrationChecksumMismatch { version });
+                }
+                Some(_) => continue,
+                None => {}
             }
-            Some(_) => {
-                transaction.commit()?;
-                return Ok(());
-            }
-            None => {}
+            transaction.execute_batch(sql)?;
+            transaction.execute(
+                "INSERT INTO schema_migrations (version, name, checksum, applied_at)
+                 VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![version, name, checksum],
+            )?;
         }
-
-        transaction.execute_batch(FOUNDATION_SQL)?;
-        transaction.execute(
-            "INSERT INTO schema_migrations (version, name, checksum, applied_at)
-             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-            params![FOUNDATION_VERSION, FOUNDATION_NAME, checksum],
-        )?;
         transaction.commit()?;
         Ok(())
     }
@@ -359,24 +362,27 @@ fn ensure_supported_schema(connection: &Connection) -> Result<(), DatabaseError>
         [],
         |row| row.get(0),
     )?;
-    if latest > FOUNDATION_VERSION {
+    if latest > LATEST_SCHEMA_VERSION {
         return Err(DatabaseError::NewerSchemaVersion { version: latest });
     }
 
-    let checksum = migration_checksum(FOUNDATION_SQL);
-    let recorded: Option<String> = connection
-        .query_row(
-            "SELECT checksum FROM schema_migrations WHERE version = ?1",
-            [FOUNDATION_VERSION],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(existing) = recorded
-        && existing != checksum
-    {
-        return Err(DatabaseError::MigrationChecksumMismatch {
-            version: FOUNDATION_VERSION,
-        });
+    let migrations = [
+        (FOUNDATION_VERSION, FOUNDATION_SQL),
+        (ACCESS_CONTROL_VERSION, ACCESS_CONTROL_SQL),
+    ];
+    for (version, sql) in migrations {
+        let recorded: Option<String> = connection
+            .query_row(
+                "SELECT checksum FROM schema_migrations WHERE version = ?1",
+                [version],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(existing) = recorded
+            && existing != migration_checksum(sql)
+        {
+            return Err(DatabaseError::MigrationChecksumMismatch { version });
+        }
     }
     Ok(())
 }
