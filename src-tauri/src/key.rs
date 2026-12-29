@@ -26,6 +26,12 @@ pub fn load_or_create(
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     match fs::read(key_path) {
         Ok(protected) => {
+            if !database_path.try_exists().map_err(|e| e.to_string())? {
+                return Err(
+                    "protected database key exists but the database file is missing; refusing to create an empty database"
+                        .into(),
+                );
+            }
             let key = protector.unprotect(&protected)?;
             if key.len() != KEY_LENGTH {
                 return Err("stored key has the wrong length".into());
