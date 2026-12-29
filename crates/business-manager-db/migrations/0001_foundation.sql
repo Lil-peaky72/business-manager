@@ -81,8 +81,13 @@ CREATE TABLE user_role (
         REFERENCES branch (business_id, id) ON DELETE RESTRICT
 ) STRICT;
 
-CREATE UNIQUE INDEX idx_user_role_scope
-    ON user_role (business_id, user_id, role_id, ifnull(scope_branch_id, ''));
+CREATE UNIQUE INDEX idx_user_role_scope_all
+    ON user_role (business_id, user_id, role_id)
+    WHERE scope_branch_id IS NULL;
+
+CREATE UNIQUE INDEX idx_user_role_scope_branch
+    ON user_role (business_id, user_id, role_id, scope_branch_id)
+    WHERE scope_branch_id IS NOT NULL;
 
 CREATE TABLE device (
     id              TEXT NOT NULL,
@@ -219,7 +224,7 @@ CREATE INDEX idx_audit_actor
 CREATE INDEX idx_outbox_pending
     ON outbox (business_id, state, next_attempt_at)
     WHERE state IN ('pending', 'failed');
-CREATE INDEX idx_inbox_stream
+CREATE UNIQUE INDEX idx_inbox_stream
     ON inbox (business_id, origin_stream, epoch, seq);
 CREATE INDEX idx_sync_exception_state
     ON sync_exception (business_id, state, created_at);
@@ -310,4 +315,24 @@ BEGIN
         )
         THEN RAISE(ABORT, 'active business requires an active owner')
     END;
+END;
+
+CREATE TRIGGER outbox_immutable_event
+BEFORE UPDATE OF event_id, business_id, stream_id, epoch, seq, event_type,
+                 schema_version, payload_json, payload_hash, signature, created_at
+ON outbox
+BEGIN
+    SELECT RAISE(ABORT, 'outbox event payload and identity are immutable');
+END;
+
+CREATE TRIGGER app_user_no_delete
+BEFORE DELETE ON app_user
+BEGIN
+    SELECT RAISE(ABORT, 'app_user cannot be deleted; disable the user instead');
+END;
+
+CREATE TRIGGER app_user_immutable_id
+BEFORE UPDATE OF id, business_id ON app_user
+BEGIN
+    SELECT RAISE(ABORT, 'app_user identity cannot be changed');
 END;
