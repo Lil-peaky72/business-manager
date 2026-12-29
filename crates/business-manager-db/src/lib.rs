@@ -861,7 +861,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (3, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (4, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -872,7 +872,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 3 }
+            DatabaseError::NewerSchemaVersion { version: 4 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1181,7 +1181,20 @@ mod tests {
         database
             .transaction::<_, rusqlite::Error>(|tx| {
                 tx.execute_batch(
-                    "DROP TRIGGER app_user_auth_row;
+                    "DROP TRIGGER system_role_permissions_no_delete;
+                     DROP TRIGGER system_role_permissions_no_update;
+                     DROP TRIGGER system_role_permissions_no_insert;
+                     DROP TRIGGER system_role_no_delete;
+                     DROP TRIGGER system_role_no_update;
+                     DROP TRIGGER role_permission_known_code_update;
+                     DROP TRIGGER role_permission_known_code_insert;
+                     DROP TRIGGER employee_no_delete;
+                     DROP INDEX idx_employee_status_name;
+                     DROP INDEX idx_employee_linked_user;
+                     DROP TABLE employee;
+                     DROP TABLE permission_catalog;
+                     DELETE FROM schema_migrations WHERE version = 3;
+                     DROP TRIGGER app_user_auth_row;
                      DROP TRIGGER app_user_revokes_sessions;
                      DROP TABLE user_auth;
                      DROP TRIGGER owner_bootstrap_no_update;
