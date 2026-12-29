@@ -1,0 +1,97 @@
+//! The adapter against the real database crate, on real files.
+//! The protector is a test double; DPAPI has its own test on Windows.
+
+use std::fs;
+
+use bm_core::database::*;
+use business_manager_lib::database::{EncryptedDatabase, DATABASE_FILE, KEY_FILE};
+use business_manager_lib::key::KeyProtector;
+use zeroize::Zeroizing;
+
+struct XorProtector;
+impl KeyProtector for XorProtector {
+    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+        Ok(plain.iter().map(|b| b ^ 0xA5).collect())
+    }
+    fn unprotect(&self, protected: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+        Ok(Zeroizing::new(protected.iter().map(|b| b ^ 0xA5).collect()))
+    }
+}
+
+fn adapter() -> EncryptedDatabase {
+    EncryptedDatabase::new(Box::new(XorProtector))
+}
+
+fn context() -> (tempfile::TempDir, DatabaseContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let context = DatabaseContext {
+        data_dir: dir.path().to_owned(),
+    };
+    (dir, context)
+}
+
+fn open(context: &DatabaseContext) -> Result<DatabaseInfo, DatabaseError> {
+    let database = adapter();
+    database.initialize(context)?;
+    database.verify()
+}
+
+#[test]
+fn creates_an_encrypted_database_and_reopens_it_with_the_same_key() {
+    let (dir, context) = context();
+    assert_eq!(open(&context).unwrap().schema_version, 1);
+    let key = fs::read(dir.path().join(KEY_FILE)).unwrap();
+    let header = fs::read(dir.path().join(DATABASE_FILE)).unwrap();
+    assert!(!header.starts_with(b"SQLite format 3"));
+    assert_eq!(open(&context).unwrap().schema_version, 1);
+    assert_eq!(fs::read(dir.path().join(KEY_FILE)).unwrap(), key);
+}
+
+#[test]
+fn never_replaces_a_missing_key_for_an_existing_database() {
+    let (dir, context) = context();
+    open(&context).unwrap();
+    fs::remove_file(dir.path().join(KEY_FILE)).unwrap();
+    assert_eq!(
+        open(&context).unwrap_err().code,
+        DatabaseErrorCode::KeyUnavailable
+    );
+    assert!(!dir.path().join(KEY_FILE).exists());
+}
+
+#[test]
+fn a_wrong_key_fails_to_open_and_is_left_in_place() {
+    let (dir, context) = context();
+    open(&context).unwrap();
+    fs::write(dir.path().join(KEY_FILE), [0u8; 32]).unwrap();
+    assert_eq!(
+        open(&context).unwrap_err().code,
+        DatabaseErrorCode::OpenFailed
+    );
+    assert_eq!(fs::read(dir.path().join(KEY_FILE)).unwrap(), [0u8; 32]);
+}
+
+#[test]
+fn a_damaged_key_file_is_reported_as_key_unavailable() {
+    let (dir, context) = context();
+    fs::write(dir.path().join(KEY_FILE), b"short").unwrap();
+    assert_eq!(
+        open(&context).unwrap_err().code,
+        DatabaseErrorCode::KeyUnavailable
+    );
+    assert!(!dir.path().join(DATABASE_FILE).exists());
+}
+
+#[test]
+fn refuses_to_recreate_a_missing_database_when_the_protected_key_remains() {
+    let (dir, context) = context();
+    open(&context).unwrap();
+    fs::remove_file(dir.path().join(DATABASE_FILE)).unwrap();
+
+    assert_eq!(
+        open(&context).unwrap_err().code,
+        DatabaseErrorCode::KeyUnavailable
+    );
+    assert!(dir.path().join(KEY_FILE).exists());
+    assert!(!dir.path().join(DATABASE_FILE).exists());
+}

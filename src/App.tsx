@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { appStartup, type StartupReport } from "./commands";
+import { Shell } from "./Shell";
+import { errorAdvice, stepNames } from "./startupMessages";
+
+type State =
+  | { phase: "starting" }
+  | { phase: "unreachable" }
+  | { phase: "done"; report: StartupReport };
+
+export function App({ start = appStartup }: { start?: typeof appStartup }) {
+  const [state, setState] = useState<State>({ phase: "starting" });
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setState({ phase: "starting" });
+    setAttempt((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    start().then(
+      (report) => current && setState({ phase: "done", report }),
+      (error: unknown) => {
+        console.error("startup command failed", error);
+        if (current) setState({ phase: "unreachable" });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [start, attempt]);
+
+  if (state.phase === "starting") {
+    return (
+      <main className="notice" aria-busy="true">
+        <h1>Business Manager</h1>
+        <p role="status">Starting. Checking local data on this computer…</p>
+      </main>
+    );
+  }
+  if (state.phase === "unreachable") {
+    return (
+      <Failure title="The application service did not respond" retry={retry}>
+        <p>Close Business Manager and open it again. It must run as the desktop application.</p>
+      </Failure>
+    );
+  }
+  const { report } = state;
+  if (report.outcome === "failed") {
+    return (
+      <Failure title="Business Manager could not start" retry={retry}>
+        <p>{errorAdvice[report.code]}</p>
+        <dl>
+          <dt>Stopped while</dt>
+          <dd>{stepNames[report.step]}</dd>
+          <dt>Error code</dt>
+          <dd>{report.code}</dd>
+        </dl>
+      </Failure>
+    );
+  }
+  return <Shell appVersion={report.appVersion} />;
+}
+
+function Failure({ title, retry, children }: { title: string; retry: () => void; children: ReactNode }) {
+  return (
+    <main className="notice">
+      <div role="alert">
+        <h1>{title}</h1>
+        {children}
+      </div>
+      <button type="button" onClick={retry}>
+        Try again
+      </button>
+    </main>
+  );
+}

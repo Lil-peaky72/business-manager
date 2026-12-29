@@ -20,3 +20,23 @@ See [Upstream skills and licences](docs/UPSTREAM_SKILLS.md).
 - Local business operations continue offline; online connectivity synchronizes data.
 - Posted financial and stock records are corrected through traceable reversals/adjustments.
 - Tenant isolation, auditability, recoverable backups, and data export are foundational.
+
+## Developer setup
+
+Windows is the target platform.
+
+1. Install Node.js 22 or newer and Rust 1.89 or newer (`rustup`).
+2. Windows: install the Visual Studio C++ Build Tools, the WebView2 runtime and Perl (for example Strawberry Perl; the vendored OpenSSL build needs it).
+3. `npm ci`
+4. `npm run desktop:dev`
+
+| Command | What it does |
+| --- | --- |
+| `npm run typecheck` / `npm test` | Frontend type check and tests |
+| `npm run test:native` | Rust tests for the shell and startup |
+| `cargo test --manifest-path crates/business-manager-db/Cargo.toml` | Database crate tests |
+| `npm run desktop:build` | Release build and unsigned NSIS installer |
+
+On Linux the code builds and tests run (install the Tauri WebKitGTK prerequisites), but the application stops at startup with `key_unavailable`: database key protection is implemented for Windows only.
+
+The database lives in `%LOCALAPPDATA%\com.businessmanager.desktop` as `business.db`, with its DPAPI-protected key in `database.key`. Do not delete either file: without the key the data cannot be read, and there is no recovery key yet.

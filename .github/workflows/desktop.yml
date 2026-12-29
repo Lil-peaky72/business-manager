@@ -1,0 +1,48 @@
+name: desktop
+on:
+  push:
+    branches: ["feat/**", main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
+      - run: npm run desktop:build
+      - name: Launch check (creates the encrypted database, then reopens it)
+        shell: pwsh
+        run: |
+          $data = "$env:LOCALAPPDATA\com.businessmanager.desktop"
+          foreach ($run in 1, 2) {
+            $app = Start-Process src-tauri\target\release\business-manager.exe -PassThru
+            Start-Sleep -Seconds 25
+            if ($app.HasExited) { throw "run ${run}: the application exited" }
+            Stop-Process -Id $app.Id -Force
+            Start-Sleep -Seconds 3
+            foreach ($file in "business.db", "database.key") {
+              if (-not (Test-Path "$data\$file")) { throw "run ${run}: $file is missing" }
+            }
+            $errors = Get-ChildItem "$data\logs\*.log" | Select-String "startup failed"
+            if ($errors) { $errors; throw "run ${run}: startup failed" }
+            if ($run -eq 1) { $hash = (Get-FileHash "$data\database.key").Hash }
+          }
+          if ($hash -ne (Get-FileHash "$data\database.key").Hash) { throw "the key changed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: business-manager-windows-installer-unsigned
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

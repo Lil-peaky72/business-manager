@@ -1,0 +1,37 @@
+[workspace]
+members = [".", "crates/bm-core"]
+resolver = "2"
+
+[package]
+name = "business-manager"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "business_manager_lib"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bm-core = { path = "crates/bm-core" }
+business-manager-db = { path = "../crates/business-manager-db" }
+# Only to read error codes; keep on the same version as the database crate.
+rusqlite = { version = "0.44", default-features = false }
+getrandom = "0.4"
+zeroize = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-log = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+log = "0.4"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+serde_json = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
