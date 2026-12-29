@@ -188,6 +188,19 @@ fn ensure_actor(
             return Err(AccessError::Unauthorized);
         }
     }
+    let device_active: bool = tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM device d JOIN branch b
+              ON b.business_id=d.business_id AND b.id=d.branch_id
+            WHERE d.business_id=?1 AND d.id=?2 AND d.status='active' AND b.is_active=1
+              AND (?3 IS NULL OR d.branch_id=?3)
+        )",
+        params![actor.business_id, actor.device_id, actor.branch_id],
+        |row| row.get(0),
+    )?;
+    if !device_active {
+        return Err(AccessError::Unauthorized);
+    }
     if owner_id.as_deref() == Some(actor.user_id.as_str()) {
         return Ok(true);
     }
@@ -750,6 +763,17 @@ impl AccessControl {
                 [&actor.business_id],
                 |row| row.get(0),
             ).optional()?;
+            let device_active: bool = connection.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM device d JOIN branch b
+                      ON b.business_id=d.business_id AND b.id=d.branch_id
+                    WHERE d.business_id=?1 AND d.id=?2 AND d.status='active' AND b.is_active=1
+                      AND (?3 IS NULL OR d.branch_id=?3)
+                )",
+                params![actor.business_id, actor.device_id, actor.branch_id],
+                |row| row.get(0),
+            )?;
+            if !device_active { return Ok(false); }
             if owner.as_ref().and_then(|v| v.as_deref()) == Some(actor.user_id.as_str()) {
                 return Ok(true);
             }
