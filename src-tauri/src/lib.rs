@@ -1,4 +1,5 @@
 pub mod access_control;
+pub mod access_control_commands;
 pub mod database;
 pub mod identity;
 pub mod key;
@@ -62,7 +63,17 @@ pub fn configure<R: Runtime>(
             identity::logout,
             identity::current_session,
             identity::business_profile,
-            identity::update_business_profile
+            identity::update_business_profile,
+            access_control_commands::list_employees,
+            access_control_commands::create_employee,
+            access_control_commands::update_employee,
+            access_control_commands::set_employee_active,
+            access_control_commands::list_roles,
+            access_control_commands::list_permissions,
+            access_control_commands::role_permissions,
+            access_control_commands::create_role,
+            access_control_commands::set_role_permissions,
+            access_control_commands::list_audit
         ])
 }
 
@@ -77,6 +88,7 @@ pub fn run() {
     };
     let builder = tauri::Builder::default()
         .manage::<identity::IdentityState>(service)
+        .manage::<Arc<database::EncryptedDatabase>>(database.clone())
         // A second process must never open the same local database.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
