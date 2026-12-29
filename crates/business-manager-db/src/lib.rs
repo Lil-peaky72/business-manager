@@ -375,7 +375,11 @@ impl Database {
                 });
             }
             drop(target);
-            std::fs::File::open(&temporary_path)?.sync_all()?;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&temporary_path)?
+                .sync_all()?;
             Ok(())
         })();
 
