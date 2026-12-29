@@ -3,8 +3,10 @@
 //! The host is responsible for obtaining the key from the Windows-protected key
 //! provider. This crate never persists or logs the plaintext database key.
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
@@ -14,6 +16,7 @@ const FOUNDATION_VERSION: i64 = 1;
 const FOUNDATION_NAME: &str = "foundation";
 const FOUNDATION_SQL: &str = include_str!("../migrations/0001_foundation.sql");
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -67,6 +70,17 @@ impl Database {
     /// provider. Do not derive it from a password in this crate.
     pub fn open(path: impl AsRef<Path>, key: &[u8]) -> Result<Self, DatabaseError> {
         validate_key(key)?;
+        let path = path.as_ref();
+        match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() == 0 => {
+                return Err(DatabaseError::IntegrityCheckFailed {
+                    details: "database file exists but is empty (0 bytes); refusing to initialize over it".to_owned(),
+                });
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => {}
+        }
         let connection = Connection::open(path)?;
         Self::initialize(connection, key, true)
     }
@@ -83,22 +97,34 @@ impl Database {
         key: &[u8],
         use_wal: bool,
     ) -> Result<Self, DatabaseError> {
+        // Enable SQLCipher memory sanitization before the key touches SQLite allocations.
+        connection.execute_batch("PRAGMA cipher_memory_security = ON;")?;
         apply_encryption_key(&connection, key)?;
         ensure_sqlcipher(&connection)?;
         ensure_wal_safe_sqlite(&connection)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
-        connection.execute_batch(
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
+        connection.execute_batch(&format!(
             "PRAGMA foreign_keys = ON;
+             PRAGMA recursive_triggers = ON;
              PRAGMA synchronous = FULL;
              PRAGMA secure_delete = ON;
              PRAGMA trusted_schema = OFF;
              PRAGMA temp_store = MEMORY;
-             PRAGMA cipher_memory_security = ON;",
-        )?;
+             PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
+        ))?;
 
         // Force a read now so a wrong key fails during startup, not later.
         let _: i64 =
             connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
+
+        verify_runtime_pragmas(&connection)?;
+
+        // Check schema compatibility before changing journal_mode on disk so a
+        // newer or unmanaged database is never mutated before rejection.
+        ensure_supported_schema(&connection)?;
 
         if use_wal {
             let mode: String =
@@ -151,32 +177,35 @@ impl Database {
         &self,
         operation: impl FnOnce(&Connection) -> Result<T, rusqlite::Error>,
     ) -> Result<T, DatabaseError> {
+        let _guard = ReadOnlyGuard::enable(&self.connection)?;
         Ok(operation(&self.connection)?)
     }
 
     /// Applies known migrations once and refuses changed or newer schemas.
     fn apply_migrations(&mut self) -> Result<(), DatabaseError> {
-        self.connection.execute_batch(
-            "CREATE TABLE IF NOT EXISTS schema_migrations (
-                version       INTEGER PRIMARY KEY NOT NULL,
-                name          TEXT NOT NULL,
-                checksum      TEXT NOT NULL,
-                applied_at    TEXT NOT NULL
-            ) STRICT;",
-        )?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_supported_schema(&transaction)?;
 
-        let latest: i64 = self.connection.query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        let has_migrations_table: i64 = transaction.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
             [],
             |row| row.get(0),
         )?;
-        if latest > FOUNDATION_VERSION {
-            return Err(DatabaseError::NewerSchemaVersion { version: latest });
+        if has_migrations_table == 0 {
+            transaction.execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version       INTEGER PRIMARY KEY NOT NULL CHECK (version > 0),
+                    name          TEXT NOT NULL,
+                    checksum      TEXT NOT NULL CHECK (length(checksum) = 64),
+                    applied_at    TEXT NOT NULL
+                ) STRICT;",
+            )?;
         }
 
         let checksum = migration_checksum(FOUNDATION_SQL);
-        let recorded: Option<String> = self
-            .connection
+        let recorded: Option<String> = transaction
             .query_row(
                 "SELECT checksum FROM schema_migrations WHERE version = ?1",
                 [FOUNDATION_VERSION],
@@ -190,13 +219,13 @@ impl Database {
                     version: FOUNDATION_VERSION,
                 });
             }
-            Some(_) => return Ok(()),
+            Some(_) => {
+                transaction.commit()?;
+                return Ok(());
+            }
             None => {}
         }
 
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(FOUNDATION_SQL)?;
         transaction.execute(
             "INSERT INTO schema_migrations (version, name, checksum, applied_at)
@@ -244,13 +273,23 @@ impl Database {
     /// Truncates the WAL after readers release it. Call before a clean shutdown
     /// or a controlled backup; never copy a live database file directly.
     pub fn checkpoint(&self) -> Result<(), DatabaseError> {
-        let (busy, _log_frames, _checkpointed): (i64, i64, i64) =
+        let (busy, log_frames, checkpointed): (i64, i64, i64) =
             self.connection
                 .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                 })?;
         if busy != 0 {
             return Err(DatabaseError::CheckpointBusy);
+        }
+        if log_frames < 0 || checkpointed < 0 {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: "WAL checkpoint unavailable; database is not in WAL mode".to_owned(),
+            });
+        }
+        if log_frames != checkpointed {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: format!("incomplete WAL checkpoint ({checkpointed}/{log_frames} frames)"),
+            });
         }
         Ok(())
     }
@@ -264,6 +303,112 @@ impl Database {
     }
 }
 
+struct ReadOnlyGuard<'a> {
+    connection: &'a Connection,
+    previous_query_only: i64,
+}
+
+impl<'a> ReadOnlyGuard<'a> {
+    fn enable(connection: &'a Connection) -> Result<Self, DatabaseError> {
+        let previous_query_only: i64 =
+            connection.query_row("PRAGMA query_only", [], |row| row.get(0))?;
+        connection.execute_batch("PRAGMA query_only = ON;")?;
+        Ok(Self {
+            connection,
+            previous_query_only,
+        })
+    }
+}
+
+impl Drop for ReadOnlyGuard<'_> {
+    fn drop(&mut self) {
+        if !self.connection.is_autocommit() {
+            let _ = self.connection.execute_batch("ROLLBACK");
+        }
+        let restore = if self.previous_query_only != 0 {
+            "PRAGMA query_only = ON;"
+        } else {
+            "PRAGMA query_only = OFF;"
+        };
+        let _ = self.connection.execute_batch(restore);
+    }
+}
+
+fn ensure_supported_schema(connection: &Connection) -> Result<(), DatabaseError> {
+    let has_migrations_table: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_migrations_table == 0 {
+        let existing_objects: i64 = connection.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+            [],
+            |row| row.get(0),
+        )?;
+        if existing_objects > 0 {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: "existing database is missing schema_migrations metadata".to_owned(),
+            });
+        }
+        return Ok(());
+    }
+
+    let latest: i64 = connection.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?;
+    if latest > FOUNDATION_VERSION {
+        return Err(DatabaseError::NewerSchemaVersion { version: latest });
+    }
+
+    let checksum = migration_checksum(FOUNDATION_SQL);
+    let recorded: Option<String> = connection
+        .query_row(
+            "SELECT checksum FROM schema_migrations WHERE version = ?1",
+            [FOUNDATION_VERSION],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(existing) = recorded
+        && existing != checksum
+    {
+        return Err(DatabaseError::MigrationChecksumMismatch {
+            version: FOUNDATION_VERSION,
+        });
+    }
+    Ok(())
+}
+
+fn verify_runtime_pragmas(connection: &Connection) -> Result<(), DatabaseError> {
+    let checks: [(&str, i64); 5] = [
+        ("foreign_keys", 1),
+        ("recursive_triggers", 1),
+        ("synchronous", 2),
+        ("secure_delete", 1),
+        ("temp_store", 2),
+    ];
+    for (pragma, expected) in checks {
+        let actual: i64 =
+            connection.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?;
+        if actual != expected {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: format!("PRAGMA {pragma} expected {expected}, got {actual}"),
+            });
+        }
+    }
+
+    let mem_sec: String =
+        connection.query_row("PRAGMA cipher_memory_security", [], |row| row.get(0))?;
+    if mem_sec.trim() != "1" {
+        return Err(DatabaseError::IntegrityCheckFailed {
+            details: format!("PRAGMA cipher_memory_security expected 1, got {mem_sec}"),
+        });
+    }
+    Ok(())
+}
+
 fn validate_key(key: &[u8]) -> Result<(), DatabaseError> {
     if key.len() != 32 {
         return Err(DatabaseError::InvalidKeyLength);
@@ -272,10 +417,24 @@ fn validate_key(key: &[u8]) -> Result<(), DatabaseError> {
 }
 
 fn apply_encryption_key(connection: &Connection, key: &[u8]) -> Result<(), DatabaseError> {
+    const KEY_PRAGMA_PREFIX: &str = "PRAGMA key = \"x'";
+    const KEY_PRAGMA_SUFFIX: &str = "'\";";
+
     // The interpolation is safe: hex encoding can contain only [0-9a-f].
-    // Zeroize the temporary PRAGMA string immediately after execution.
-    let pragma = Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", hex::encode(key)));
-    connection.execute_batch(&pragma)?;
+    // Zeroize both the hex buffer and pre-allocated PRAGMA string immediately.
+    let hex_key = Zeroizing::new(hex::encode(key));
+    let mut pragma = Zeroizing::new(String::with_capacity(
+        KEY_PRAGMA_PREFIX.len() + hex_key.len() + KEY_PRAGMA_SUFFIX.len(),
+    ));
+    pragma.push_str(KEY_PRAGMA_PREFIX);
+    pragma.push_str(&hex_key);
+    pragma.push_str(KEY_PRAGMA_SUFFIX);
+    // Do not propagate rusqlite::Error directly here; some variants carry the SQL text.
+    connection
+        .execute_batch(&pragma)
+        .map_err(|_| DatabaseError::IntegrityCheckFailed {
+            details: "failed to apply database encryption key".to_owned(),
+        })?;
     Ok(())
 }
 
@@ -288,21 +447,30 @@ fn ensure_sqlcipher(connection: &Connection) -> Result<(), DatabaseError> {
     }
 }
 
+fn parse_sqlite_version(actual: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = actual.split('.');
+    let major = parse_numeric_component(parts.next()?)?;
+    let minor = parse_numeric_component(parts.next()?)?;
+    let patch = parse_numeric_component(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn parse_numeric_component(part: &str) -> Option<u32> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u32>().ok()
+}
+
 fn ensure_wal_safe_sqlite(connection: &Connection) -> Result<(), DatabaseError> {
     let actual: String = connection.query_row("SELECT sqlite_version()", [], |row| row.get(0))?;
-    let parts = actual
-        .split('.')
-        .map(|part| part.parse::<u32>().unwrap_or(0))
-        .collect::<Vec<_>>();
-    let version = (
-        *parts.first().unwrap_or(&0),
-        *parts.get(1).unwrap_or(&0),
-        *parts.get(2).unwrap_or(&0),
-    );
-    if version < (3, 51, 3) {
-        return Err(DatabaseError::SqliteVersionTooOld { actual });
+    match parse_sqlite_version(&actual) {
+        Some(version) if version >= (3, 51, 3) => Ok(()),
+        _ => Err(DatabaseError::SqliteVersionTooOld { actual }),
     }
-    Ok(())
 }
 
 fn migration_checksum(sql: &str) -> String {
@@ -431,5 +599,573 @@ mod tests {
             .read(|connection| connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0)))
             .unwrap();
         assert_eq!(foreign_keys_enabled, 1);
+    }
+
+    fn seed_active_business(database: &mut Database, business_id: &str, owner_id: &str) {
+        let branch_id = format!("{business_id}-branch");
+        let device_id = format!("{business_id}-device");
+        let prefix = format!("{business_id}-H1");
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO business (id, name, status, owner_user_id, created_at, updated_at)
+                     VALUES (?1, ?2, 'provisioning', NULL, '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                    params![business_id, format!("Business {business_id}")],
+                )?;
+                tx.execute(
+                    "INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
+                     VALUES (?1, ?2, 'owner', 'Owner', 'argon2id-test-hash', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                    params![owner_id, business_id],
+                )?;
+                tx.execute(
+                    "UPDATE business SET owner_user_id = ?1, status = 'active' WHERE id = ?2",
+                    params![owner_id, business_id],
+                )?;
+                tx.execute(
+                    "INSERT INTO branch (id, business_id, code, name, created_at, updated_at)
+                     VALUES (?1, ?2, 'MAIN', 'Main Branch', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                    params![branch_id, business_id],
+                )?;
+                tx.execute(
+                    "INSERT INTO device (id, business_id, branch_id, kind, number_prefix, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'hub', ?4, '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                    params![device_id, business_id, branch_id, prefix],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn runtime_security_pragmas_are_enabled() {
+        let database = Database::open_in_memory(&KEY).unwrap();
+        let (fk, rec, sync, sec_del, temp): (i64, i64, i64, i64, i64) = database
+            .read(|c| {
+                Ok((
+                    c.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?,
+                    c.query_row("PRAGMA recursive_triggers", [], |r| r.get(0))?,
+                    c.query_row("PRAGMA synchronous", [], |r| r.get(0))?,
+                    c.query_row("PRAGMA secure_delete", [], |r| r.get(0))?,
+                    c.query_row("PRAGMA temp_store", [], |r| r.get(0))?,
+                ))
+            })
+            .unwrap();
+        assert_eq!((fk, rec, sync, sec_del, temp), (1, 1, 2, 1, 2));
+
+        let mem_sec: String = database
+            .read(|c| c.query_row("PRAGMA cipher_memory_security", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(mem_sec, "1");
+    }
+
+    #[test]
+    fn rejects_insert_or_replace_on_immutable_tables() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        seed_active_business(&mut database, "b1", "u1");
+        let h1 = [1u8; 32];
+        let h2 = [2u8; 32];
+
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO audit_log (id, business_id, device_id, actor_user_id, action, entity_type, occurred_at, hash)
+                     VALUES ('a1', 'b1', 'b1-device', 'u1', 'original', 'sale', '2026-12-28T00:00:00Z', ?1)",
+                    params![&h1[..]],
+                )?;
+                tx.execute(
+                    "INSERT INTO inbox (event_id, business_id, origin_stream, epoch, seq, payload_hash, applied_at)
+                     VALUES ('e1', 'b1', 's1', 1, 1, ?1, '2026-12-28T00:00:00Z')",
+                    params![&h1[..]],
+                )?;
+                tx.execute(
+                    "INSERT INTO command_receipt (command_id, business_id, device_id, user_id, request_hash, result_json, created_at)
+                     VALUES ('c1', 'b1', 'b1-device', 'u1', ?1, '{\"ok\":true}', '2026-12-28T00:00:00Z')",
+                    params![&h1[..]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let audit_replace = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT OR REPLACE INTO audit_log (id, business_id, device_id, actor_user_id, action, entity_type, occurred_at, hash)
+                 VALUES ('a1', 'b1', 'b1-device', 'u1', 'tampered', 'sale', '2026-12-28T00:00:00Z', ?1)",
+                params![&h2[..]],
+            )?;
+            Ok(())
+        });
+        assert!(audit_replace.is_err());
+
+        let inbox_replace = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT OR REPLACE INTO inbox (event_id, business_id, origin_stream, epoch, seq, payload_hash, applied_at)
+                 VALUES ('e1', 'b1', 's1', 1, 1, ?1, '2026-12-28T00:00:00Z')",
+                params![&h2[..]],
+            )?;
+            Ok(())
+        });
+        assert!(inbox_replace.is_err());
+
+        let receipt_replace = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT OR REPLACE INTO command_receipt (command_id, business_id, device_id, user_id, request_hash, result_json, created_at)
+                 VALUES ('c1', 'b1', 'b1-device', 'u1', ?1, '{\"tampered\":true}', '2026-12-28T00:00:00Z')",
+                params![&h2[..]],
+            )?;
+            Ok(())
+        });
+        assert!(receipt_replace.is_err());
+
+        let (action, receipt_json): (String, String) = database
+            .read(|c| {
+                Ok((
+                    c.query_row("SELECT action FROM audit_log WHERE id = 'a1'", [], |r| {
+                        r.get(0)
+                    })?,
+                    c.query_row(
+                        "SELECT result_json FROM command_receipt WHERE command_id = 'c1'",
+                        [],
+                        |r| r.get(0),
+                    )?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(action, "original");
+        assert_eq!(receipt_json, "{\"ok\":true}");
+    }
+
+    #[test]
+    fn rejects_delete_and_identity_change_on_app_user() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        seed_active_business(&mut database, "b1", "u1");
+
+        let delete_and_reinsert = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute("DELETE FROM app_user WHERE business_id = 'b1' AND id = 'u1'", [])?;
+            tx.execute(
+                "INSERT INTO app_user (id, business_id, login, display_name, password_hash, status, created_at, updated_at)
+                 VALUES ('u1', 'b1', 'owner', 'Replaced', 'hash2', 'disabled', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(delete_and_reinsert.is_err());
+
+        let id_change = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "UPDATE app_user SET id = 'u2' WHERE business_id = 'b1' AND id = 'u1'",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(id_change.is_err());
+
+        let status: String = database
+            .read(|c| {
+                c.query_row("SELECT status FROM app_user WHERE id = 'u1'", [], |r| {
+                    r.get(0)
+                })
+            })
+            .unwrap();
+        assert_eq!(status, "active");
+    }
+
+    #[test]
+    fn rejects_duplicate_inbox_stream_sequence() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        seed_active_business(&mut database, "b1", "u1");
+        let h1 = [1u8; 32];
+        let h2 = [2u8; 32];
+
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO inbox (event_id, business_id, origin_stream, epoch, seq, payload_hash, applied_at)
+                     VALUES ('e1', 'b1', 's1', 1, 1, ?1, '2026-12-28T00:00:00Z')",
+                    params![&h1[..]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let duplicate_seq = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT INTO inbox (event_id, business_id, origin_stream, epoch, seq, payload_hash, applied_at)
+                 VALUES ('e2', 'b1', 's1', 1, 1, ?1, '2026-12-28T00:00:00Z')",
+                params![&h2[..]],
+            )?;
+            Ok(())
+        });
+        assert!(duplicate_seq.is_err());
+    }
+
+    #[test]
+    fn protects_outbox_payload_while_allowing_delivery_state_updates() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        seed_active_business(&mut database, "b1", "u1");
+        let h1 = [1u8; 32];
+
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO outbox (event_id, business_id, stream_id, epoch, seq, event_type, schema_version, payload_json, payload_hash, created_at)
+                     VALUES ('oe1', 'b1', 's1', 1, 1, 'sale.posted', 1, '{\"a\":1}', ?1, '2026-12-28T00:00:00Z')",
+                    params![&h1[..]],
+                )?;
+                tx.execute(
+                    "UPDATE outbox SET state = 'sending', attempts = 1, last_error = 'timeout' WHERE event_id = 'oe1'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let mutate_payload = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "UPDATE outbox SET payload_json = '{\"a\":999}' WHERE event_id = 'oe1'",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(mutate_payload.is_err());
+
+        let (state, payload): (String, String) = database
+            .read(|c| {
+                c.query_row(
+                    "SELECT state, payload_json FROM outbox WHERE event_id = 'oe1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!(state, "sending");
+        assert_eq!(payload, "{\"a\":1}");
+    }
+
+    #[test]
+    fn rejects_newer_schema_without_mutating_journal_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            apply_encryption_key(&connection, &KEY).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE schema_migrations (
+                        version INTEGER PRIMARY KEY NOT NULL,
+                        name TEXT NOT NULL,
+                        checksum TEXT NOT NULL,
+                        applied_at TEXT NOT NULL
+                     ) STRICT;
+                     INSERT INTO schema_migrations VALUES (2, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                )
+                .unwrap();
+        }
+
+        let error = match Database::open(&path, &KEY) {
+            Err(error) => error,
+            Ok(_) => panic!("newer schema unexpectedly opened"),
+        };
+        assert!(matches!(
+            error,
+            DatabaseError::NewerSchemaVersion { version: 2 }
+        ));
+
+        let connection = Connection::open(&path).unwrap();
+        apply_encryption_key(&connection, &KEY).unwrap();
+        let mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+    }
+
+    #[test]
+    fn rejects_unmanaged_non_empty_database_without_creating_schema_migrations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unmanaged.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            apply_encryption_key(&connection, &KEY).unwrap();
+            connection
+                .execute_batch("CREATE TABLE legacy (id INTEGER PRIMARY KEY);")
+                .unwrap();
+        }
+
+        let error = match Database::open(&path, &KEY) {
+            Err(error) => error,
+            Ok(_) => panic!("unmanaged database unexpectedly opened"),
+        };
+        assert!(matches!(error, DatabaseError::IntegrityCheckFailed { .. }));
+
+        let connection = Connection::open(&path).unwrap();
+        apply_encryption_key(&connection, &KEY).unwrap();
+        let has_migrations: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_migrations, 0);
+    }
+
+    #[test]
+    fn rejects_migration_checksum_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tampered_checksum.db");
+        drop(Database::open(&path, &KEY).unwrap());
+
+        {
+            let connection = Connection::open(&path).unwrap();
+            apply_encryption_key(&connection, &KEY).unwrap();
+            connection
+                .execute(
+                    "UPDATE schema_migrations SET checksum = ?1 WHERE version = 1",
+                    ["0".repeat(64)],
+                )
+                .unwrap();
+        }
+
+        let error = match Database::open(&path, &KEY) {
+            Err(error) => error,
+            Ok(_) => panic!("checksum mismatch unexpectedly opened"),
+        };
+        assert!(matches!(
+            error,
+            DatabaseError::MigrationChecksumMismatch { version: 1 }
+        ));
+    }
+
+    #[test]
+    fn rejects_empty_zero_byte_database_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.db");
+        std::fs::write(&path, []).unwrap();
+
+        let error = match Database::open(&path, &KEY) {
+            Err(error) => error,
+            Ok(_) => panic!("0-byte database file unexpectedly initialized"),
+        };
+        assert!(matches!(error, DatabaseError::IntegrityCheckFailed { .. }));
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn read_enforces_query_only_and_cleans_up_dangling_transaction() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+
+        let write_attempt = database.read(|c| {
+            c.execute(
+                "INSERT INTO app_meta (key, value, updated_at) VALUES ('bad', 'write', '2026-12-28T00:00:00Z')",
+                [],
+            )
+        });
+        assert!(write_attempt.is_err());
+
+        database
+            .read(|c| {
+                c.execute_batch("BEGIN")?;
+                Ok(())
+            })
+            .unwrap();
+
+        // Subsequent write transaction must still succeed cleanly.
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO app_meta (key, value, updated_at) VALUES ('good', 'write', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn checkpoint_rejects_non_wal_and_handles_wal_and_busy_reader() {
+        let mem_db = Database::open_in_memory(&KEY).unwrap();
+        assert!(mem_db.checkpoint().is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wal.db");
+        let mut database = Database::open(&path, &KEY).unwrap();
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO app_meta (key, value, updated_at) VALUES ('k1', 'v1', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        database.checkpoint().unwrap();
+
+        // Hold an active read snapshot on a second connection to force CheckpointBusy.
+        let reader = Connection::open(&path).unwrap();
+        apply_encryption_key(&reader, &KEY).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let _: i64 = reader
+            .query_row("SELECT count(*) FROM app_meta", [], |r| r.get(0))
+            .unwrap();
+
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO app_meta (key, value, updated_at) VALUES ('k2', 'v2', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(
+            database.checkpoint(),
+            Err(DatabaseError::CheckpointBusy)
+        ));
+
+        reader.execute_batch("COMMIT").unwrap();
+        drop(reader);
+        database.checkpoint().unwrap();
+    }
+
+    #[test]
+    fn wrong_key_leaves_existing_database_intact_and_rejects_plaintext_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("encrypted.db");
+        {
+            let mut db = Database::open(&path, &KEY).unwrap();
+            db.transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO app_meta (key, value, updated_at) VALUES ('saved', 'yes', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        let wrong_key = [0x33; 32];
+        assert!(Database::open(&path, &wrong_key).is_err());
+
+        let reopened = Database::open(&path, &KEY).unwrap();
+        let saved: String = reopened
+            .read(|c| {
+                c.query_row("SELECT value FROM app_meta WHERE key = 'saved'", [], |r| {
+                    r.get(0)
+                })
+            })
+            .unwrap();
+        assert_eq!(saved, "yes");
+
+        let plaintext_path = dir.path().join("plaintext.db");
+        {
+            let plain = Connection::open(&plaintext_path).unwrap();
+            plain
+                .execute_batch("CREATE TABLE plain_data (id INTEGER PRIMARY KEY);")
+                .unwrap();
+        }
+        assert!(Database::open(&plaintext_path, &KEY).is_err());
+    }
+
+    #[test]
+    fn cross_tenant_foreign_key_reference_is_rejected() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        seed_active_business(&mut database, "b1", "u1");
+        seed_active_business(&mut database, "b2", "u2");
+
+        let cross_tenant_device = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT INTO device (id, business_id, branch_id, kind, number_prefix, created_at, updated_at)
+                 VALUES ('bad-dev', 'b1', 'b2-branch', 'terminal', 'T9', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(cross_tenant_device.is_err());
+
+        let cross_tenant_audit = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT INTO audit_log (id, business_id, device_id, actor_user_id, action, entity_type, occurred_at, hash)
+                 VALUES ('bad-audit', 'b1', 'b1-device', 'u2', 'x', 'y', '2026-12-28T00:00:00Z', ?1)",
+                params![&[1u8; 32][..]],
+            )?;
+            Ok(())
+        });
+        assert!(cross_tenant_audit.is_err());
+    }
+
+    #[test]
+    fn user_role_partial_unique_indexes_distinguish_null_and_empty_branch_scope() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        seed_active_business(&mut database, "b1", "u1");
+
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO role (id, business_id, name, created_at)
+                     VALUES ('r1', 'b1', 'Owner', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO branch (id, business_id, code, name, created_at, updated_at)
+                     VALUES ('', 'b1', 'EMPTY', 'Empty ID Branch', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO user_role (id, business_id, user_id, role_id, scope_branch_id, created_at)
+                     VALUES ('ur1', 'b1', 'u1', 'r1', NULL, '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO user_role (id, business_id, user_id, role_id, scope_branch_id, created_at)
+                     VALUES ('ur2', 'b1', 'u1', 'r1', '', '2026-12-28T00:00:00Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let dup_null = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT INTO user_role (id, business_id, user_id, role_id, scope_branch_id, created_at)
+                 VALUES ('ur3', 'b1', 'u1', 'r1', NULL, '2026-12-28T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(dup_null.is_err());
+    }
+
+    #[test]
+    fn sqlite_version_parser_is_strict() {
+        assert_eq!(parse_sqlite_version("3.51.3"), Some((3, 51, 3)));
+        assert_eq!(parse_sqlite_version("3.54.1"), Some((3, 54, 1)));
+        assert_eq!(parse_sqlite_version("3.52"), None);
+        assert_eq!(parse_sqlite_version("3.52.0-rc1"), None);
+        assert_eq!(parse_sqlite_version("3.52.x"), None);
+        assert_eq!(parse_sqlite_version("3.52.0.1"), None);
+    }
+
+    #[test]
+    fn failed_commit_from_deferred_fk_rolls_back_cleanly() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        let commit_err = database.transaction(|tx| -> Result<(), DatabaseError> {
+            tx.execute(
+                "INSERT INTO business (id, name, status, owner_user_id, created_at, updated_at)
+                 VALUES ('orphan', 'Orphan Biz', 'provisioning', 'missing-owner', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        });
+        assert!(commit_err.is_err());
+
+        let count: i64 = database
+            .read(|c| {
+                c.query_row(
+                    "SELECT count(*) FROM business WHERE id = 'orphan'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }
