@@ -1,0 +1,11 @@
+[package]
+name = "gemini-m3-qa"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Milestone 3 SQLCipher database and desktop startup QA harness"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
+sha2 = "0.10"
+tempfile = "3.13"
+thiserror = "1.0"
