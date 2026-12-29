@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Status, textOf, optionalOf, useLoad, useSubmit, type Ask } from "../ui";
 import { createBranch, createLocation, listBalances, listBranches, listLocations, setLocationActive, updateLocation, type Branch, type Location } from "./api";
-import type { ScreenProps } from "./InventoryModule";
+import type { ScreenProps } from "../app";
 
 const kinds = { warehouse: "Warehouse", shopfloor: "Shop floor" } as const;
 

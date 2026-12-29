@@ -1,12 +1,17 @@
-/** The seven approved modules, in the owner's order (PRD section 6). */
-export const modules = [
-  { id: "dashboard", name: "Dashboard", areas: "Business overview, daily activity and operational alerts." },
-  { id: "administration", name: "Business Administration", areas: "Business setup, branches, employees and roles, devices, synchronization, backups, licensing and application settings." },
-  { id: "inventory", name: "Products & Inventory", areas: "Product catalogue, units, prices, stock ledger, counts, adjustments and warehouses." },
-  { id: "sales", name: "Sales & Customers", areas: "Sales workspace, new sale, sales history, customer accounts, credit, payments, returns and refunds." },
-  { id: "purchasing", name: "Purchasing & Suppliers", areas: "Supplier directory, purchase orders, goods receiving and supplier balances." },
-  { id: "cash", name: "Cash & Expenses", areas: "Payment records, cash registers, closing and reconciliation, and expenses." },
-  { id: "reports", name: "Reports & Audit", areas: "Operational reports, exports and audit history." },
+/** The pages in the owner's approved layout, in sidebar order. */
+export const pages = [
+  { id: "dashboard", name: "Dashboard", needs: [] },
+  { id: "sales", name: "Sales & Products", needs: ["sale.view", "sale.create", "sale.post", "product.view", "price.view"] },
+  { id: "inventory", name: "Inventory", needs: ["stock.view", "stock.receive", "stock.transfer", "stock.count", "stock.adjust.create", "stock.adjust.approve", "warehouse.view", "warehouse.manage"] },
+  { id: "customers", name: "Customers", needs: ["customer.view"] },
+  { id: "employees", name: "Employees", needs: ["employee.view"] },
+  { id: "roles", name: "Roles & Permissions", needs: ["role.view"] },
+  { id: "audit", name: "Audit History", needs: ["audit.view"] },
+  { id: "settings", name: "Business Settings", needs: [] },
+  { id: "reports", name: "Reports", needs: ["sale.view"] },
+  { id: "help", name: "Help & Support", needs: [] },
 ] as const;
 
-export type ModuleId = (typeof modules)[number]["id"];
+export type PageId = (typeof pages)[number]["id"];
+/** Where to go: a page, and optionally one of its tabs and one of its records. */
+export type Route = { page: PageId; tab?: string; id?: string };

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Pill, textOf, optionalOf, useLoad, useSubmit, type Ask, type Tone } from "../ui";
 import { applicablePrice, listPrices, newRequestId, productOptions, removePrice, setPrice, type AppliedPrice, type Price, type ProductOption } from "./api";
-import type { ScreenProps } from "./InventoryModule";
+import type { ScreenProps } from "../app";
 import { ProductPicker } from "./ProductPicker";
 
 const states: Record<Price["state"], [Tone, string]> = {

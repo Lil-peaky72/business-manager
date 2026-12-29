@@ -419,11 +419,26 @@ fn approved_by<'a>(
 
 /// Checks a cart and prices it without saving anything.
 pub fn quote_sale(db: &Database, actor: &Actor, input: &SaleInput) -> Result<Quote> {
+    quote_draft(db, actor, None, input)
+}
+
+/// The same for a draft being edited: prices already approved on it still stand.
+pub fn quote_draft(
+    db: &Database,
+    actor: &Actor,
+    draft: Option<&str>,
+    input: &SaleInput,
+) -> Result<Quote> {
     context::read(db, actor, |session| {
         let location = location_ref(session, &input.location_id)?;
         session.require("sale.create", Scope::Branch(&location.branch_id))?;
         location.require_active()?;
-        let (lines, totals) = price_lines(session, &input.lines, &location.branch_id, &[])?;
+        let stored = draft.map(|id| stored_draft(session, id)).transpose()?;
+        if let Some(stored) = &stored {
+            session.require("sale.create", Scope::Branch(&stored.branch_id))?;
+        }
+        let approved = stored.as_ref().map_or(&[][..], |s| &s.approved);
+        let (lines, totals) = price_lines(session, &input.lines, &location.branch_id, approved)?;
         let money = |minor| format_money(minor, &session.currency);
         let mut quoted = Vec::with_capacity(lines.len());
         for line in &lines {

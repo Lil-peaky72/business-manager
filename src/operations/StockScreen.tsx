@@ -4,7 +4,7 @@ import {
   approveStockDocument, cancelTransfer, getStockDocument, listBalances, listLocations, listMovements, listStockDocuments, listTransfers,
   productOptions, rejectStockDocument, reverseStockDocument, type Location, type ProductOption, type StockDocument, type Transfer,
 } from "./api";
-import type { Access, ScreenProps } from "./InventoryModule";
+import type { Access, ScreenProps } from "../app";
 import { CountForm, DocumentForm, ReceiveTransferForm, TransferForm } from "./StockForms";
 
 type View = "balances" | "movements" | "entries" | "transfers";
@@ -25,13 +25,13 @@ const movementNames: Record<string, string> = {
   transfer_out: "Transfer out", transfer_in: "Transfer in", adjustment: "Adjustment", reversal: "Reversal",
 };
 
-export function StockScreen({ access, notify }: ScreenProps) {
+export function StockScreen({ access, notify, view: startView }: ScreenProps & { view?: string | undefined }) {
   const lookups = useLoad(async () => {
     const seesPlaces = access.can("warehouse.view") || access.can("warehouse.manage") || access.can("stock.view");
     const [locations, products] = await Promise.all([seesPlaces ? listLocations() : [], access.can("product.view") ? productOptions() : []]);
     return { locations, products };
   }, []);
-  const [view, setView] = useState<View>("balances");
+  const [view, setView] = useState<View>(startView === "entries" || startView === "transfers" || startView === "movements" ? startView : "balances");
   const [action, setAction] = useState<Action | null>(null);
   // Changing the number re-reads whichever list is open after a posting.
   const [revision, setRevision] = useState(0);

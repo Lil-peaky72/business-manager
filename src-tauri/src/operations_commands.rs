@@ -16,6 +16,7 @@ use business_manager_operations::context::{self, MyPermissions};
 use business_manager_operations::customers::{
     self, Customer, CustomerFilter, CustomerInput, CustomerPage, Statement,
 };
+use business_manager_operations::insight::{self, Alert, Dashboard, Health, Hit, SalesReport};
 use business_manager_operations::locations::{self, Branch, Location, LocationInput};
 use business_manager_operations::payments::{
     self, ApplyCreditInput, Payment, PaymentInput, RefundCreditInput,
@@ -25,6 +26,7 @@ use business_manager_operations::returns::{self, ReturnInput, ReturnPreview, Sal
 use business_manager_operations::sales::{
     self, DraftRef, PostSaleInput, Quote, Sale, SaleFilter, SaleInput, SalePage,
 };
+use business_manager_operations::settings::{self, BusinessDetails, BusinessDetailsInput};
 use business_manager_operations::stock::{
     self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, MovementFilter,
     MovementPage, Position,
@@ -74,6 +76,20 @@ macro_rules! commands {
 commands! {
     my_permissions() -> MyPermissions => |db, actor|
         context::my_permissions(db, actor);
+    business_details() -> BusinessDetails => |db, actor|
+        settings::business_details(db, actor);
+    update_business_details(input: BusinessDetailsInput) -> BusinessDetails => |db, actor|
+        settings::update_business_details(db, actor, &input);
+    dashboard() -> Dashboard => |db, actor|
+        insight::dashboard(db, actor);
+    system_health() -> Health => |db, actor|
+        insight::system_health(db, actor);
+    list_alerts() -> Vec<Alert> => |db, actor|
+        insight::alerts(db, actor);
+    search_everything(query: String) -> Vec<Hit> => |db, actor|
+        insight::search(db, actor, &query);
+    sales_report(date_from: String, date_to: String) -> SalesReport => |db, actor|
+        insight::sales_report(db, actor, &date_from, &date_to);
     list_categories() -> Vec<Category> => |db, actor|
         catalog::list_categories(db, actor);
     create_category(input: CategoryInput) -> Category => |db, actor|
@@ -166,8 +182,8 @@ commands! {
         customers::configure_credit(db, actor, &id, version, allowed, limit.as_deref());
     customer_statement(id: String, date_from: Option<String>, date_to: Option<String>) -> Statement => |db, actor|
         customers::customer_statement(db, actor, &id, date_from.as_deref(), date_to.as_deref());
-    quote_sale(input: SaleInput) -> Quote => |db, actor|
-        sales::quote_sale(db, actor, &input);
+    quote_sale(input: SaleInput, draft_id: Option<String>) -> Quote => |db, actor|
+        sales::quote_draft(db, actor, draft_id.as_deref(), &input);
     save_sale_draft(request_id: String, draft: Option<DraftRef>, input: SaleInput) -> Sale => |db, actor|
         sales::save_draft(db, actor, &request_id, draft.as_ref(), &input);
     discard_sale_draft(draft: DraftRef) -> Sale => |db, actor|

@@ -1,4 +1,4 @@
-/** Typed calls for catalogue, pricing, locations, stock and audit search.
+/** Typed calls for the dashboard, catalogue, pricing, locations, stock and audit search.
  *  Quantities and money cross as exact text; Rust owns all arithmetic. */
 import { invoke } from "@tauri-apps/api/core";
 
@@ -110,3 +110,24 @@ export const cancelTransfer = (id: string, reason: string) => invoke<Transfer>("
 
 export const searchAudit = (filter: AuditFilter) => invoke<AuditPage>("search_audit", { filter });
 export const auditActors = () => invoke<AuditActor[]>("audit_actors");
+
+export type BusinessDetails = { name: string; currency: string; timeZone: string; locale: string; taxNumber: string; address: string; phone: string; email: string; isActive: boolean };
+export type BusinessDetailsInput = { name: string; timeZone: string; locale: string; taxNumber: string | null; address: string | null; phone: string | null; email: string | null };
+export type Figure = { value: string; changePercent: string | null; trend: number[] };
+export type DashboardData = { today: string; currency: string; salesThisMonth: Figure | null; productsInStock: Figure | null; team: Figure | null; roles: { role: string; count: number }[]; staffRoles: number; staffRolesWithPermissions: number };
+export type Health = { percent: string; checks: { code: string; ok: boolean }[]; checkedAt: string };
+export type Alert = { kind: string; count: number };
+export type Hit = { kind: "product" | "customer" | "sale" | "employee"; id: string; title: string; detail: string };
+export type SalesReport = {
+  dateFrom: string; dateTo: string; currency: string; generatedAt: string; sales: number; sold: string; discounts: string; returned: string; net: string;
+  received: string; refunded: string; stillOwed: string;
+  days: { date: string; sales: number; sold: string; returned: string; net: string; netMinor: number }[];
+  products: { sku: string; productName: string; net: string }[]; methods: { method: string; received: string; refunded: string }[];
+};
+export const businessDetails = () => invoke<BusinessDetails>("business_details");
+export const updateBusinessDetails = (input: BusinessDetailsInput) => invoke<BusinessDetails>("update_business_details", { input });
+export const loadDashboard = () => invoke<DashboardData>("dashboard");
+export const systemHealth = () => invoke<Health>("system_health");
+export const listAlerts = () => invoke<Alert[]>("list_alerts");
+export const searchEverything = (query: string) => invoke<Hit[]>("search_everything", { query });
+export const salesReport = (dateFrom: string, dateTo: string) => invoke<SalesReport>("sales_report", { dateFrom, dateTo });

@@ -2,13 +2,19 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { appStartup, type StartupReport } from "./commands";
 import { Shell } from "./Shell";
 import { errorAdvice, stepNames } from "./startupMessages";
+import { TitleBar } from "./TitleBar";
 
 type State =
   | { phase: "starting" }
   | { phase: "unreachable" }
   | { phase: "done"; report: StartupReport };
 
-export function App({ start = appStartup }: { start?: typeof appStartup }) {
+/** The window has no system frame, so its buttons are there in every state. */
+export function App(props: { start?: typeof appStartup }) {
+  return <><TitleBar /><Startup {...props} /></>;
+}
+
+function Startup({ start = appStartup }: { start?: typeof appStartup }) {
   const [state, setState] = useState<State>({ phase: "starting" });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => {

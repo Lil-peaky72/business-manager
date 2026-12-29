@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use business_manager_identity::{
-    BusinessProfile, Identity, IdentityError, ProfileUpdate, Registration, Secret, SessionInfo,
+    BusinessProfile, Identity, IdentityError, Registration, Secret, SessionInfo,
 };
 use tauri::State;
 
@@ -66,12 +66,4 @@ pub async fn business_profile(
     state: State<'_, IdentityState>,
 ) -> Result<BusinessProfile, IdentityError> {
     run(state, |s| s.profile()).await
-}
-
-#[tauri::command]
-pub async fn update_business_profile(
-    state: State<'_, IdentityState>,
-    update: ProfileUpdate,
-) -> Result<BusinessProfile, IdentityError> {
-    run(state, move |s| s.update_profile(update)).await
 }

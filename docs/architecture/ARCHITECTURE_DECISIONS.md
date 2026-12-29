@@ -34,7 +34,7 @@ Each row is **OPEN — OWNER DECISION REQUIRED**. The safe interim keeps design 
 | D-26 | Opening balances and import | Controlled opening documents | Schema supports them | Pilot go-live |
 | D-03 | Document numbering | Hub code plus sequence | Same, marked provisional | First real sale |
 | D-02 | Tax configuration and document content | Configurable tax codes, no seeded rates | Tax fields nullable | Real documents |
-| D-10 | Quantity precision and rounding | Per product; half-up per line | Integers only | Arithmetic tests |
+| D-10 | Quantity precision and rounding | Per product; half-up per line | **Decided:** recommendation approved by the owner on 2026-12-29 | — |
 | D-16 | Backup frequency and off-device copy | Daily plus off-site | Daily to second device | Real data |
 | D-17, D-18 | Grace, limits, transfers | See [Licensing §4](LICENSING_ARCHITECTURE.md#4-policy-decisions) | No invented values | Licensing build |
 | D-20 | Local sign-in and recovery | Local credentials and recovery code | Same | Access build |

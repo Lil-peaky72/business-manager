@@ -13,7 +13,7 @@
 | Quantity | `qty_base` signed 64-bit integer in the product's base unit times 10^`qty_scale` |
 | Conversion | `factor_num`, `factor_den` positive integers; a result that is not exact at `qty_scale` is rejected |
 | Rates | Basis points as integers |
-| Rounding | Proposed half-up, per line. **OPEN** (D-10) |
+| Rounding | Half-up to the cent, once per line. Decided (D-10) |
 | Time | `occurred_at` (UTC, device clock), `received_at` (server), `business_date` (local, fixed at posting) |
 | Floating point | Not used for money, quantity or rates |
 | SQLite | `STRICT` tables, `foreign_keys=ON`, `journal_mode=WAL`, `synchronous=FULL` |

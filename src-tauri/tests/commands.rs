@@ -298,11 +298,29 @@ fn milestone_5_operations_work_over_ipc() {
         forged["actorUserId"] = json!("someone");
         assert!(call(&w, "quote_sale", json!({"input": forged})).is_err());
 
+        // The dashboard, search, notifications and reports read the same records.
+        let board = call(&w, "dashboard", json!({})).unwrap();
+        assert_eq!((&board["salesThisMonth"]["value"], &board["salesThisMonth"]["changePercent"]), (&json!("14,000"), &Value::Null));
+        assert_eq!((&board["productsInStock"]["value"], &board["team"]["value"]), (&json!("1"), &json!("1")));
+        assert_eq!(board["roles"], json!([{"role": "Owner", "count": 1}]));
+        let health = call(&w, "system_health", json!({})).unwrap();
+        assert_eq!((&health["percent"], health["checks"].as_array().unwrap().len()), (&json!("100"), 5));
+        assert!(call(&w, "list_alerts", json!({})).unwrap().is_array());
+        let hits = call(&w, "search_everything", json!({"query": "juma"})).unwrap();
+        assert!(hits.as_array().unwrap().iter().any(|hit| hit["kind"] == "customer" && hit["id"] == customer["id"]));
+        let report = call(&w, "sales_report", json!({"dateFrom": today, "dateTo": today})).unwrap();
+        assert_eq!((&report["sold"], &report["returned"], &report["net"], &report["received"], &report["refunded"]),
+            (&json!("28,000"), &json!("14,000"), &json!("14,000"), &json!("23,000"), &json!("9,000")));
+        let details = json!({"name": "Test Traders", "timeZone": "Africa/Dar_es_Salaam", "locale": "en-TZ",
+            "taxNumber": null, "address": "Arusha", "phone": null, "email": null});
+        assert_eq!(call(&w, "update_business_details", json!({"input": details})).unwrap()["address"], "Arusha");
+        assert_eq!(call(&w, "business_details", json!({})).unwrap()["address"], "Arusha");
+
         // A caller cannot smuggle in an identity.
         assert!(call(&w, "create_category", json!({"input": {"name": "X", "parentId": null, "businessId": "other"}})).is_err());
         let events = call(&w, "search_audit", json!({"filter": {}})).unwrap()["events"].clone();
         for action in ["product.created", "price.created", "stock.opening_posted", "stock.receipt_posted", "transfer.received",
-            "sale.posted", "payment.received", "return.posted", "payment.refunded"] {
+            "sale.posted", "payment.received", "return.posted", "payment.refunded", "business.updated"] {
             assert!(events.as_array().unwrap().iter().any(|e| e["action"] == action), "{action}");
         }
         (product["id"].clone(), store)
