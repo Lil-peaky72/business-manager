@@ -59,7 +59,7 @@ export function App({ start = appStartup }: { start?: typeof appStartup }) {
       </Failure>
     );
   }
-  return <Shell appVersion={report.appVersion} database={report.database} />;
+  return <Shell appVersion={report.appVersion} />;
 }
 
 function Failure({ title, retry, children }: { title: string; retry: () => void; children: ReactNode }) {

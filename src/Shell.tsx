@@ -1,11 +1,9 @@
 import { useState } from "react";
-import type { DatabaseState } from "./commands";
 import { modules, type ModuleId } from "./navigation";
 
-export function Shell({ appVersion, database }: { appVersion: string; database: DatabaseState }) {
+export function Shell({ appVersion }: { appVersion: string }) {
   const [activeId, setActiveId] = useState<ModuleId>("dashboard");
   const active = modules.find((m) => m.id === activeId) ?? modules[0];
-  const ready = database.status === "ready";
 
   return (
     <div className="shell">
@@ -24,8 +22,8 @@ export function Shell({ appVersion, database }: { appVersion: string; database: 
       </nav>
       <header>
         <h1>{active.name}</h1>
-        <p className={ready ? "status ok" : "status warn"} role="status">
-          {ready ? "Local database ready" : "No local database in this build. Nothing can be saved."}
+        <p className="status ok" role="status">
+          Local database ready
         </p>
       </header>
       <main>

@@ -1,5 +1,5 @@
-//! The database port. The persistence layer implements this trait; the desktop
-//! shell calls nothing else. No schema, SQL or migration code belongs here.
+//! The database port. The shell implements it over the
+//! `business-manager-db` crate; startup calls nothing else. No schema, SQL or migration code belongs here.
 
 use std::path::PathBuf;
 
@@ -33,34 +33,11 @@ pub struct DatabaseError {
     pub detail: String,
 }
 
-#[derive(Debug, Clone)]
-pub enum Initialization {
-    Ready,
-    /// This build contains no database implementation.
-    NotInstalled,
-}
-
 pub trait LocalDatabase: Send + Sync {
     /// Open the database and run any pending migrations. Must be safe to call
     /// again after a success or a failure, and must not use the network.
-    fn initialize(&self, context: &DatabaseContext) -> Result<Initialization, DatabaseError>;
+    fn initialize(&self, context: &DatabaseContext) -> Result<(), DatabaseError>;
 
     /// Confirm the opened database can be read and passes its health checks.
     fn verify(&self) -> Result<DatabaseInfo, DatabaseError>;
-}
-
-/// Used until a real implementation is supplied. It stores nothing.
-pub struct NotInstalledDatabase;
-
-impl LocalDatabase for NotInstalledDatabase {
-    fn initialize(&self, _: &DatabaseContext) -> Result<Initialization, DatabaseError> {
-        Ok(Initialization::NotInstalled)
-    }
-
-    fn verify(&self) -> Result<DatabaseInfo, DatabaseError> {
-        Err(DatabaseError {
-            code: DatabaseErrorCode::Internal,
-            detail: "verify called without a database implementation".into(),
-        })
-    }
 }

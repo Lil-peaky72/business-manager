@@ -12,7 +12,7 @@ export type DatabaseErrorCode =
   | "unsupported_schema"
   | "internal";
 
-export type DatabaseState = { status: "ready"; schemaVersion: number } | { status: "not_installed" };
+export type DatabaseState = { schemaVersion: number };
 
 export type StartupReport =
   | { outcome: "started"; appVersion: string; database: DatabaseState; config: { language: "en" } }

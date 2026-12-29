@@ -22,6 +22,24 @@ jobs:
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
       - run: npm run desktop:build
+      - name: Launch check (creates the encrypted database, then reopens it)
+        shell: pwsh
+        run: |
+          $data = "$env:LOCALAPPDATA\com.businessmanager.desktop"
+          foreach ($run in 1, 2) {
+            $app = Start-Process src-tauri\target\release\business-manager.exe -PassThru
+            Start-Sleep -Seconds 25
+            if ($app.HasExited) { throw "run ${run}: the application exited" }
+            Stop-Process -Id $app.Id -Force
+            Start-Sleep -Seconds 3
+            foreach ($file in "business.db", "database.key") {
+              if (-not (Test-Path "$data\$file")) { throw "run ${run}: $file is missing" }
+            }
+            $errors = Get-ChildItem "$data\logs\*.log" | Select-String "startup failed"
+            if ($errors) { $errors; throw "run ${run}: startup failed" }
+            if ($run -eq 1) { $hash = (Get-FileHash "$data\database.key").Hash }
+          }
+          if ($hash -ne (Get-FileHash "$data\database.key").Hash) { throw "the key changed" }
       - uses: actions/upload-artifact@v4
         with:
           name: business-manager-windows-installer-unsigned

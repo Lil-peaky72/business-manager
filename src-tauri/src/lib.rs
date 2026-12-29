@@ -1,6 +1,9 @@
+pub mod database;
+pub mod key;
+
 use std::sync::{Arc, Mutex};
 
-use bm_core::database::{LocalDatabase, NotInstalledDatabase};
+use bm_core::database::LocalDatabase;
 use bm_core::startup::{run_startup, StartupReport};
 use tauri::{Manager, Runtime};
 
@@ -12,7 +15,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(database: Arc<dyn LocalDatabase>) -> Self {
-        Self { database, startup_lock: Arc::default() }
+        Self {
+            database,
+            startup_lock: Arc::default(),
+        }
     }
 }
 
@@ -28,7 +34,9 @@ async fn app_startup<R: Runtime>(
     // Opening and migrating a database blocks, so keep it off the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        run_startup(database.as_ref(), data_dir, &version, &|line| log::error!("{line}"))
+        run_startup(database.as_ref(), data_dir, &version, &|line| {
+            log::error!("{line}")
+        })
     })
     .await
     .map_err(|e| {
@@ -48,8 +56,7 @@ pub fn configure<R: Runtime>(
 }
 
 pub fn run() {
-    // Integration point: replace with the SQLite implementation of the port.
-    let database = Arc::new(NotInstalledDatabase);
+    let database = Arc::new(database::EncryptedDatabase::new(key::platform_protector()));
     let builder = tauri::Builder::default()
         // A second process must never open the same local database.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -58,7 +65,11 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build());
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .build(),
+        );
     if let Err(error) = configure(builder, database).run(tauri::generate_context!()) {
         log::error!("application failed to run: {error}");
         eprintln!("Business Manager failed to start: {error}");

@@ -4,10 +4,10 @@ import { App } from "./App";
 import type { StartupReport } from "./commands";
 import { modules } from "./navigation";
 
-const started = (database: Extract<StartupReport, { outcome: "started" }>["database"]): StartupReport => ({
+const started = (): StartupReport => ({
   outcome: "started",
   appVersion: "0.1.0",
-  database,
+  database: { schemaVersion: 1 },
   config: { language: "en" },
 });
 
@@ -23,20 +23,15 @@ describe("startup", () => {
   });
 
   it("opens the shell when the database is ready", async () => {
-    render(<App start={async () => started({ status: "ready", schemaVersion: 1 })} />);
+    render(<App start={async () => started()} />);
     expect(await screen.findByText("Local database ready")).toBeTruthy();
-  });
-
-  it("says nothing can be saved when no database is installed", async () => {
-    render(<App start={async () => started({ status: "not_installed" })} />);
-    expect(await screen.findByText(/Nothing can be saved/)).toBeTruthy();
   });
 
   it("explains a failure and retries", async () => {
     const start = vi
       .fn<() => Promise<StartupReport>>()
       .mockResolvedValueOnce({ outcome: "failed", step: "database_initialize", code: "locked" })
-      .mockResolvedValueOnce(started({ status: "ready", schemaVersion: 1 }));
+      .mockResolvedValueOnce(started());
     render(<App start={start} />);
     expect((await screen.findByRole("alert")).textContent).toMatch(/Another program.*Opening the local database.*locked/);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -53,7 +48,7 @@ describe("startup", () => {
   it("starts without calling the network", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    render(<App start={async () => started({ status: "not_installed" })} />);
+    render(<App start={async () => started()} />);
     await screen.findByRole("navigation");
     expect(fetch).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
@@ -62,7 +57,7 @@ describe("startup", () => {
 
 describe("navigation", () => {
   it("lists the seven approved modules in order and opens each", async () => {
-    render(<App start={async () => started({ status: "not_installed" })} />);
+    render(<App start={async () => started()} />);
     await screen.findByRole("navigation");
     const names = [
       "Dashboard",

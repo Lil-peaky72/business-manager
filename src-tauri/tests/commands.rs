@@ -5,10 +5,23 @@ use std::sync::Arc;
 use bm_core::database::*;
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 
+struct Healthy;
+impl LocalDatabase for Healthy {
+    fn initialize(&self, _: &DatabaseContext) -> Result<(), DatabaseError> {
+        Ok(())
+    }
+    fn verify(&self) -> Result<DatabaseInfo, DatabaseError> {
+        Ok(DatabaseInfo { schema_version: 1 })
+    }
+}
+
 struct Broken;
 impl LocalDatabase for Broken {
-    fn initialize(&self, _: &DatabaseContext) -> Result<Initialization, DatabaseError> {
-        Err(DatabaseError { code: DatabaseErrorCode::MigrationFailed, detail: "secret".into() })
+    fn initialize(&self, _: &DatabaseContext) -> Result<(), DatabaseError> {
+        Err(DatabaseError {
+            code: DatabaseErrorCode::MigrationFailed,
+            detail: "secret".into(),
+        })
     }
     fn verify(&self) -> Result<DatabaseInfo, DatabaseError> {
         unreachable!()
@@ -26,21 +39,28 @@ fn invoke(database: Arc<dyn LocalDatabase>) -> serde_json::Value {
         cmd: "app_startup".into(),
         callback: tauri::ipc::CallbackFn(0),
         error: tauri::ipc::CallbackFn(1),
-        url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }
-            .parse()
-            .unwrap(),
+        url: if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        }
+        .parse()
+        .unwrap(),
         body: Default::default(),
         headers: Default::default(),
         invoke_key: INVOKE_KEY.to_string(),
     };
-    get_ipc_response(&window, request).unwrap().deserialize().unwrap()
+    get_ipc_response(&window, request)
+        .unwrap()
+        .deserialize()
+        .unwrap()
 }
 
 #[test]
 fn startup_command_is_callable() {
-    let report = invoke(Arc::new(NotInstalledDatabase));
+    let report = invoke(Arc::new(Healthy));
     assert_eq!(report["outcome"], "started");
-    assert_eq!(report["database"]["status"], "not_installed");
+    assert_eq!(report["database"]["schemaVersion"], 1);
     assert_eq!(report["config"]["language"], "en");
 }
 
