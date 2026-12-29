@@ -61,7 +61,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
       setProfile(business);
       setEmployees(staff);
       setRoles(roleRows);
-      if (!selectedRole && roleRows.length) setSelectedRole(roleRows[0].id);
+      if (!selectedRole && roleRows.length) setSelectedRole((roleRows.find((role) => !role.isSystem) ?? roleRows[0]).id);
     } catch (error) {
       setNotice({ kind: "error", text: messageOf(error) });
     } finally {
@@ -300,7 +300,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
               <Field label="Full name"><input name="fullName" required placeholder="Employee full name" /></Field>
               <Field label="Phone number"><input name="phone" placeholder="+255…" /></Field>
               <Field label="Email"><input name="email" type="email" placeholder="name@example.com" /></Field>
-              <Field label="Position"><select name="jobTitle" defaultValue=""><option value="">Choose position</option>{roles.map((role) => <option key={role.id} value={role.name}>{role.name}</option>)}<option value="Other">Other</option></select></Field>
+              <Field label="Position"><select name="jobTitle" defaultValue=""><option value="">Choose position</option>{roles.filter((role) => !role.isSystem).map((role) => <option key={role.id} value={role.name}>{role.name}</option>)}<option value="Other">Other</option></select></Field>
               <div className="form-actions"><button type="button" className="button secondary" onClick={() => setShowEmployeeForm(false)}>Cancel</button><button className="button primary" disabled={loading}>{loading ? "Saving…" : "Save employee"}</button></div>
             </form>
           </div>}
