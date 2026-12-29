@@ -1,0 +1,17 @@
+[package]
+name = "business-manager-db"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Encrypted local database foundation for Business Manager"
+
+[dependencies]
+hex = "0.4"
+rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+sha2 = "0.10"
+thiserror = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
