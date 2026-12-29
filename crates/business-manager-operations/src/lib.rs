@@ -13,13 +13,17 @@ pub mod context;
 pub mod customers;
 mod error;
 pub mod insight;
+pub mod integrity;
 pub mod locations;
+pub mod payables;
 pub mod payments;
 pub mod pricing;
+pub mod purchasing;
 pub mod returns;
 pub mod sales;
 pub mod settings;
 pub mod stock;
+pub mod suppliers;
 pub mod transfers;
 
 pub use error::OpsError;

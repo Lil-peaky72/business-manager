@@ -17,6 +17,20 @@ use business_manager_operations::stock::{
     self, BalanceFilter, DocumentInput, DocumentType, LineInput,
 };
 
+/// Expects a particular refusal.
+#[macro_export]
+macro_rules! refused {
+    ($result:expr, $pattern:pat) => {{
+        let result = $result;
+        assert!(
+            matches!(result, Err($pattern)),
+            "expected {}, got {:?}",
+            stringify!($pattern),
+            result.err()
+        );
+    }};
+}
+
 pub const KEY: [u8; 32] = [0x17; 32];
 const PASSWORD: &str = "correct horse battery";
 
@@ -213,7 +227,15 @@ impl World {
             .read(|c| business_manager_operations::audit::verify_chain(c, &business))
             .unwrap();
         assert_eq!(broken, None, "audit hash chain is broken");
-        self.db.integrity_check().unwrap();
+        assert!(self.db.integrity_check().unwrap().is_clean());
+        let failed: Vec<_> = self
+            .db
+            .read(|c| business_manager_operations::integrity::record_checks(c, &business))
+            .unwrap()
+            .into_iter()
+            .filter(|check| !check.ok)
+            .collect();
+        assert!(failed.is_empty(), "records disagree: {failed:?}");
         let _ = context::my_permissions(&self.db, &self.owner).unwrap();
     }
 }

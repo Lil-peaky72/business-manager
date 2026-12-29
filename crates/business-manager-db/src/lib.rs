@@ -45,6 +45,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "business_details",
         include_str!("../migrations/0006_business_details.sql"),
     ),
+    (
+        7,
+        "milestone_7_purchasing",
+        include_str!("../migrations/0007_purchasing.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -116,20 +121,21 @@ impl Database {
             Err(_) => {}
         }
         let connection = Connection::open(path)?;
-        Self::initialize(connection, key, true)
+        Self::initialize(connection, key, true, LATEST_VERSION)
     }
 
     /// Opens an encrypted in-memory database for tests and isolated operations.
     pub fn open_in_memory(key: &[u8]) -> Result<Self, DatabaseError> {
         validate_key(key)?;
         let connection = Connection::open_in_memory()?;
-        Self::initialize(connection, key, false)
+        Self::initialize(connection, key, false, LATEST_VERSION)
     }
 
     fn initialize(
         connection: Connection,
         key: &[u8],
         use_wal: bool,
+        target: i64,
     ) -> Result<Self, DatabaseError> {
         // Enable SQLCipher memory sanitization before the key touches SQLite allocations.
         connection.execute_batch("PRAGMA cipher_memory_security = ON;")?;
@@ -171,7 +177,7 @@ impl Database {
         }
 
         let mut database = Self { connection };
-        database.apply_migrations()?;
+        database.migrate_to(target)?;
         let report = database.integrity_check()?;
         if !report.is_clean() {
             return Err(DatabaseError::IntegrityCheckFailed {
@@ -216,7 +222,7 @@ impl Database {
     }
 
     /// Applies known migrations once and refuses changed or newer schemas.
-    fn apply_migrations(&mut self) -> Result<(), DatabaseError> {
+    fn migrate_to(&mut self, target: i64) -> Result<(), DatabaseError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -240,6 +246,9 @@ impl Database {
 
         // All pending migrations commit together or not at all.
         for &(version, name, sql) in MIGRATIONS {
+            if version > target {
+                break;
+            }
             if recorded_checksum(&transaction, version)?.is_some() {
                 continue; // verified by ensure_supported_schema above
             }
@@ -616,9 +625,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
-        database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
+        assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
+        database.migrate_to(LATEST_VERSION).unwrap();
+        assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -976,7 +985,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (7, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (9999, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -987,7 +996,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 7 }
+            DatabaseError::NewerSchemaVersion { version: 9999 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1330,91 +1339,24 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    /// Returns a database to the Milestone 5 schema so upgrades can be tested.
-    const UNDO_MIGRATION_5: &str = "
-        ALTER TABLE business DROP COLUMN email;
-        ALTER TABLE business DROP COLUMN phone;
-        ALTER TABLE business DROP COLUMN address;
-        ALTER TABLE business DROP COLUMN tax_number;
-        DELETE FROM schema_migrations WHERE version = 6;
-        DROP VIEW customer_credit_balance;
-        DROP VIEW sale_balance;
-        DROP TABLE allocation;
-        DROP TABLE customer_credit;
-        DROP TABLE payment_reversal;
-        DROP TABLE payment;
-        DROP TABLE sale_return_line;
-        DROP TABLE sale_return;
-        DROP TABLE sale_line;
-        DROP TABLE sale;
-        DROP TABLE customer;
-        DELETE FROM schema_migrations WHERE version = 5;
-        DELETE FROM default_role_permission WHERE permission_code LIKE 'customer.%'
-            OR permission_code LIKE 'sale.%' OR permission_code LIKE 'payment.%'
-            OR permission_code IN ('return.create', 'refund.issue');
-        DELETE FROM permission_catalog WHERE code LIKE 'customer.%' OR code LIKE 'sale.%'
-            OR code LIKE 'payment.%' OR code IN ('return.create', 'refund.issue');";
-
-    /// Then to the Milestone 4 schema.
-    const UNDO_MIGRATION_4: &str = "
-        DROP TABLE stock_balance;
-        DROP TABLE stock_movement;
-        DROP TABLE stock_transfer_receipt_line;
-        DROP TABLE stock_transfer_receipt;
-        DROP TABLE stock_transfer_line;
-        DROP TABLE stock_transfer;
-        DROP TABLE stock_document_line;
-        DROP TABLE stock_document;
-        DROP TABLE location;
-        DROP TABLE price;
-        DROP TABLE product_unit;
-        DROP TABLE product;
-        DROP TABLE category;
-        DROP TABLE unit;
-        DROP TABLE default_role_permission;
-        DROP INDEX idx_audit_time;
-        DELETE FROM schema_migrations WHERE version = 4;
-        DELETE FROM permission_catalog WHERE code LIKE 'product.%' OR code LIKE 'price.%'
-            OR code LIKE 'stock.%' OR code LIKE 'warehouse.%'
-            OR code IN ('branch.create', 'category.manage');";
+    /// What an installation that never went past `version` has on disk.
+    fn database_at(version: i64) -> Database {
+        let connection = Connection::open_in_memory().unwrap();
+        let database = Database::initialize(connection, &KEY, false, version).unwrap();
+        assert_eq!(database.schema_version().unwrap(), version);
+        database
+    }
 
     #[test]
     fn upgrades_a_foundation_only_database_and_keeps_its_data() {
-        let mut database = Database::open_in_memory(&KEY).unwrap();
-        // Rebuild what a Milestone 3 installation has on disk.
+        let mut database = database_at(1);
         database
             .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(&format!(
-                    "{UNDO_MIGRATION_5}
-                     {UNDO_MIGRATION_4}
-                     DROP TRIGGER system_role_permissions_no_delete;
-                     DROP TRIGGER system_role_permissions_no_update;
-                     DROP TRIGGER system_role_permissions_no_insert;
-                     DROP TRIGGER system_role_no_delete;
-                     DROP TRIGGER system_role_no_update;
-                     DROP TRIGGER role_permission_known_code_update;
-                     DROP TRIGGER role_permission_known_code_insert;
-                     DROP TRIGGER employee_no_delete;
-                     DROP INDEX idx_employee_status_name;
-                     DROP INDEX idx_employee_linked_user;
-                     DROP TABLE employee;
-                     DROP TABLE permission_catalog;
-                     DELETE FROM schema_migrations WHERE version = 3;
-                     DROP TRIGGER app_user_auth_row;
-                     DROP TRIGGER app_user_revokes_sessions;
-                     DROP TABLE user_auth;
-                     DROP TRIGGER owner_bootstrap_no_update;
-                     DROP TRIGGER owner_bootstrap_no_delete;
-                     DROP TABLE owner_bootstrap;
-                     DROP INDEX idx_app_user_login_nocase;
-                     DELETE FROM schema_migrations WHERE version = 2;
-                     INSERT INTO app_meta VALUES ('kept', 'yes', 'x');"
-                ))
+                tx.execute_batch("INSERT INTO app_meta VALUES ('kept', 'yes', 'x');")
             })
             .unwrap();
-        assert_eq!(database.schema_version().unwrap(), 1);
-        database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
+        database.migrate_to(LATEST_VERSION).unwrap();
+        assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {
@@ -1428,11 +1370,9 @@ mod tests {
 
     #[test]
     fn upgrades_a_milestone_4_business_with_its_history_and_staff_roles() {
-        let mut database = Database::open_in_memory(&KEY).unwrap();
+        let mut database = database_at(3);
         database
             .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(UNDO_MIGRATION_5)?;
-                tx.execute_batch(UNDO_MIGRATION_4)?;
                 tx.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
@@ -1449,8 +1389,7 @@ mod tests {
                 )
             })
             .unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
-        database.apply_migrations().unwrap();
+        database.migrate_to(LATEST_VERSION).unwrap();
         let permissions = |role: &str| -> Vec<String> {
             database
                 .read(|c| {
@@ -1490,10 +1429,9 @@ mod tests {
 
     #[test]
     fn upgrades_milestone_5_without_restoring_permissions_the_owner_removed() {
-        let mut database = Database::open_in_memory(&KEY).unwrap();
+        let mut database = database_at(4);
         database
             .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(UNDO_MIGRATION_5)?;
                 tx.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO role (id, business_id, name, is_system, created_at) VALUES ('c', 'b', 'Cashier', 0, 'x');
@@ -1501,8 +1439,7 @@ mod tests {
                 )
             })
             .unwrap();
-        assert_eq!(database.schema_version().unwrap(), 4);
-        database.apply_migrations().unwrap();
+        database.migrate_to(LATEST_VERSION).unwrap();
         let codes: Vec<String> = database
             .read(|c| {
                 c.prepare("SELECT permission_code FROM role_permission ORDER BY 1")?

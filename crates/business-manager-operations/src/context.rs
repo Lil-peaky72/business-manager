@@ -204,6 +204,36 @@ impl<'c> Session<'c> {
         }
     }
 
+    /// Trims an optional date range and checks that it is real and in order.
+    pub(crate) fn optional_period(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let clean = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(str::to_owned)
+        };
+        let (from, to) = (clean(from), clean(to));
+        if let Some(from) = &from {
+            self.check_date("dateFrom", from)?;
+        }
+        if let Some(to) = &to {
+            self.check_date("dateTo", to)?;
+        }
+        if let (Some(from), Some(to)) = (&from, &to)
+            && from > to
+        {
+            return Err(OpsError::invalid(
+                "dateTo",
+                "The end date is before the start date.",
+            ));
+        }
+        Ok((from, to))
+    }
+
     pub fn day_before(&self, date: &str) -> Result<String> {
         Ok(self
             .connection
@@ -398,4 +428,23 @@ pub(crate) fn optional_text(
         ));
     }
     Ok(value.to_owned())
+}
+
+/// Guards an edit made from a screen that may be out of date.
+pub(crate) fn check_version(expected: i64, actual: i64) -> Result<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(OpsError::conflict(
+            "This record changed since you opened it. Reload and try again.",
+        ))
+    }
+}
+
+/// A trimmed, lower-case search term, or `None` when there is nothing to search for.
+pub(crate) fn search_term(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
 }

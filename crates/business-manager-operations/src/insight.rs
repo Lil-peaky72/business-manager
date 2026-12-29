@@ -13,7 +13,8 @@ use serde::Serialize;
 
 use crate::amounts::format_money;
 use crate::context::{self, Scope, Session};
-use crate::{OpsError, Result, audit, stock};
+use crate::integrity::{self, HealthCheck};
+use crate::{OpsError, Result};
 
 const TREND_DAYS: i64 = 30;
 
@@ -232,14 +233,6 @@ pub fn dashboard(db: &Database, actor: &Actor) -> Result<Dashboard> {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HealthCheck {
-    /// `database_file`, `linked_records`, `stock_ledger`, `customer_balances` or `audit_history`.
-    pub code: &'static str,
-    pub ok: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Health {
     /// Share of the checks that passed.
     pub percent: String,
@@ -250,32 +243,16 @@ pub struct Health {
 
 /// Runs the checks now. Nothing is remembered from an earlier run.
 pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
-    let (checked_at, stock_ok, money_ok, audit_ok) = context::read(db, actor, |session| {
-        let connection = session.connection();
-        let money: bool = connection.query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM sale_balance WHERE business_id=?1 AND outstanding_minor<0)
-                AND NOT EXISTS(SELECT 1 FROM customer_credit_balance WHERE business_id=?1 AND available_minor<0)
-                AND COALESCE((SELECT sum(outstanding_minor) FROM sale_balance WHERE business_id=?1),0)
-                   -COALESCE((SELECT sum(available_minor) FROM customer_credit_balance WHERE business_id=?1),0)
-                  =COALESCE((SELECT sum(total_minor) FROM sale WHERE business_id=?1 AND status='posted'),0)
-                   -COALESCE((SELECT sum(total_minor) FROM sale_return WHERE business_id=?1),0)
-                   -COALESCE((SELECT sum(amount_minor) FROM payment p WHERE business_id=?1 AND direction='in'
-                       AND NOT EXISTS(SELECT 1 FROM payment_reversal v WHERE v.business_id=p.business_id AND v.payment_id=p.id)),0)
-                   +COALESCE((SELECT sum(amount_minor) FROM payment WHERE business_id=?1 AND direction='out'),0)",
-            [&session.business_id],
-            |row| row.get(0),
-        )?;
+    let (checked_at, records) = context::read(db, actor, |session| {
         Ok((
             session.now.clone(),
-            stock::balance_mismatches(connection, &session.business_id)? == 0,
-            money,
-            audit::verify_chain(connection, &session.business_id)?.is_none(),
+            integrity::record_checks(session.connection(), &session.business_id)?,
         ))
     })?;
     let file = db.integrity_check()?;
     let file_ok =
         file.integrity_messages.len() == 1 && file.integrity_messages[0].eq_ignore_ascii_case("ok");
-    let checks = vec![
+    let mut checks = vec![
         HealthCheck {
             code: "database_file",
             ok: file_ok,
@@ -284,19 +261,8 @@ pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
             code: "linked_records",
             ok: file.foreign_key_violations == 0,
         },
-        HealthCheck {
-            code: "stock_ledger",
-            ok: stock_ok,
-        },
-        HealthCheck {
-            code: "customer_balances",
-            ok: money_ok,
-        },
-        HealthCheck {
-            code: "audit_history",
-            ok: audit_ok,
-        },
     ];
+    checks.extend(records);
     let passed = checks.iter().filter(|c| c.ok).count();
     Ok(Health {
         percent: (passed * 100 / checks.len()).to_string(),

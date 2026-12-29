@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::amounts::{format_money, parse_money};
-use crate::context::{self, Scope, Session, new_id, optional_text, text};
+use crate::context::{self, Scope, Session, check_version, new_id, optional_text, text};
 use crate::{OpsError, Result};
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,16 +220,6 @@ fn clean(session: &Session<'_>, input: &CustomerInput, except: Option<&str>) -> 
         ));
     }
     Ok(clean)
-}
-
-fn check_version(expected: i64, actual: i64) -> Result<()> {
-    if expected == actual {
-        Ok(())
-    } else {
-        Err(OpsError::conflict(
-            "This record changed since you opened it. Reload and try again.",
-        ))
-    }
 }
 
 fn details(customer: &Customer) -> serde_json::Value {

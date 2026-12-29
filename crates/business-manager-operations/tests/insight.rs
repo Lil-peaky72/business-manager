@@ -212,7 +212,7 @@ fn health_reports_what_is_really_wrong() {
     let (mut w, _, piece, store) = trading();
     sell(&mut w, "sale-000001", &store, &piece, "1", "1000");
     let health = insight::system_health(&w.db, &w.owner).unwrap();
-    assert_eq!((health.percent.as_str(), health.checks.len()), ("100", 5));
+    assert_eq!((health.percent.as_str(), health.checks.len()), ("100", 6));
     w.db.transaction(|tx| tx.execute("UPDATE stock_balance SET on_hand_base=1", []))
         .unwrap();
     let health = insight::system_health(&w.db, &w.owner).unwrap();
@@ -224,7 +224,7 @@ fn health_reports_what_is_really_wrong() {
         .collect();
     assert_eq!(
         (health.percent.as_str(), failed),
-        ("80", vec!["stock_ledger"])
+        ("83", vec!["stock_ledger"])
     );
     // Someone edits history behind the app's back.
     w.db.transaction(|tx| {
@@ -234,7 +234,7 @@ fn health_reports_what_is_really_wrong() {
     .unwrap();
     assert_eq!(
         insight::system_health(&w.db, &w.owner).unwrap().percent,
-        "60"
+        "66"
     );
 }
 

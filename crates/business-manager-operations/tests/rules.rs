@@ -42,18 +42,6 @@ fn transfer(from: &str, to: &str, unit: &str, quantity: &str) -> TransferInput {
     }
 }
 
-macro_rules! refused {
-    ($result:expr, $pattern:pat) => {{
-        let result = $result;
-        assert!(
-            matches!(result, Err($pattern)),
-            "expected {}, got {:?}",
-            stringify!($pattern),
-            result.err()
-        );
-    }};
-}
-
 #[test]
 fn products_validate_sku_version_and_base_changes() {
     let mut w = world();
