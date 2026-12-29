@@ -11,7 +11,7 @@
 - Business-scoped employee directory with unique employee numbers, optional linked local account, branch association, update, deactivate and reactivate operations.
 - Deactivation disables a linked active local account; reactivation re-enables only an account in the disabled state and does not unlock locked accounts.
 - Static permission catalogue and validation of every role permission.
-- Custom role creation, permission assignment, role grant/revocation and branch-scoped authorization.
+- Custom role creation/renaming, permission assignment, role grant/revocation and branch-scoped authorization.
 - Owner authority derives from the business owner identity in the local database; a user cannot grant themselves owner authority through a custom role.
 - Backend-side permission checks; trusted `AccessActor` contract is Rust-only and must be constructed from a validated session, never from webview-supplied identity fields.
 - Audit entries written in the same transaction as the action, with before/after snapshots, actor, device, branch, timestamp, reason and a SHA-256 hash chain. Existing database triggers prohibit audit update/delete.

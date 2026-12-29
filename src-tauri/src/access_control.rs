@@ -86,6 +86,14 @@ pub struct Role {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Permission {
+    pub code: String,
+    pub label: String,
+    pub description: String,
+    pub sensitive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRecord {
     pub id: String,
     pub actor_user_id: String,
@@ -633,6 +641,55 @@ impl AccessControl {
         })
     }
 
+    pub fn rename_role(
+        db: &mut Database,
+        actor: &AccessActor,
+        role_id: &str,
+        audit_id: &str,
+        name: &str,
+        now: &str,
+        reason: Option<&str>,
+    ) -> Result<Role, AccessError> {
+        if !required(name, 1, 80) { return Err(AccessError::InvalidInput("role name")); }
+        db.transaction(|tx| {
+            let owner = ensure_actor(tx, actor, "role.manage")?;
+            if !owner && actor.branch_id.is_some() { return Err(AccessError::Unauthorized); }
+            let before: Option<(String, i64)> = tx.query_row(
+                "SELECT name,is_system FROM role WHERE business_id=?1 AND id=?2",
+                params![actor.business_id, role_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            let Some((old_name, system)) = before else { return Err(AccessError::NotFound); };
+            if system == 1 { return Err(AccessError::Unauthorized); }
+            tx.execute("UPDATE role SET name=?3 WHERE business_id=?1 AND id=?2",
+                params![actor.business_id, role_id, normalized(name)])?;
+            let role = Role { id: role_id.to_owned(), name: normalized(name), is_system: false };
+            append_audit(tx, actor, audit_id, "role.renamed", "role", Some(role_id),
+                now, reason, Some(serde_json::json!({"name": old_name})),
+                Some(serde_json::json!({"name": role.name})))?;
+            Ok(role)
+        })
+    }
+
+    pub fn list_permissions(
+        db: &Database,
+        actor: &AccessActor,
+    ) -> Result<Vec<Permission>, AccessError> {
+        if !Self::has_permission(db, actor, "role.view")? {
+            return Err(AccessError::Unauthorized);
+        }
+        db.read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT code,label,description,sensitive FROM permission_catalog ORDER BY code",
+            )?;
+            let rows = statement.query_map([], |row| Ok(Permission {
+                code: row.get(0)?, label: row.get(1)?, description: row.get(2)?,
+                sensitive: row.get::<_, i64>(3)? == 1,
+            }))?;
+            rows.collect()
+        }).map_err(AccessError::from)
+    }
+
     pub fn list_roles(
         db: &Database,
         actor: &AccessActor,
@@ -745,7 +802,7 @@ impl AccessControl {
                 "SELECT id,actor_user_id,action,entity_type,entity_id,occurred_at,reason,
                         before_json,after_json,lower(hex(hash))
                  FROM audit_log WHERE business_id=?1
-                   AND (?2=1 OR branch_id IS NULL OR branch_id=?3)
+                   AND (?2=1 OR branch_id=?3)
                  ORDER BY rowid DESC LIMIT ?4 OFFSET ?5",
             )?;
             let rows = statement.query_map(params![actor.business_id, is_owner, actor.branch_id, limit, offset], |row| {
