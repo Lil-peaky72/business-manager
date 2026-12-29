@@ -1,0 +1,20 @@
+THIRD-PARTY SOFTWARE NOTICES
+Business Manager desktop distribution
+
+SQLCipher Community Edition
+Version: 4.21.0 (sqlcipher-src 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2)
+Copyright: Copyright (c) 2025, ZETETIC LLC
+License: BSD-style Community Edition license. The complete license is in SQLCipher-LICENSE.txt.
+Upstream: https://github.com/sqlcipher/sqlcipher/tree/v4.21.0
+The SQLCipher Community Edition license requires the copyright notice, license conditions and disclaimer to be reproduced in binary distributions' documentation and/or other materials and made user-accessible.
+
+OpenSSL
+Version: 4.1.0 (openssl-src 400.1.0+4.1.0)
+License: Apache License 2.0. The complete license is in OpenSSL-LICENSE.txt.
+Upstream: https://github.com/openssl/openssl/tree/openssl-4.1.0
+
+SQLite
+SQLCipher incorporates SQLite. SQLite is in the public domain.
+Upstream: https://www.sqlite.org/copyright.html
+
+These notices identify the versions recorded in the desktop Cargo.lock. Recheck this inventory whenever the locked SQLCipher/OpenSSL versions change. This file is distributed as an informational notice and does not replace the complete license texts supplied alongside it.
