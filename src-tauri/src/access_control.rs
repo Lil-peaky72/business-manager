@@ -2,6 +2,7 @@
 //! This module has no dependency on the owner authentication implementation. Callers
 //! must construct AccessActor from a trusted Rust-side session, never from webview input.
 
+use bm_core::actor::Actor;
 use business_manager_db::{Database, DatabaseError};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -51,6 +52,34 @@ pub struct AccessActor {
     pub user_id: String,
     pub branch_id: Option<String>,
     pub device_id: String,
+}
+
+impl AccessActor {
+    /// Build access context only from the authenticated Rust actor and the
+    /// registered local device. The webview must never supply these values.
+    pub fn from_authenticated_actor(
+        database: &Database,
+        actor: &Actor,
+    ) -> Result<Self, AccessError> {
+        let context = database.read(|connection| {
+            connection.query_row(
+                "SELECT b.id, d.id
+                 FROM branch b
+                 JOIN device d ON d.business_id=b.business_id AND d.branch_id=b.id
+                 WHERE b.business_id=?1 AND b.is_active=1 AND d.status='active'
+                 ORDER BY CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id
+                 LIMIT 1",
+                [&actor.business_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+        })?;
+        Ok(Self {
+            business_id: actor.business_id.clone(),
+            user_id: actor.user_id.clone(),
+            branch_id: Some(context.0),
+            device_id: context.1,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
