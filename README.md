@@ -35,6 +35,7 @@ Windows is the target platform.
 | `npm run typecheck` / `npm test` | Frontend type check and tests |
 | `npm run test:native` | Rust tests for the shell and startup |
 | `cargo test --manifest-path crates/business-manager-db/Cargo.toml` | Database crate tests |
+| `cargo test --manifest-path crates/business-manager-operations/Cargo.toml` | Catalogue, pricing, stock and audit service tests |
 | `npm run desktop:build` | Release build and unsigned NSIS installer |
 
 On Linux the code builds and tests run (install the Tauri WebKitGTK prerequisites), but the application stops at startup with `key_unavailable`: database key protection is implemented for Windows only.

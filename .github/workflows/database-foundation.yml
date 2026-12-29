@@ -9,6 +9,7 @@ on:
     paths:
       - "crates/business-manager-db/**"
       - "crates/business-manager-identity/**"
+      - "crates/business-manager-operations/**"
       - "src-tauri/crates/bm-core/**"
       - ".github/workflows/database-foundation.yml"
 
@@ -37,3 +38,9 @@ jobs:
         run: cargo test --manifest-path crates/business-manager-identity/Cargo.toml --all-targets
       - name: Identity Clippy
         run: cargo clippy --manifest-path crates/business-manager-identity/Cargo.toml --all-targets -- -D warnings
+      - name: Operations format
+        run: cargo fmt --manifest-path crates/business-manager-operations/Cargo.toml -p business-manager-operations -- --check
+      - name: Operations tests
+        run: cargo test --manifest-path crates/business-manager-operations/Cargo.toml --all-targets
+      - name: Operations Clippy
+        run: cargo clippy --manifest-path crates/business-manager-operations/Cargo.toml --all-targets -- -D warnings

@@ -30,6 +30,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_4_access_control",
         include_str!("../migrations/0003_access_control.sql"),
     ),
+    (
+        4,
+        "milestone_5_inventory",
+        include_str!("../migrations/0004_inventory.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -601,9 +606,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
+        assert_eq!(database.schema_version().unwrap(), 4);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
+        assert_eq!(database.schema_version().unwrap(), 4);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -961,7 +966,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (4, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (5, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -972,7 +977,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 4 }
+            DatabaseError::NewerSchemaVersion { version: 5 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1315,14 +1320,38 @@ mod tests {
         assert_eq!(count, 0);
     }
 
+    /// Returns a database to the Milestone 4 schema so upgrades can be tested.
+    const UNDO_MIGRATION_4: &str = "
+        DROP TABLE stock_balance;
+        DROP TABLE stock_movement;
+        DROP TABLE stock_transfer_receipt_line;
+        DROP TABLE stock_transfer_receipt;
+        DROP TABLE stock_transfer_line;
+        DROP TABLE stock_transfer;
+        DROP TABLE stock_document_line;
+        DROP TABLE stock_document;
+        DROP TABLE location;
+        DROP TABLE price;
+        DROP TABLE product_unit;
+        DROP TABLE product;
+        DROP TABLE category;
+        DROP TABLE unit;
+        DROP TABLE default_role_permission;
+        DROP INDEX idx_audit_time;
+        DELETE FROM schema_migrations WHERE version = 4;
+        DELETE FROM permission_catalog WHERE code LIKE 'product.%' OR code LIKE 'price.%'
+            OR code LIKE 'stock.%' OR code LIKE 'warehouse.%'
+            OR code IN ('branch.create', 'category.manage');";
+
     #[test]
     fn upgrades_a_foundation_only_database_and_keeps_its_data() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
         // Rebuild what a Milestone 3 installation has on disk.
         database
             .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(
-                    "DROP TRIGGER system_role_permissions_no_delete;
+                tx.execute_batch(&format!(
+                    "{UNDO_MIGRATION_4}
+                     DROP TRIGGER system_role_permissions_no_delete;
                      DROP TRIGGER system_role_permissions_no_update;
                      DROP TRIGGER system_role_permissions_no_insert;
                      DROP TRIGGER system_role_no_delete;
@@ -1343,13 +1372,13 @@ mod tests {
                      DROP TABLE owner_bootstrap;
                      DROP INDEX idx_app_user_login_nocase;
                      DELETE FROM schema_migrations WHERE version = 2;
-                     INSERT INTO app_meta VALUES ('kept', 'yes', 'x');",
-                )
+                     INSERT INTO app_meta VALUES ('kept', 'yes', 'x');"
+                ))
             })
             .unwrap();
         assert_eq!(database.schema_version().unwrap(), 1);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
+        assert_eq!(database.schema_version().unwrap(), 4);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {
@@ -1358,6 +1387,57 @@ mod tests {
             })
             .unwrap();
         assert_eq!(kept, "yes");
+        assert!(database.integrity_check().unwrap().is_clean());
+    }
+
+    #[test]
+    fn upgrades_a_milestone_4_business_with_its_history_and_staff_roles() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        database
+            .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch(UNDO_MIGRATION_4)?;
+                tx.execute_batch(
+                    "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
+                     INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
+                       VALUES ('u', 'b', 'owner', 'Owner', 'x', 'x', 'x');
+                     INSERT INTO branch (id, business_id, code, name, created_at, updated_at)
+                       VALUES ('br', 'b', 'MAIN', 'Main', 'x', 'x');
+                     INSERT INTO device (id, business_id, branch_id, kind, number_prefix, created_at, updated_at)
+                       VALUES ('d', 'b', 'br', 'hub', 'MAIN', 'x', 'x');
+                     INSERT INTO role (id, business_id, name, is_system, created_at) VALUES
+                       ('o', 'b', 'Owner', 1, 'x'), ('s', 'b', 'Seller', 0, 'x'), ('c', 'b', 'Our own role', 0, 'x');
+                     INSERT INTO role_permission VALUES ('b', 's', 'employee.view');
+                     INSERT INTO audit_log (id, business_id, branch_id, device_id, actor_user_id, action, entity_type, occurred_at, hash)
+                       VALUES ('a', 'b', 'br', 'd', 'u', 'role.created', 'role', 'x', zeroblob(32));",
+                )
+            })
+            .unwrap();
+        assert_eq!(database.schema_version().unwrap(), 3);
+        database.apply_migrations().unwrap();
+        let permissions = |role: &str| -> Vec<String> {
+            database
+                .read(|c| {
+                    c.prepare(
+                        "SELECT permission_code FROM role_permission WHERE role_id=?1 ORDER BY 1",
+                    )?
+                    .query_map([role], |r| r.get(0))?
+                    .collect()
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            permissions("s"),
+            ["employee.view", "price.view", "product.view", "stock.view"]
+        );
+        assert!(permissions("o").is_empty() && permissions("c").is_empty());
+        let audit: i64 = database
+            .read(|c| {
+                c.query_row("SELECT count(*) FROM audit_log WHERE id='a'", [], |r| {
+                    r.get(0)
+                })
+            })
+            .unwrap();
+        assert_eq!(audit, 1);
         assert!(database.integrity_check().unwrap().is_clean());
     }
 }

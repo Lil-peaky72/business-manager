@@ -4,9 +4,9 @@
 
 use bm_core::actor::Actor;
 use business_manager_db::{Database, DatabaseError};
+use business_manager_operations::audit;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,19 +137,6 @@ pub struct AuditRecord {
     pub before_json: Option<String>,
     pub after_json: Option<String>,
     pub hash_hex: String,
-}
-
-#[derive(Serialize)]
-struct AuditHashInput<'a> {
-    business_id: &'a str,
-    actor_user_id: &'a str,
-    action: &'a str,
-    entity_type: &'a str,
-    entity_id: Option<&'a str>,
-    occurred_at: &'a str,
-    reason: Option<&'a str>,
-    before_json: &'a Option<String>,
-    after_json: &'a Option<String>,
 }
 
 fn required(value: &str, min: usize, max: usize) -> bool {
@@ -333,39 +320,20 @@ fn append_audit(
         .map_err(|e| AccessError::Storage(e.to_string()))?;
     let after_json = after.map(|v| serde_json::to_string(&v)).transpose()
         .map_err(|e| AccessError::Storage(e.to_string()))?;
-    let previous: Option<Vec<u8>> = tx.query_row(
-        "SELECT hash FROM audit_log WHERE business_id=?1 ORDER BY rowid DESC LIMIT 1",
-        [&actor.business_id],
-        |row| row.get(0),
-    ).optional()?;
-    let payload = serde_json::to_vec(&AuditHashInput {
+    audit::append(tx, &audit::Entry {
+        id: audit_id,
         business_id: &actor.business_id,
+        branch_id: actor.branch_id.as_deref(),
+        device_id: &actor.device_id,
         actor_user_id: &actor.user_id,
         action,
         entity_type,
         entity_id,
         occurred_at,
         reason,
-        before_json: &before_json,
-        after_json: &after_json,
-    }).map_err(|e| AccessError::Storage(e.to_string()))?;
-    let mut hasher = Sha256::new();
-    if let Some(previous_hash) = previous.as_deref() {
-        hasher.update(previous_hash);
-    }
-    hasher.update(&payload);
-    let hash = hasher.finalize().to_vec();
-    tx.execute(
-        "INSERT INTO audit_log
-         (id,business_id,branch_id,device_id,actor_user_id,action,entity_type,entity_id,
-          occurred_at,reason,before_json,after_json,prev_hash,hash)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-        params![
-            audit_id, actor.business_id, actor.branch_id, actor.device_id, actor.user_id,
-            action, entity_type, entity_id, occurred_at, reason, before_json, after_json,
-            previous, hash
-        ],
-    )?;
+        before_json,
+        after_json,
+    })?;
     Ok(())
 }
 

@@ -40,6 +40,8 @@ Suggested explicit actions:
 - Settings: settings.financial.update; settings.numbering.update.
 - Licensing: customer may view licence status; vendor-only licence actions remain isolated from tenant business permissions.
 
+**Milestone 5 implementation note.** Implemented for products, prices, locations and stock, with three added codes: `category.manage`, `stock.opening` and `stock.reverse`. Default grants are in [Milestone 5](MILESTONE_5_IMPLEMENTATION.md#5-default-permissions).
+
 ## 5. Separation of duties
 Where configured, separate creation from approval for stock adjustments, refunds/credit notes, expenses, high-value purchases, supplier payments and cash variance adjustments. A user should not approve their own high-risk event unless the owner explicitly accepts that policy. Overrides are audited.
 
