@@ -399,7 +399,7 @@ impl AccessControl {
             ensure_target_branch(tx, actor, input.home_branch_id.as_deref(), owner)?;
             if let Some(user_id) = input.linked_user_id.as_deref() {
                 let valid: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND id=?2 AND status='active')",
+                    "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND id=?2)",
                     params![actor.business_id, user_id],
                     |row| row.get(0),
                 )?;
@@ -936,6 +936,14 @@ mod tests {
         assert!(!AccessControl::has_permission(&db, &AccessActor {
             user_id: "staff".into(), ..owner.clone()
         }, "employee.view").unwrap());
+
+        let edited_while_inactive = AccessControl::update_employee(
+            &mut db, &owner, "emp-1", "audit-inactive-edit", &EmployeeInput {
+                full_name: "Updated While Inactive".into(),
+                ..employee_input(Some("staff"))
+            }, "2026-12-29T08:03:30Z", Some("Corrected personnel record"),
+        ).unwrap();
+        assert_eq!(edited_while_inactive.status, "inactive");
 
         let active = AccessControl::set_employee_active(
             &mut db, &owner, "emp-1", "audit-4", true,
