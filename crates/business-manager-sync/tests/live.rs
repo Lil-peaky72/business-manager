@@ -3,6 +3,11 @@
 //! Needs Node and PostgreSQL, so these run only when asked for:
 //! `BM_TEST_DATABASE_URL=postgres://… cargo test -- --ignored`
 
+#[path = "../../business-manager-operations/tests/common/mod.rs"]
+mod common;
+#[path = "../../business-manager-operations/tests/common/firm.rs"]
+mod firm;
+
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -757,4 +762,77 @@ fn a_different_service_is_not_trusted() {
     let a = Pc::first(&service.url);
     connect(&a.store, &a.owner, &a.client, &url, &code).unwrap();
     assert!(connect(&a.store, &a.owner, &a.client, &url, &code).is_err());
+}
+
+/// Milestones 7 to 12 together: a day of buying, paying, selling and counting
+/// is lost with the computer. Yesterday's backup and the service bring back
+/// every record, and every report is the same to the last shilling.
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn a_whole_trading_day_is_rebuilt_from_an_old_backup_and_the_service() {
+    let mut service = Service::start();
+    let mut f = firm::firm();
+    let data = f.w.dir.path().to_owned();
+    let drive = tempfile::tempdir().unwrap();
+    let new = recovery::new_code(&mut f.w.db, &f.owner).unwrap();
+    recovery::confirm_code(&mut f.w.db, &f.owner, &new.id, &new.code).unwrap();
+    let settings = recovery::BackupSettings {
+        folder: drive.path().to_string_lossy().into_owned(),
+        every_days: None,
+        keep_last: None,
+    };
+    recovery::set_backup_settings(&mut f.w.db, &f.owner, &data, &settings).unwrap();
+    let faults = Arc::new(Faults::default());
+    let talk = client(&service.url, 1, &faults);
+    let code = service.code("enrol");
+
+    // The helpers own the database; the store lends it to the sync engine.
+    let lend = |f: &mut firm::Firm, work: &dyn Fn(&Mutex<Database>)| {
+        let store = Mutex::new(std::mem::replace(
+            &mut f.w.db,
+            Database::open_in_memory(&DB_KEY).unwrap(),
+        ));
+        work(&store);
+        f.w.db = store.into_inner().unwrap();
+    };
+    let owner = f.owner.clone();
+    lend(&mut f, &|store| {
+        connect(store, &owner, &talk, &service.url, &code).unwrap();
+        sync_once(store, &talk).unwrap();
+    });
+    let made = recovery::back_up(&mut f.w.db, &f.owner, &data, "0.1.0").unwrap();
+    f.trade();
+    f.w.assert_ledger_sound();
+    lend(&mut f, &|store| {
+        let sent = sync_once(store, &talk).unwrap();
+        assert!(sent.sent > 5 && sent.conflicts == 0, "{sent:?}");
+    });
+    let before = serde_json::to_value(f.all_reports()).unwrap();
+    let device: String =
+        f.w.db
+            .read(|c| c.query_row("SELECT device_id FROM sync_connection", [], |r| r.get(0)))
+            .unwrap();
+
+    // The computer burns.
+    let pc = tempfile::tempdir().unwrap();
+    let file = drive.path().join(made.file_name);
+    let (prepared, _) =
+        recovery::prepare_restore(&file, &new.code, pc.path(), &Unprotected).unwrap();
+    prepared.commit().unwrap();
+    let key = std::fs::read(pc.path().join(recovery::KEY_FILE)).unwrap();
+    let db = Database::open(pc.path().join(recovery::DATABASE_FILE), &key).unwrap();
+    let store = Mutex::new(db);
+    let talk = client(&service.url, 2, &faults);
+    let code = service.code(&format!("replace {} {device}", f.owner.business_id));
+    let report = recover(&store, &talk, &code).unwrap();
+    assert!(report.recovered > 5, "{report:?}");
+    f.w.db = store.into_inner().unwrap();
+    // It can already be read, and shows what the lost computer showed.
+    assert_eq!(serde_json::to_value(f.all_reports()).unwrap(), before);
+    lend(&mut f, &|store| {
+        finish_recovery(store, &owner, &talk, "Counted everything").unwrap();
+    });
+    f.w.assert_ledger_sound();
+    f.sell("sale-000009", "1", "300", Some("300"));
+    f.w.assert_ledger_sound();
 }

@@ -4,7 +4,7 @@ import { auditActors, searchAudit, type AuditEvent } from "./api";
 
 const categories: [string, string][] = [
   ["", "All actions"], ["products", "Products & units"], ["categories", "Categories"], ["prices", "Prices"], ["locations", "Branches & locations"],
-  ["stock", "Stock entries"], ["transfers", "Transfers"], ["customers", "Customers"], ["sales", "Sales"], ["payments", "Payments & refunds"], ["returns", "Returns"], ["employees", "Employees"], ["roles", "Roles & permissions"], ["settings", "Business settings"], ["denied", "Denied attempts"],
+  ["stock", "Stock entries"], ["transfers", "Transfers"], ["customers", "Customers"], ["sales", "Sales"], ["payments", "Payments & refunds"], ["returns", "Returns"], ["suppliers", "Suppliers"], ["purchasing", "Purchasing"], ["cash", "Cash & accounts"], ["expenses", "Expenses"], ["reports", "Report exports"], ["employees", "Employees"], ["roles", "Roles & permissions"], ["settings", "Business settings"], ["backup", "Backup & recovery"], ["sync", "Computers & sync"], ["licence", "Licence"], ["denied", "Denied attempts"],
 ];
 const PAGE = 50;
 const NO_FILTER = { search: "", category: "" as string, actorUserId: "", dateFrom: "", dateTo: "", offset: 0 };

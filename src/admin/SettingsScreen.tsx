@@ -9,6 +9,8 @@ const checkNames: Record<string, [string, string]> = {
   linked_records: ["Linked records", "Every record points to records that exist."],
   stock_ledger: ["Stock balances", "Stock on hand equals the sum of all movements."],
   customer_balances: ["Customer balances", "What customers owe equals sales less returns and payments."],
+  supplier_balances: ["Supplier balances", "What you owe suppliers equals invoices less credits and payments."],
+  cash_ledger: ["Cash and accounts", "Every payment and expense has its money movement."],
   audit_history: ["Audit history", "No event has been changed or removed."],
 };
 
