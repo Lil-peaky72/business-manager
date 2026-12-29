@@ -4,6 +4,8 @@ pub mod database;
 pub mod identity;
 pub mod key;
 pub mod operations_commands;
+pub mod system_commands;
+pub mod worker;
 
 use std::sync::{Arc, Mutex};
 
@@ -191,6 +193,30 @@ pub fn configure<R: Runtime>(
             operations_commands::available_reports,
             operations_commands::run_report,
             operations_commands::export_report,
+            system_commands::sync_status,
+            system_commands::connect_service,
+            system_commands::join_service,
+            system_commands::sync_now,
+            system_commands::invite_computer,
+            system_commands::list_computers,
+            system_commands::disconnect_computer,
+            system_commands::list_sync_conflicts,
+            system_commands::resolve_sync_conflict,
+            system_commands::catch_up_after_restore,
+            system_commands::finish_restore,
+            system_commands::licence_status,
+            system_commands::licence_request,
+            system_commands::import_licence,
+            system_commands::backup_status,
+            system_commands::new_recovery_code,
+            system_commands::confirm_recovery_code,
+            system_commands::set_backup_settings,
+            system_commands::back_up_now,
+            system_commands::inspect_backup,
+            system_commands::restore_backup,
+            system_commands::change_database_key,
+            system_commands::export_all_records,
+            system_commands::reset_owner_password,
             operations_commands::search_audit,
             operations_commands::audit_actors
         ])
@@ -205,6 +231,7 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    worker::start(database.clone());
     let builder = tauri::Builder::default()
         .manage::<identity::IdentityState>(service)
         .manage::<Arc<database::EncryptedDatabase>>(database.clone())

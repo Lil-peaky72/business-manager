@@ -19,7 +19,11 @@ tauri-build = { version = "2", features = [] }
 bm-core = { path = "crates/bm-core" }
 business-manager-db = { path = "../crates/business-manager-db" }
 business-manager-identity = { path = "../crates/business-manager-identity" }
+business-manager-licensing = { path = "../crates/business-manager-licensing" }
 business-manager-operations = { path = "../crates/business-manager-operations" }
+business-manager-recovery = { path = "../crates/business-manager-recovery" }
+business-manager-sync = { path = "../crates/business-manager-sync" }
+ed25519-dalek = "2"
 # Only to read error codes; keep on the same version as the database crate.
 rusqlite = { version = "0.44", default-features = false }
 getrandom = "0.4"

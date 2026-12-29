@@ -617,6 +617,18 @@ pub fn sync_once(store: &impl Store, client: &Client) -> Result<Outcome> {
     done.map(|()| outcome)
 }
 
+/// Where this computer's service is, for the host to reach it.
+pub fn service_address(db: &Database) -> Result<Option<String>> {
+    Ok(db.read(|c| {
+        c.query_row(
+            "SELECT server_url FROM sync_connection WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+    })?)
+}
+
 /// Whether the background worker should run a round now.
 pub fn is_due(db: &Database) -> Result<bool> {
     Ok(db.read(|c| {

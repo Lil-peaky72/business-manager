@@ -21,7 +21,20 @@ use business_manager_operations::sales::{
 };
 use business_manager_operations::stock::{self, DocumentInput, DocumentType, LineInput};
 use business_manager_operations::{OpsError, context, integrity, money};
+use business_manager_recovery as recovery;
 use business_manager_sync::*;
+
+/// The operating system's part is tested where there is one.
+struct Unprotected;
+
+impl recovery::KeyProtector for Unprotected {
+    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+        Ok(plain.to_vec())
+    }
+    fn unprotect(&self, protected: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+        Ok(protected.to_vec().into())
+    }
+}
 
 const DB_KEY: [u8; 32] = [0x33; 32];
 const PASSWORD: &str = "correct horse battery";
@@ -630,20 +643,34 @@ fn clashing_edits_wait_for_a_person_and_both_computers_end_equal() {
 fn a_restored_computer_catches_up_before_it_may_record() {
     let (mut service, a, piece) = connected();
     a.sell("sale-000002", &piece, 1).unwrap(); // still queued in the backup
-    let backup = a.dir.path().join("copy.db");
-    a.db(|db| db.backup_to(&backup, &DB_KEY).unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let (backup, code) = a.db(|db| {
+        let data = a.dir.path();
+        let new = recovery::new_code(db, &a.owner).unwrap();
+        recovery::confirm_code(db, &a.owner, &new.id, &new.code).unwrap();
+        let settings = recovery::BackupSettings {
+            folder: folder.path().to_string_lossy().into_owned(),
+            every_days: None,
+            keep_last: None,
+        };
+        recovery::set_backup_settings(db, &a.owner, data, &settings).unwrap();
+        let made = recovery::back_up(db, &a.owner, data, "0.1.0").unwrap();
+        (folder.path().join(made.file_name), new.code)
+    });
     a.sell("sale-000003", &piece, 2).unwrap();
     a.sync().unwrap();
     let before = a.count("SELECT sum(on_hand_base) FROM stock_balance");
     let last = a.sell("sale-000004", &piece, 4).unwrap(); // never sent: lost
     assert_eq!(last.summary.number.as_deref(), Some("MAIN-SAL-000004"));
 
-    // Another PC, another key, the old copy.
+    // Another PC, another key, the backup file and the recovery code.
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(&backup, dir.path().join("business.db")).unwrap();
-    let mut db = open(&dir);
-    db.replicate(|tx| tx.execute("UPDATE sync_connection SET status='recovering'", []))
-        .unwrap();
+    let (prepared, restored) =
+        recovery::prepare_restore(&backup, &code, dir.path(), &Unprotected).unwrap();
+    assert!(restored.must_catch_up && restored.number_prefix.is_none());
+    prepared.commit().unwrap();
+    let key = std::fs::read(dir.path().join(recovery::KEY_FILE)).unwrap();
+    let db = Database::open(dir.path().join(recovery::DATABASE_FILE), &key).unwrap();
     let faults = Arc::new(Faults::default());
     let r = Pc {
         client: client(&service.url, 9, &faults),

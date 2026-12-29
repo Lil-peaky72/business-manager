@@ -1,7 +1,8 @@
 //! Adapter from the startup port to `business_manager_db::Database`.
 //! All persistence behaviour lives in that crate.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bm_core::database::{
     DatabaseContext, DatabaseError, DatabaseErrorCode, DatabaseInfo, LocalDatabase,
@@ -9,17 +10,21 @@ use bm_core::database::{
 use business_manager_db::{Database, DatabaseError as EngineError};
 use business_manager_identity::{IdentityError, Store};
 use business_manager_operations::OpsError;
+use business_manager_recovery::{finish_pending, Prepared};
 use rusqlite::ErrorCode;
 
 use crate::key::{self, KeyProtector};
 
-pub const DATABASE_FILE: &str = "business.db";
-pub const KEY_FILE: &str = "database.key";
+pub use business_manager_recovery::{DATABASE_FILE, KEY_FILE};
+pub const DEVICE_KEY_FILE: &str = "device.key";
+/// Copies made before this version changed the structure of the records.
+const UPGRADE_COPIES: &str = "before-upgrade";
 
 /// The mutex-guarded handle required by DATABASE_INTERFACE.md.
 pub struct EncryptedDatabase {
     protector: Box<dyn KeyProtector>,
     database: Mutex<Option<Database>>,
+    data_dir: OnceLock<PathBuf>,
 }
 
 impl EncryptedDatabase {
@@ -27,6 +32,7 @@ impl EncryptedDatabase {
         Self {
             protector,
             database: Mutex::new(None),
+            data_dir: OnceLock::new(),
         }
     }
 
@@ -45,6 +51,67 @@ impl EncryptedDatabase {
             crate::access_control::AccessError::Storage("database is not initialized".to_owned())
         })?;
         operation(database)
+    }
+
+    pub fn data_dir(&self) -> Result<&Path, OpsError> {
+        self.data_dir
+            .get()
+            .map(PathBuf::as_path)
+            .ok_or(OpsError::Unavailable)
+    }
+
+    pub fn protector(&self) -> &dyn KeyProtector {
+        self.protector.as_ref()
+    }
+
+    pub fn device_key(&self) -> Result<[u8; 32], OpsError> {
+        key::device_key(&self.data_dir()?.join(DEVICE_KEY_FILE), self.protector())
+            .map_err(OpsError::Storage)
+    }
+
+    /// Whether the encrypted database is open.
+    pub fn is_open(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// Closes the database, puts the prepared files in place and opens them.
+    /// If anything stops this, the next start completes it.
+    pub fn replace_with(&self, prepared: Prepared) -> Result<(), DatabaseError> {
+        let internal = |detail: String| DatabaseError {
+            code: DatabaseErrorCode::Internal,
+            detail,
+        };
+        let data_dir = self
+            .data_dir
+            .get()
+            .ok_or_else(|| internal("the data folder is not known".to_owned()))?;
+        let mut slot = self.lock();
+        *slot = None;
+        prepared.commit().map_err(|e| internal(e.to_string()))?;
+        *slot = Some(self.open(data_dir)?);
+        Ok(())
+    }
+
+    fn open(&self, data_dir: &Path) -> Result<Database, DatabaseError> {
+        finish_pending(data_dir).map_err(|e| DatabaseError {
+            code: DatabaseErrorCode::Internal,
+            detail: e.to_string(),
+        })?;
+        let path = data_dir.join(DATABASE_FILE);
+        let key = key::load_or_create(&data_dir.join(KEY_FILE), &path, self.protector.as_ref())
+            .map_err(|detail| DatabaseError {
+                code: DatabaseErrorCode::KeyUnavailable,
+                detail,
+            })?;
+        let mut database = Database::open_keeping_copy(&path, &key, data_dir.join(UPGRADE_COPIES))
+            .map_err(translate)?;
+        business_manager_licensing::installed::note_today(&mut database).map_err(|e| {
+            DatabaseError {
+                code: DatabaseErrorCode::Internal,
+                detail: e.to_string(),
+            }
+        })?;
+        Ok(database)
     }
 
     /// Runs a catalogue, pricing, location or stock operation. The services
@@ -66,23 +133,24 @@ impl Store for EncryptedDatabase {
     }
 }
 
+impl business_manager_sync::Store for EncryptedDatabase {
+    fn with<T>(
+        &self,
+        work: impl FnOnce(&mut Database) -> Result<T, business_manager_sync::SyncError>,
+    ) -> Result<T, business_manager_sync::SyncError> {
+        work(self.lock().as_mut().ok_or(OpsError::Unavailable)?)
+    }
+}
+
 impl LocalDatabase for EncryptedDatabase {
     fn initialize(&self, context: &DatabaseContext) -> Result<(), DatabaseError> {
         let mut slot = self.lock();
         if slot.is_some() {
             return Ok(());
         }
-        let path = context.data_dir.join(DATABASE_FILE);
-        let key = key::load_or_create(
-            &context.data_dir.join(KEY_FILE),
-            &path,
-            self.protector.as_ref(),
-        )
-        .map_err(|detail| DatabaseError {
-            code: DatabaseErrorCode::KeyUnavailable,
-            detail,
-        })?;
-        *slot = Some(Database::open(&path, &key).map_err(translate)?);
+        // Known even if opening fails, so a backup can still be restored.
+        let _ = self.data_dir.set(context.data_dir.clone());
+        *slot = Some(self.open(&context.data_dir)?);
         Ok(())
     }
 

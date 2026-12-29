@@ -1,0 +1,313 @@
+//! Commands for the central service, the licence, and backup and recovery.
+//!
+//! Two of them work without a sign-in, because they are needed when nobody can
+//! sign in: restoring a backup and resetting the owner's password. Both need the
+//! owner's recovery code. While a working business is open here, restoring also
+//! needs the owner's sign-in.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use bm_core::actor::{Actor, ActorProvider};
+use business_manager_licensing::installed::{self, LicenceStatus};
+use business_manager_licensing::TrustedKeys;
+use business_manager_operations::{context, OpsError};
+use business_manager_recovery::{
+    self as recovery, BackupFile, BackupSettings, BackupStatus, Details, ExportResult, NewCode,
+    RecoveryError, RestoreReport,
+};
+use business_manager_sync::{
+    self as sync, Client, ConflictView, DeviceView, HttpTransport, Invitation, JoinRequest,
+    Outcome, RecoveryReport, SyncError, SyncStatus,
+};
+use ed25519_dalek::SigningKey;
+use serde::Deserialize;
+use tauri::State;
+use zeroize::Zeroizing;
+
+use crate::database::EncryptedDatabase;
+use crate::identity::{IdentityState, Service};
+
+/// Public keys whose licences this build accepts. Empty until the vendor has
+/// made a signing key; nothing depends on a licence meanwhile.
+const LICENCE_KEYS: &str = include_str!("../resources/trust/licence-keys.json");
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// A password or code in transit: wiped on drop and never printed.
+#[derive(Deserialize)]
+#[serde(from = "String")]
+pub struct Hidden(Zeroizing<String>);
+
+impl From<String> for Hidden {
+    fn from(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+}
+
+pub fn sync_error(error: SyncError) -> OpsError {
+    match error {
+        SyncError::Records(error) => error,
+        SyncError::Refused { message, .. } => OpsError::Conflict(message),
+        SyncError::Offline(detail) => {
+            log::warn!("central service: {detail}");
+            OpsError::conflict("The central service cannot be reached. Work continues here; try again later.")
+        }
+        SyncError::Untrusted => OpsError::conflict(
+            "The answer did not come from your central service. Check the address and the code, and do not continue if they are right.",
+        ),
+        SyncError::NotConnected => OpsError::conflict("This computer is not connected to a central service."),
+    }
+}
+
+pub fn recovery_error(error: RecoveryError) -> OpsError {
+    match error {
+        RecoveryError::Records(error) => error,
+        RecoveryError::WrongCode => OpsError::invalid("code", "That code does not open this backup."),
+        RecoveryError::File(detail) => {
+            log::error!("recovery: {detail}");
+            OpsError::conflict("A file could not be read or written. Check the drive and its free space, then try again.")
+        }
+        RecoveryError::Inconsistent(checks) => {
+            log::error!("recovery: records disagree: {checks}");
+            OpsError::conflict("The records in this copy do not agree with each other. It was not used.")
+        }
+        RecoveryError::Damaged => {
+            OpsError::conflict("This file is not a complete backup, or it was changed. Try another one.")
+        }
+        RecoveryError::Newer => OpsError::conflict(
+            "This backup was made by a newer version of Business Manager. Install that version first.",
+        ),
+    }
+}
+
+struct Host {
+    identity: Arc<Service>,
+    database: Arc<EncryptedDatabase>,
+}
+
+impl Host {
+    /// Resolved before the database is locked: the identity service uses it too.
+    fn actor(&self) -> Result<Actor, OpsError> {
+        self.identity
+            .require_actor()
+            .map_err(|_| OpsError::NotAuthenticated)
+    }
+
+    fn client(&self, address: &str) -> Result<Client, OpsError> {
+        let transport = HttpTransport::new(address).map_err(sync_error)?;
+        Ok(Client::new(
+            Box::new(transport),
+            &self.database.device_key()?,
+        ))
+    }
+
+    /// For the service this computer is already connected to.
+    fn connected_client(&self) -> Result<Client, OpsError> {
+        let address = self
+            .database
+            .with_operations(|db| sync::service_address(db).map_err(sync_error))?
+            .ok_or_else(|| sync_error(SyncError::NotConnected))?;
+        self.client(&address)
+    }
+
+    fn signing_key(&self) -> Result<SigningKey, OpsError> {
+        Ok(SigningKey::from_bytes(&self.database.device_key()?))
+    }
+
+    fn data_dir(&self) -> Result<&Path, OpsError> {
+        self.database.data_dir()
+    }
+
+    fn recovery<T>(
+        &self,
+        work: impl FnOnce(&mut business_manager_db::Database, &Path) -> Result<T, RecoveryError>,
+    ) -> Result<T, OpsError> {
+        let data_dir = self.data_dir()?;
+        self.database
+            .with_operations(|db| work(db, data_dir).map_err(recovery_error))
+    }
+
+    /// Swaps files in and ends the session, whose records may be gone.
+    fn replace_with(&self, prepared: recovery::Prepared) -> Result<(), OpsError> {
+        let done = self.database.replace_with(prepared);
+        self.identity.logout();
+        done.map_err(|error| {
+            log::error!("replacing the database: {}", error.detail);
+            OpsError::conflict("Close Business Manager and open it again to finish.")
+        })
+    }
+}
+
+fn trusted_keys() -> TrustedKeys {
+    TrustedKeys::from_json(LICENCE_KEYS).unwrap_or_default()
+}
+
+async fn run<T: Send + 'static>(
+    identity: State<'_, IdentityState>,
+    database: State<'_, Arc<EncryptedDatabase>>,
+    operation: impl FnOnce(&Host) -> Result<T, OpsError> + Send + 'static,
+) -> Result<T, OpsError> {
+    let host = Host {
+        identity: identity.inner().clone(),
+        database: database.inner().clone(),
+    };
+    let result = tauri::async_runtime::spawn_blocking(move || operation(&host))
+        .await
+        .map_err(|e| OpsError::Storage(e.to_string()))?;
+    if let Err(OpsError::Storage(detail)) = &result {
+        log::error!("operation failed: {detail}");
+    }
+    result
+}
+
+macro_rules! commands {
+    ($($(#[$note:meta])* $name:ident($($arg:ident: $ty:ty),*) -> $out:ty => |$host:ident| $body:expr;)*) => {$(
+        $(#[$note])*
+        #[tauri::command]
+        pub async fn $name(
+            identity: State<'_, IdentityState>,
+            database: State<'_, Arc<EncryptedDatabase>>,
+            $($arg: $ty),*
+        ) -> Result<$out, OpsError> {
+            run(identity, database, move |$host| $body).await
+        }
+    )*};
+}
+
+commands! {
+    sync_status() -> SyncStatus => |host| {
+        let actor = host.actor()?;
+        host.database.with_operations(|db| sync::status(db, &actor).map_err(sync_error))
+    };
+    connect_service(server_url: String, code: Hidden) -> () => |host| {
+        let actor = host.actor()?;
+        let client = host.client(&server_url)?;
+        sync::connect(&host.database, &actor, &client, &server_url, &code.0).map_err(sync_error)
+    };
+    /// For a computer that holds no business yet, so there is no one to sign in.
+    join_service(server_url: String, code: Hidden, owner_password: Hidden) -> () => |host| {
+        let client = host.client(&server_url)?;
+        let request = JoinRequest { server_url: &server_url, code: &code.0, owner_password: &owner_password.0 };
+        sync::join(&host.database, &client, &request).map_err(sync_error)
+    };
+    sync_now() -> Outcome => |host| {
+        host.actor()?;
+        sync::sync_once(&host.database, &host.connected_client()?).map_err(sync_error)
+    };
+    invite_computer(branch_id: String, number_prefix: String) -> Invitation => |host| {
+        let actor = host.actor()?;
+        sync::invite(&host.database, &actor, &branch_id, &number_prefix).map_err(sync_error)
+    };
+    list_computers() -> Vec<DeviceView> => |host| {
+        let actor = host.actor()?;
+        sync::devices(&host.database, &actor, &host.connected_client()?).map_err(sync_error)
+    };
+    disconnect_computer(device_id: String, reason: String) -> () => |host| {
+        let actor = host.actor()?;
+        sync::revoke_device(&host.database, &actor, &device_id, &reason).map_err(sync_error)
+    };
+    list_sync_conflicts() -> Vec<ConflictView> => |host| {
+        let actor = host.actor()?;
+        host.database.with_operations(|db| sync::conflicts(db, &actor).map_err(sync_error))
+    };
+    resolve_sync_conflict(id: String, keep: String, note: String) -> () => |host| {
+        let actor = host.actor()?;
+        host.database.with_operations(|db| sync::resolve(db, &actor, &id, &keep, &note).map_err(sync_error))
+    };
+    catch_up_after_restore(code: Hidden) -> RecoveryReport => |host| {
+        host.owner()?;
+        sync::recover(&host.database, &host.connected_client()?, &code.0).map_err(sync_error)
+    };
+    finish_restore(note: String) -> () => |host| {
+        let actor = host.actor()?;
+        sync::finish_recovery(&host.database, &actor, &host.connected_client()?, &note).map_err(sync_error)
+    };
+
+    licence_status() -> LicenceStatus => |host| {
+        let (actor, key) = (host.actor()?, host.signing_key()?);
+        host.database.with_operations(|db| installed::licence_status(db, &actor, &trusted_keys(), &key))
+    };
+    licence_request() -> String => |host| {
+        let (actor, key) = (host.actor()?, host.signing_key()?);
+        host.database.with_operations(|db| installed::activation_request(db, &actor, &key, APP_VERSION))
+    };
+    import_licence(text: String) -> LicenceStatus => |host| {
+        let (actor, key) = (host.actor()?, host.signing_key()?);
+        host.database.with_operations(|db| installed::import_licence(db, &actor, &trusted_keys(), &key, &text))
+    };
+
+    backup_status() -> BackupStatus => |host| {
+        let actor = host.actor()?;
+        host.recovery(|db, data| recovery::status(db, &actor, data))
+    };
+    new_recovery_code() -> NewCode => |host| {
+        let actor = host.actor()?;
+        host.recovery(|db, _| recovery::new_code(db, &actor))
+    };
+    confirm_recovery_code(id: String, code: Hidden) -> () => |host| {
+        let actor = host.actor()?;
+        host.recovery(|db, _| recovery::confirm_code(db, &actor, &id, &code.0))
+    };
+    set_backup_settings(input: BackupSettings) -> () => |host| {
+        let actor = host.actor()?;
+        host.recovery(|db, data| recovery::set_backup_settings(db, &actor, data, &input))
+    };
+    back_up_now() -> BackupFile => |host| {
+        let actor = host.actor()?;
+        host.recovery(|db, data| recovery::back_up(db, &actor, data, APP_VERSION))
+    };
+    /// Shows what a backup holds before it replaces anything.
+    inspect_backup(path: String, code: Hidden) -> Details => |host| {
+        host.may_restore()?;
+        recovery::open_backup(Path::new(&path), &code.0, &host.data_dir()?.join("work")).map_err(recovery_error)
+    };
+    restore_backup(path: String, code: Hidden) -> RestoreReport => |host| {
+        host.may_restore()?;
+        let (prepared, report) = recovery::prepare_restore(
+            Path::new(&path), &code.0, host.data_dir()?, host.database.protector(),
+        ).map_err(recovery_error)?;
+        host.replace_with(prepared)?;
+        Ok(report)
+    };
+    /// Signs everyone out. The records are unchanged.
+    change_database_key() -> () => |host| {
+        let actor = host.actor()?;
+        let protector = host.database.protector();
+        let prepared = host.recovery(|db, data| recovery::prepare_rotation(db, &actor, data, protector))?;
+        host.replace_with(prepared)
+    };
+    export_all_records(folder: String) -> ExportResult => |host| {
+        let actor = host.actor()?;
+        host.recovery(|db, data| recovery::export_everything(db, &actor, data, &folder))
+    };
+    reset_owner_password(code: Hidden, new_password: Hidden) -> () => |host| {
+        host.recovery(|db, _| recovery::reset_owner_password(db, &code.0, &new_password.0))?;
+        host.identity.logout();
+        Ok(())
+    };
+}
+
+impl Host {
+    fn owner(&self) -> Result<(), OpsError> {
+        let actor = self.actor()?;
+        self.database.with_operations(|db| {
+            context::read(db, &actor, |session| {
+                if session.is_owner {
+                    Ok(())
+                } else {
+                    Err(OpsError::denied("owner"))
+                }
+            })
+        })
+    }
+
+    /// A working business is replaced only by its signed-in owner. On a new
+    /// computer, or when the records cannot be opened, the code is enough.
+    fn may_restore(&self) -> Result<(), OpsError> {
+        if self.database.is_open() && self.identity.is_registered().unwrap_or(true) {
+            self.owner()
+        } else {
+            Ok(())
+        }
+    }
+}

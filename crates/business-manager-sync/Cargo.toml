@@ -22,6 +22,8 @@ thiserror = "2"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+business-manager-recovery = { path = "../business-manager-recovery" }
+zeroize = "1"
 tempfile = "3"
 
 [profile.dev.package.argon2]

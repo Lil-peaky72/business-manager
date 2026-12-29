@@ -342,8 +342,7 @@ fn stopping_at_any_moment_leaves_the_old_or_the_new_records() {
 fn the_key_changes_and_the_old_one_stops_working() {
     let mut s = shop();
     s.receive("receive-0001", "30");
-    let prepared =
-        prepare_rotation(&mut s.w.db, &s.w.owner, s.w.dir.path(), &PC).unwrap();
+    let prepared = prepare_rotation(&mut s.w.db, &s.w.owner, s.w.dir.path(), &PC).unwrap();
     drop(std::mem::replace(
         &mut s.w.db,
         Database::open_in_memory(&KEY).unwrap(),

@@ -1,0 +1,218 @@
+//! Backup, restore, licence and sync commands over the real IPC layer, with
+//! real encrypted files. DPAPI is replaced by a test double.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use bm_core::database::{DatabaseContext, LocalDatabase};
+use business_manager_lib::database::{EncryptedDatabase, DATABASE_FILE, KEY_FILE};
+use business_manager_lib::identity::IdentityState;
+use business_manager_lib::key::KeyProtector;
+use business_manager_lib::worker::Worker;
+use serde_json::{json, Value};
+use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::Manager;
+
+struct Plain;
+impl KeyProtector for Plain {
+    fn protect(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        Ok(bytes.to_vec())
+    }
+    fn unprotect(&self, bytes: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+        Ok(zeroize::Zeroizing::new(bytes.to_vec()))
+    }
+}
+
+struct App {
+    window: tauri::WebviewWindow<tauri::test::MockRuntime>,
+    database: Arc<EncryptedDatabase>,
+    started: bool,
+}
+
+/// Starts the program on a data folder, even one it cannot open.
+fn start(data: &Path) -> App {
+    let database = Arc::new(EncryptedDatabase::new(Box::new(Plain)));
+    let started = database
+        .initialize(&DatabaseContext {
+            data_dir: data.to_owned(),
+        })
+        .is_ok();
+    let service: IdentityState =
+        Arc::new(business_manager_identity::Identity::new(database.clone()).unwrap());
+    let app = business_manager_lib::configure(mock_builder(), database.clone())
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    app.manage(service);
+    app.manage(database.clone());
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    App {
+        window,
+        database,
+        started,
+    }
+}
+
+impl App {
+    fn call(&self, cmd: &str, body: Value) -> Result<Value, Value> {
+        let request = tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: tauri::ipc::InvokeBody::Json(body),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        get_ipc_response(&self.window, request).map(|b| b.deserialize::<Value>().unwrap())
+    }
+    fn code(&self, cmd: &str, body: Value) -> String {
+        self.call(cmd, body).unwrap_err()["code"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    fn sign_in(&self, password: &str) -> Result<Value, Value> {
+        self.call("login", json!({"login": "owner", "password": password}))
+    }
+}
+
+const PASSWORD: &str = "correct horse battery";
+
+#[test]
+fn a_business_survives_its_computer() {
+    let pc = tempfile::tempdir().unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let app = start(pc.path());
+    app.call(
+        "register_business",
+        json!({"registration": {"businessName": "Test Traders", "ownerName": "Owner", "login": "owner", "password": PASSWORD}}),
+    )
+    .unwrap();
+    for cmd in [
+        "backup_status",
+        "new_recovery_code",
+        "back_up_now",
+        "sync_status",
+        "sync_now",
+        "list_computers",
+        "list_sync_conflicts",
+        "licence_status",
+        "licence_request",
+        "change_database_key",
+    ] {
+        assert_eq!(app.code(cmd, json!({})), "not_authenticated", "{cmd}");
+    }
+    let nowhere = json!({"path": "/x", "code": "x"});
+    assert_eq!(
+        app.code("restore_backup", nowhere.clone()),
+        "not_authenticated"
+    );
+    assert_eq!(app.code("inspect_backup", nowhere), "not_authenticated");
+    app.sign_in(PASSWORD).unwrap();
+
+    assert_eq!(
+        app.call("sync_status", json!({})).unwrap()["state"],
+        "local_only"
+    );
+    assert_eq!(app.code("sync_now", json!({})), "conflict");
+    assert_eq!(
+        app.code(
+            "connect_service",
+            json!({"serverUrl": "http://example.com", "code": "x"})
+        ),
+        "conflict"
+    );
+    let licence = app.call("licence_status", json!({})).unwrap();
+    assert_eq!(licence["state"], "none");
+    assert_eq!(licence["limitsWork"], false);
+    assert!(app
+        .call("licence_request", json!({}))
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .starts_with("BMR1."));
+
+    assert_eq!(app.code("back_up_now", json!({})), "conflict");
+    let new = app.call("new_recovery_code", json!({})).unwrap();
+    let code = new["code"].as_str().unwrap().to_owned();
+    app.call(
+        "confirm_recovery_code",
+        json!({"id": new["id"], "code": code}),
+    )
+    .unwrap();
+    app.call(
+        "set_backup_settings",
+        json!({"input": {"folder": drive.path(), "everyDays": 7, "keepLast": null}}),
+    )
+    .unwrap();
+    // The background worker makes the first one without being asked.
+    let mut worker = Worker::new(app.database.clone());
+    worker.round();
+    worker.round();
+    let status = app.call("backup_status", json!({})).unwrap();
+    assert_eq!(status["backups"].as_array().unwrap().len(), 1);
+    assert!(!status.to_string().contains(&code));
+    let file = drive
+        .path()
+        .join(status["backups"][0]["fileName"].as_str().unwrap());
+
+    // The key changes; the same people and records are still there.
+    let old_key = fs::read(pc.path().join(KEY_FILE)).unwrap();
+    app.call("change_database_key", json!({})).unwrap();
+    assert_ne!(fs::read(pc.path().join(KEY_FILE)).unwrap(), old_key);
+    assert_eq!(app.code("backup_status", json!({})), "not_authenticated");
+    app.sign_in(PASSWORD).unwrap();
+
+    // The disk is damaged. The program cannot open the records, but restores.
+    app.call("logout", json!({})).unwrap();
+    drop(app);
+    let database = pc.path().join(DATABASE_FILE);
+    let mut bytes = fs::read(&database).unwrap();
+    bytes[..8192].fill(0x5a);
+    fs::write(&database, &bytes).unwrap();
+    let _ = fs::remove_file(pc.path().join("business.db-wal"));
+    let app = start(pc.path());
+    assert!(!app.started);
+    assert_eq!(
+        app.code("restore_backup", json!({"path": file, "code": "WRONG"})),
+        "invalid"
+    );
+    let shown = app
+        .call("inspect_backup", json!({"path": file, "code": code}))
+        .unwrap();
+    assert_eq!(shown["businessName"], "Test Traders");
+    app.call("restore_backup", json!({"path": file, "code": code}))
+        .unwrap();
+    app.sign_in(PASSWORD).unwrap();
+    assert_eq!(
+        app.call("system_health", json!({})).unwrap()["percent"],
+        "100"
+    );
+
+    // The password is forgotten.
+    app.call(
+        "reset_owner_password",
+        json!({"code": code, "newPassword": "another long password"}),
+    )
+    .unwrap();
+    assert_eq!(app.code("backup_status", json!({})), "not_authenticated");
+    assert!(app.sign_in(PASSWORD).is_err());
+    app.sign_in("another long password").unwrap();
+    let out = app
+        .call("export_all_records", json!({"folder": drive.path()}))
+        .unwrap();
+    assert!(Path::new(out["folder"].as_str().unwrap())
+        .join("sale.csv")
+        .is_file());
+    drop(app);
+    assert!(start(pc.path()).started);
+}
