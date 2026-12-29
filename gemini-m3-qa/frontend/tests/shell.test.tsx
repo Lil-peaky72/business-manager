@@ -28,7 +28,7 @@ describe("independent shell fixture checks", () => {
     render(<QaShellFixture status="error" errorMessage="Database unavailable" onRetry={onRetry} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Database unavailable");
     await user.click(screen.getByRole("button", { name: "Retry startup" }));
-    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("makes offline state visible", () => {
