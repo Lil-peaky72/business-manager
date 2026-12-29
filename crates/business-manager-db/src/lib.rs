@@ -3,7 +3,7 @@
 //! The host is responsible for obtaining the key from the Windows-protected key
 //! provider. This crate never persists or logs the plaintext database key.
 
-use rusqlite::{Connection, Transaction, TransactionBehavior, params, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::Duration;
@@ -97,11 +97,8 @@ impl Database {
         )?;
 
         // Force a read now so a wrong key fails during startup, not later.
-        let _: i64 = connection.query_row(
-            "SELECT count(*) FROM sqlite_master",
-            [],
-            |row| row.get(0),
-        )?;
+        let _: i64 =
+            connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
 
         if use_wal {
             let mode: String =
@@ -132,15 +129,19 @@ impl Database {
     /// All records belonging to one business action must be written inside
     /// this closure. Network calls must never occur inside it. Returning an
     /// error rolls the entire operation back.
-    pub fn transaction<T>(
+    pub fn transaction<T, E>(
         &mut self,
-        operation: impl FnOnce(&Transaction<'_>) -> Result<T, rusqlite::Error>,
-    ) -> Result<T, DatabaseError> {
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<rusqlite::Error>,
+    {
         let transaction = self
             .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(E::from)?;
         let result = operation(&transaction)?;
-        transaction.commit()?;
+        transaction.commit().map_err(E::from)?;
         Ok(result)
     }
 
@@ -244,9 +245,10 @@ impl Database {
     /// or a controlled backup; never copy a live database file directly.
     pub fn checkpoint(&self) -> Result<(), DatabaseError> {
         let (busy, _log_frames, _checkpointed): (i64, i64, i64) =
-            self.connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?;
+            self.connection
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
         if busy != 0 {
             return Err(DatabaseError::CheckpointBusy);
         }
@@ -287,8 +289,7 @@ fn ensure_sqlcipher(connection: &Connection) -> Result<(), DatabaseError> {
 }
 
 fn ensure_wal_safe_sqlite(connection: &Connection) -> Result<(), DatabaseError> {
-    let actual: String =
-        connection.query_row("SELECT sqlite_version()", [], |row| row.get(0))?;
+    let actual: String = connection.query_row("SELECT sqlite_version()", [], |row| row.get(0))?;
     let parts = actual
         .split('.')
         .map(|part| part.parse::<u32>().unwrap_or(0))
@@ -427,9 +428,7 @@ mod tests {
     fn tenant_tables_require_business_scope() {
         let database = Database::open_in_memory(&KEY).unwrap();
         let foreign_keys_enabled: i64 = database
-            .read(|connection| {
-                connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0))
-            })
+            .read(|connection| connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0)))
             .unwrap();
         assert_eq!(foreign_keys_enabled, 1);
     }
