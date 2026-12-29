@@ -7,6 +7,7 @@ use bm_core::database::{
     DatabaseContext, DatabaseError, DatabaseErrorCode, DatabaseInfo, LocalDatabase,
 };
 use business_manager_db::{Database, DatabaseError as EngineError};
+use business_manager_identity::{IdentityError, Store};
 use rusqlite::ErrorCode;
 
 use crate::key::{self, KeyProtector};
@@ -30,6 +31,28 @@ impl EncryptedDatabase {
 
     fn lock(&self) -> MutexGuard<'_, Option<Database>> {
         self.database.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Run an access-control operation against the open encrypted database.
+    /// The caller must supply an actor obtained from the authenticated identity service.
+    pub fn with_access<T>(
+        &self,
+        operation: impl FnOnce(&mut Database) -> Result<T, crate::access_control::AccessError>,
+    ) -> Result<T, crate::access_control::AccessError> {
+        let mut slot = self.lock();
+        let database = slot.as_mut().ok_or_else(|| {
+            crate::access_control::AccessError::Storage("database is not initialized".to_owned())
+        })?;
+        operation(database)
+    }
+}
+
+impl Store for EncryptedDatabase {
+    fn with_database<T>(
+        &self,
+        operation: impl FnOnce(&mut Database) -> Result<T, IdentityError>,
+    ) -> Result<T, IdentityError> {
+        operation(self.lock().as_mut().ok_or(IdentityError::Unavailable)?)
     }
 }
 

@@ -12,9 +12,25 @@ use std::time::Duration;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-const FOUNDATION_VERSION: i64 = 1;
-const FOUNDATION_NAME: &str = "foundation";
-const FOUNDATION_SQL: &str = include_str!("../migrations/0001_foundation.sql");
+/// Forward-only history, oldest first. Append; never edit a shipped entry.
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (
+        1,
+        "foundation",
+        include_str!("../migrations/0001_foundation.sql"),
+    ),
+    (
+        2,
+        "identity",
+        include_str!("../migrations/0002_identity.sql"),
+    ),
+    (
+        3,
+        "milestone_4_access_control",
+        include_str!("../migrations/0003_access_control.sql"),
+    ),
+];
+const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 
@@ -204,34 +220,18 @@ impl Database {
             )?;
         }
 
-        let checksum = migration_checksum(FOUNDATION_SQL);
-        let recorded: Option<String> = transaction
-            .query_row(
-                "SELECT checksum FROM schema_migrations WHERE version = ?1",
-                [FOUNDATION_VERSION],
-                |row| row.get(0),
-            )
-            .optional()?;
-
-        match recorded {
-            Some(existing) if existing != checksum => {
-                return Err(DatabaseError::MigrationChecksumMismatch {
-                    version: FOUNDATION_VERSION,
-                });
+        // All pending migrations commit together or not at all.
+        for &(version, name, sql) in MIGRATIONS {
+            if recorded_checksum(&transaction, version)?.is_some() {
+                continue; // verified by ensure_supported_schema above
             }
-            Some(_) => {
-                transaction.commit()?;
-                return Ok(());
-            }
-            None => {}
+            transaction.execute_batch(sql)?;
+            transaction.execute(
+                "INSERT INTO schema_migrations (version, name, checksum, applied_at)
+                 VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![version, name, migration_checksum(sql)],
+            )?;
         }
-
-        transaction.execute_batch(FOUNDATION_SQL)?;
-        transaction.execute(
-            "INSERT INTO schema_migrations (version, name, checksum, applied_at)
-             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-            params![FOUNDATION_VERSION, FOUNDATION_NAME, checksum],
-        )?;
         transaction.commit()?;
         Ok(())
     }
@@ -359,26 +359,31 @@ fn ensure_supported_schema(connection: &Connection) -> Result<(), DatabaseError>
         [],
         |row| row.get(0),
     )?;
-    if latest > FOUNDATION_VERSION {
+    if latest > LATEST_VERSION {
         return Err(DatabaseError::NewerSchemaVersion { version: latest });
     }
 
-    let checksum = migration_checksum(FOUNDATION_SQL);
-    let recorded: Option<String> = connection
-        .query_row(
-            "SELECT checksum FROM schema_migrations WHERE version = ?1",
-            [FOUNDATION_VERSION],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(existing) = recorded
-        && existing != checksum
-    {
-        return Err(DatabaseError::MigrationChecksumMismatch {
-            version: FOUNDATION_VERSION,
-        });
+    for &(version, _, sql) in MIGRATIONS {
+        if let Some(existing) = recorded_checksum(connection, version)?
+            && existing != migration_checksum(sql)
+        {
+            return Err(DatabaseError::MigrationChecksumMismatch { version });
+        }
     }
     Ok(())
+}
+
+fn recorded_checksum(
+    connection: &Connection,
+    version: i64,
+) -> Result<Option<String>, rusqlite::Error> {
+    connection
+        .query_row(
+            "SELECT checksum FROM schema_migrations WHERE version = ?1",
+            [version],
+            |row| row.get(0),
+        )
+        .optional()
 }
 
 fn verify_runtime_pragmas(connection: &Connection) -> Result<(), DatabaseError> {
@@ -496,9 +501,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 1);
+        assert_eq!(database.schema_version().unwrap(), 3);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 1);
+        assert_eq!(database.schema_version().unwrap(), 3);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -844,7 +849,7 @@ mod tests {
     #[test]
     fn rejects_newer_schema_without_mutating_journal_mode() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v2.db");
+        let path = dir.path().join("v3.db");
         {
             let connection = Connection::open(&path).unwrap();
             apply_encryption_key(&connection, &KEY).unwrap();
@@ -856,7 +861,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (2, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (4, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -867,7 +872,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 2 }
+            DatabaseError::NewerSchemaVersion { version: 4 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1167,5 +1172,51 @@ mod tests {
             })
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn upgrades_a_foundation_only_database_and_keeps_its_data() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        // Rebuild what a Milestone 3 installation has on disk.
+        database
+            .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch(
+                    "DROP TRIGGER system_role_permissions_no_delete;
+                     DROP TRIGGER system_role_permissions_no_update;
+                     DROP TRIGGER system_role_permissions_no_insert;
+                     DROP TRIGGER system_role_no_delete;
+                     DROP TRIGGER system_role_no_update;
+                     DROP TRIGGER role_permission_known_code_update;
+                     DROP TRIGGER role_permission_known_code_insert;
+                     DROP TRIGGER employee_no_delete;
+                     DROP INDEX idx_employee_status_name;
+                     DROP INDEX idx_employee_linked_user;
+                     DROP TABLE employee;
+                     DROP TABLE permission_catalog;
+                     DELETE FROM schema_migrations WHERE version = 3;
+                     DROP TRIGGER app_user_auth_row;
+                     DROP TRIGGER app_user_revokes_sessions;
+                     DROP TABLE user_auth;
+                     DROP TRIGGER owner_bootstrap_no_update;
+                     DROP TRIGGER owner_bootstrap_no_delete;
+                     DROP TABLE owner_bootstrap;
+                     DROP INDEX idx_app_user_login_nocase;
+                     DELETE FROM schema_migrations WHERE version = 2;
+                     INSERT INTO app_meta VALUES ('kept', 'yes', 'x');",
+                )
+            })
+            .unwrap();
+        assert_eq!(database.schema_version().unwrap(), 1);
+        database.apply_migrations().unwrap();
+        assert_eq!(database.schema_version().unwrap(), 3);
+        let kept: String = database
+            .read(|c| {
+                c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {
+                    r.get(0)
+                })
+            })
+            .unwrap();
+        assert_eq!(kept, "yes");
+        assert!(database.integrity_check().unwrap().is_clean());
     }
 }

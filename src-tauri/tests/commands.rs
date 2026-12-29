@@ -72,3 +72,85 @@ fn startup_command_reports_failure_without_leaking_detail() {
     assert_eq!(report["code"], "migration_failed");
     assert!(!report.to_string().contains("secret"));
 }
+
+#[test]
+fn identity_commands_work_over_ipc_and_never_echo_secrets() {
+    use business_manager_lib::database::EncryptedDatabase;
+    use business_manager_lib::identity::IdentityState;
+    use business_manager_lib::key::KeyProtector;
+    use tauri::Manager;
+
+    struct Plain;
+    impl KeyProtector for Plain {
+        fn protect(&self, bytes: &[u8]) -> Result<Vec<u8>, String> {
+            Ok(bytes.to_vec())
+        }
+        fn unprotect(&self, bytes: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+            Ok(zeroize::Zeroizing::new(bytes.to_vec()))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let database = Arc::new(EncryptedDatabase::new(Box::new(Plain)));
+    database
+        .initialize(&DatabaseContext {
+            data_dir: dir.path().to_owned(),
+        })
+        .unwrap();
+    let service: IdentityState =
+        Arc::new(business_manager_identity::Identity::new(database.clone()).unwrap());
+    let app = business_manager_lib::configure(mock_builder(), database)
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    app.manage(service);
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+
+    let call = |cmd: &str, body: serde_json::Value| {
+        let request = tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: tauri::ipc::InvokeBody::Json(body),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        get_ipc_response(&window, request)
+            .map(|body| body.deserialize::<serde_json::Value>().unwrap())
+    };
+    let none = || serde_json::json!({});
+    let password = "correct horse battery";
+
+    assert_eq!(call("business_registered", none()).unwrap(), false);
+    call(
+        "register_business",
+        serde_json::json!({"registration": {
+            "businessName": "Test Traders", "ownerName": "Test Owner",
+            "login": "owner", "password": password
+        }}),
+    )
+    .unwrap();
+    let denied = call("business_profile", none()).unwrap_err();
+    assert_eq!(denied["code"], "not_authenticated");
+    let session = call(
+        "login",
+        serde_json::json!({"login": "owner", "password": password}),
+    )
+    .unwrap();
+    assert_eq!(session["isOwner"], true);
+    assert!(!session.to_string().contains("argon2"));
+    assert_eq!(
+        call("business_profile", none()).unwrap()["name"],
+        "Test Traders"
+    );
+    call("logout", none()).unwrap();
+    assert!(call("current_session", none()).is_err());
+}

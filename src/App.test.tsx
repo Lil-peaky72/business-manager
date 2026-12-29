@@ -1,5 +1,8 @@
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { StartupReport } from "./commands";
 import { modules } from "./navigation";
@@ -9,6 +12,25 @@ const started = (): StartupReport => ({
   appVersion: "0.1.0",
   database: { schemaVersion: 1 },
   config: { language: "en" },
+});
+
+beforeEach(() => {
+  invokeMock.mockImplementation((command: string) => {
+    switch (command) {
+      case "business_registered": return Promise.resolve(true);
+      case "current_session": return Promise.resolve({ userId: "owner-1", displayName: "Test Owner", isOwner: true });
+      case "business_profile": return Promise.resolve({ id: "biz-1", name: "Test Wholesale", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ" });
+      case "list_employees": return Promise.resolve([]);
+      case "list_roles": return Promise.resolve([
+        { id: "owner-role", name: "Owner", isSystem: true },
+        { id: "seller-role", name: "Seller", isSystem: false },
+      ]);
+      case "list_permissions": return Promise.resolve([]);
+      case "role_permissions": return Promise.resolve([]);
+      case "list_audit": return Promise.resolve([]);
+      default: return Promise.resolve(undefined);
+    }
+  });
 });
 
 afterEach(() => {
