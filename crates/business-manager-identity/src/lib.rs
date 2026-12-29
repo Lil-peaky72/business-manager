@@ -245,6 +245,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
         }
         let hash = password::hash(&input.password.0)?;
         let (business_id, user_id, role_id) = (new_id()?, new_id()?, new_id()?);
+        let default_role_ids = [new_id()?, new_id()?, new_id()?, new_id()?];
         let (assignment_id, branch_id, device_id) = (new_id()?, new_id()?, new_id()?);
 
         self.store.with_database(|db| {
@@ -291,6 +292,22 @@ impl<S: Store, C: Clock> Identity<S, C> {
                     ),
                     params![role_id, business_id],
                 )?;
+                // Seed the common wholesale staff roles so setup starts with
+                // useful choices. Their permissions remain owner-configurable.
+                for (id, name) in [
+                    (&default_role_ids[0], "Store Manager"),
+                    (&default_role_ids[1], "Seller"),
+                    (&default_role_ids[2], "Cashier"),
+                    (&default_role_ids[3], "Inventory Clerk"),
+                ] {
+                    tx.execute(
+                        &format!(
+                            "INSERT INTO role (id, business_id, name, is_system, created_at)
+                             VALUES (?1, ?2, ?3, 0, {NOW})"
+                        ),
+                        params![id, business_id, name],
+                    )?;
+                }
                 tx.execute(
                     &format!(
                         "INSERT INTO user_role (id, business_id, user_id, role_id, created_at)
