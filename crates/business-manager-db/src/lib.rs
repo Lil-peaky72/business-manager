@@ -1171,7 +1171,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source_path = dir.path().join("source.db");
         let backup_path = dir.path().join("backup.db");
-        let database = Database::open(&source_path, &KEY).unwrap();
+        let mut database = Database::open(&source_path, &KEY).unwrap();
         database
             .transaction(|tx| -> Result<(), DatabaseError> {
                 tx.execute(
