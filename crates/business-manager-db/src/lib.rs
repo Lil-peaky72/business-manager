@@ -3,6 +3,7 @@
 //! The host is responsible for obtaining the key from the Windows-protected key
 //! provider. This crate never persists or logs the plaintext database key.
 
+use rusqlite::backup::Backup;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -50,6 +51,8 @@ pub enum DatabaseError {
     IntegrityCheckFailed { details: String },
     #[error("WAL checkpoint is busy; active readers still hold the log")]
     CheckpointBusy,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -290,6 +293,103 @@ impl Database {
             return Err(DatabaseError::IntegrityCheckFailed {
                 details: format!("incomplete WAL checkpoint ({checkpointed}/{log_frames} frames)"),
             });
+        }
+        Ok(())
+    }
+
+    /// Creates a consistent, encrypted SQLite backup using SQLite's online backup API.
+    ///
+    /// The caller must supply the active database key. The destination is never
+    /// overwritten. A temporary file is verified before it is renamed into place.
+    /// This is a low-level backup primitive; the host must separately protect the
+    /// backup key for owner recovery and must never store that key beside the backup.
+    pub fn backup_to(
+        &self,
+        destination_path: impl AsRef<Path>,
+        backup_key: &[u8],
+    ) -> Result<(), DatabaseError> {
+        validate_key(backup_key)?;
+        let destination_path = destination_path.as_ref();
+        if destination_path.exists() {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: "backup destination already exists; refusing to overwrite it".to_owned(),
+            });
+        }
+
+        let mut temporary_name = destination_path.as_os_str().to_os_string();
+        temporary_name.push(".partial");
+        let temporary_path = std::path::PathBuf::from(temporary_name);
+        if temporary_path.exists() {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: "partial backup already exists; inspect it before retrying".to_owned(),
+            });
+        }
+
+        // Reserve the temporary path so another process cannot replace it.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)?;
+
+        let result = (|| {
+            let mut target = Connection::open(&temporary_path)?;
+            target.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+            apply_encryption_key(&target, backup_key)?;
+            ensure_sqlcipher(&target)?;
+            target.execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 PRAGMA synchronous = FULL;
+                 PRAGMA journal_mode = DELETE;",
+            )?;
+
+            let backup = Backup::new(&self.connection, &mut target)?;
+            backup.run_to_completion(128, Duration::from_millis(50), None)?;
+            drop(backup);
+
+            let cipher_version: String =
+                target.query_row("PRAGMA cipher_version", [], |row| row.get(0))?;
+            if cipher_version.trim().is_empty() {
+                return Err(DatabaseError::SqlCipherUnavailable);
+            }
+            let integrity: Vec<String> = {
+                let mut statement = target.prepare("PRAGMA integrity_check")?;
+                statement
+                    .query_map([], |row| row.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            let foreign_key_violations: usize = {
+                let mut statement = target.prepare("PRAGMA foreign_key_check")?;
+                statement
+                    .query_map([], |_| Ok(()))?
+                    .collect::<Result<Vec<_>, _>>()?
+                    .len()
+            };
+            if integrity.len() != 1
+                || !integrity[0].eq_ignore_ascii_case("ok")
+                || foreign_key_violations != 0
+            {
+                return Err(DatabaseError::IntegrityCheckFailed {
+                    details: format!(
+                        "backup verification failed: integrity={integrity:?}; foreign_key_violations={foreign_key_violations}"
+                    ),
+                });
+            }
+            drop(target);
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&temporary_path)?
+                .sync_all()?;
+            Ok(())
+        })();
+
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&temporary_path);
+            return Err(error);
+        }
+        if let Err(error) = std::fs::rename(&temporary_path, destination_path) {
+            let _ = std::fs::remove_file(&temporary_path);
+            return Err(DatabaseError::Io(error));
         }
         Ok(())
     }
@@ -1068,6 +1168,47 @@ mod tests {
                 .unwrap();
         }
         assert!(Database::open(&plaintext_path, &KEY).is_err());
+    }
+
+    #[test]
+    fn online_backup_is_encrypted_verified_and_refuses_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("source.db");
+        let backup_path = dir.path().join("backup.db");
+        let mut database = Database::open(&source_path, &KEY).unwrap();
+        database
+            .transaction(|tx| -> Result<(), DatabaseError> {
+                tx.execute(
+                    "INSERT INTO app_meta (key, value, updated_at) VALUES ('backup-test', 'preserved', '2026-12-29T00:00:00Z')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        database.backup_to(&backup_path, &KEY).unwrap();
+        let header = std::fs::read(&backup_path).unwrap();
+        assert_ne!(&header[..15], b"SQLite format 3");
+
+        let restored = Database::open(&backup_path, &KEY).unwrap();
+        let value: String = restored
+            .read(|connection| {
+                connection.query_row(
+                    "SELECT value FROM app_meta WHERE key = 'backup-test'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(value, "preserved");
+        assert!(restored.integrity_check().unwrap().is_clean());
+        assert!(database.backup_to(&backup_path, &KEY).is_err());
+
+        let wrong_key = [0x55; 32];
+        let second_backup = dir.path().join("wrong-key.db");
+        database.backup_to(&second_backup, &wrong_key).unwrap();
+        assert!(Database::open(&second_backup, &KEY).is_err());
+        assert!(Database::open(&second_backup, &wrong_key).is_ok());
     }
 
     #[test]
