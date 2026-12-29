@@ -1195,7 +1195,7 @@ mod tests {
             .unwrap();
         assert_eq!(database.schema_version().unwrap(), 1);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 2);
+        assert_eq!(database.schema_version().unwrap(), 3);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {
