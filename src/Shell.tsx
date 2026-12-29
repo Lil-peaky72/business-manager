@@ -3,7 +3,7 @@ import { modules, type ModuleId } from "./navigation";
 import {
   businessRegistered, businessProfile, createEmployee, createRole, currentSession,
   listAudit, listEmployees, listPermissions, listRoles, login, logout, registerBusiness,
-  rolePermissions, setEmployeeActive, setRolePermissions, updateBusinessProfile,
+  rolePermissions, setEmployeeActive, setRolePermissions, updateBusinessProfile, updateEmployee,
   type AuditRecord, type BusinessProfile, type Employee, type EmployeeInput,
   type Permission, type Role, type SessionInfo,
 } from "./commands";
@@ -29,6 +29,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
+  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [employeeSearch, setEmployeeSearch] = useState("");
 
   const bootstrap = useCallback(async () => {
@@ -153,7 +154,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
     }
   }
 
-  async function handleCreateEmployee(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(event.currentTarget);
@@ -168,16 +169,26 @@ export function Shell({ appVersion }: { appVersion: string }) {
     };
     setLoading(true);
     try {
-      await createEmployee(input);
+      if (editingEmployee) {
+        await updateEmployee(editingEmployee.id, input, "Updated in employee directory");
+      } else {
+        await createEmployee(input);
+      }
       setShowEmployeeForm(false);
+      setEditingEmployee(null);
       form.reset();
       await refreshCore();
-      setNotice({ kind: "success", text: "Employee saved to the encrypted local database." });
+      setNotice({ kind: "success", text: editingEmployee ? "Employee details updated." : "Employee saved to the encrypted local database." });
     } catch (error) {
       setNotice({ kind: "error", text: messageOf(error) });
     } finally {
       setLoading(false);
     }
+  }
+
+  function editEmployee(employee: Employee) {
+    setEditingEmployee(employee);
+    setShowEmployeeForm(true);
   }
 
   async function toggleEmployee(employee: Employee) {
@@ -345,18 +356,18 @@ export function Shell({ appVersion }: { appVersion: string }) {
         </section>}
         {page === "administration" && adminPage === "employees" && <section className="page-stack">
           <PageIntro title="Employee directory" subtitle="Maintain staff details and employment status on this computer." action={<button className="button primary" onClick={() => setShowEmployeeForm((v) => !v)}>＋ Add employee</button>} />
-          {showEmployeeForm && <div className="panel"><div className="panel-heading"><div><h3>New employee</h3><p>Enter the employee's details and position.</p></div><button className="icon-button" onClick={() => setShowEmployeeForm(false)}>×</button></div>
-            <form className="employee-form" onSubmit={handleCreateEmployee}>
-              <Field label="Employee number"><input name="employeeNumber" required placeholder="EMP-001" /></Field>
-              <Field label="Full name"><input name="fullName" required placeholder="Employee full name" /></Field>
-              <Field label="Phone number"><input name="phone" placeholder="+255…" /></Field>
-              <Field label="Email"><input name="email" type="email" placeholder="name@example.com" /></Field>
-              <Field label="Position"><select name="jobTitle" defaultValue=""><option value="">Choose position</option>{roles.filter((role) => !role.isSystem).map((role) => <option key={role.id} value={role.name}>{role.name}</option>)}<option value="Other">Other</option></select></Field>
-              <div className="form-actions"><button type="button" className="button secondary" onClick={() => setShowEmployeeForm(false)}>Cancel</button><button className="button primary" disabled={loading}>{loading ? "Saving…" : "Save employee"}</button></div>
+          {showEmployeeForm && <div className="panel"><div className="panel-heading"><div><h3>{editingEmployee ? "Edit employee" : "New employee"}</h3><p>{editingEmployee ? "Update this employee’s details." : "Enter the employee’s details and position."}</p></div><button className="icon-button" onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }}>×</button></div>
+            <form className="employee-form" onSubmit={handleSaveEmployee} key={editingEmployee?.id ?? "new-employee"}>
+              <Field label="Employee number"><input name="employeeNumber" required defaultValue={editingEmployee?.employee_number ?? ""} placeholder="EMP-001" /></Field>
+              <Field label="Full name"><input name="fullName" required defaultValue={editingEmployee?.full_name ?? ""} placeholder="Employee full name" /></Field>
+              <Field label="Phone number"><input name="phone" defaultValue={editingEmployee?.phone ?? ""} placeholder="+255…" /></Field>
+              <Field label="Email"><input name="email" type="email" defaultValue={editingEmployee?.email ?? ""} placeholder="name@example.com" /></Field>
+              <Field label="Position"><select name="jobTitle" defaultValue={editingEmployee?.job_title ?? ""}><option value="">Choose position</option>{roles.filter((role) => !role.isSystem).map((role) => <option key={role.id} value={role.name}>{role.name}</option>)}<option value="Other">Other</option></select></Field>
+              <div className="form-actions"><button type="button" className="button secondary" onClick={() => { setShowEmployeeForm(false); setEditingEmployee(null); }}>Cancel</button><button className="button primary" disabled={loading}>{loading ? "Saving…" : editingEmployee ? "Save changes" : "Save employee"}</button></div>
             </form>
           </div>}
           <div className="panel"><div className="table-toolbar"><div><h3>All employees <span className="count">{employees.length}</span></h3><p>Employee details and status</p></div><input className="search-input" value={employeeSearch} onChange={(e) => setEmployeeSearch(e.target.value)} placeholder="Search employees…" /></div>
-            {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Contact</th><th>Position</th><th>Status</th><th /></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td><strong>{employee.full_name}</strong><small>{employee.employee_number}</small></td><td>{employee.phone || "—"}<small>{employee.email || "No email"}</small></td><td>{employee.job_title || "Not set"}</td><td><Status value={employee.status} /></td><td><button className="table-action" onClick={() => void toggleEmployee(employee)}>{employee.status === "active" ? "Deactivate" : "Reactivate"}</button></td></tr>)}</tbody></table></div> : <Empty title="No matching employees" text="Try another search or add a new employee." />}
+            {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Contact</th><th>Position</th><th>Status</th><th /></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td><strong>{employee.full_name}</strong><small>{employee.employee_number}</small></td><td>{employee.phone || "—"}<small>{employee.email || "No email"}</small></td><td>{employee.job_title || "Not set"}</td><td><Status value={employee.status} /></td><td><button className="table-action" onClick={() => editEmployee(employee)}>Edit</button><button className="table-action" onClick={() => void toggleEmployee(employee)}>{employee.status === "active" ? "Deactivate" : "Reactivate"}</button></td></tr>)}</tbody></table></div> : <Empty title="No matching employees" text="Try another search or add a new employee." />}
           </div>
           <p className="inline-note">Employee positions include Seller, Cashier, Store Manager and Inventory Clerk. Account sign-in and linking permissions to individual staff are handled in a later identity extension; this screen does not pretend to create staff login accounts.</p>
         </section>}
