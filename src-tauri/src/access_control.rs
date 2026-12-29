@@ -951,7 +951,7 @@ mod tests {
         ).unwrap();
         assert_eq!(active.status, "active");
         let audit = AccessControl::list_audit(&db, &owner, 20, 0).unwrap();
-        assert_eq!(audit.len(), 4);
+        assert_eq!(audit.len(), 5);
         assert!(audit.iter().all(|entry| entry.hash_hex.len() == 64));
     }
 
