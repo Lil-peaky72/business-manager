@@ -273,6 +273,16 @@
         status: 'Inactive',
         lastActive: '2026-11-19 14:20 EAT',
         notes: 'Seasonal stock-take account; currently deactivated.'
+      },
+      {
+        id: 'EMP-005',
+        name: 'Salim Hassan',
+        email: 'salim.h@kilimanjarowholesale.example',
+        phone: '+255 713 000 525',
+        role: 'Seller',
+        status: 'Active',
+        lastActive: '2026-12-29 09:02 EAT',
+        notes: 'Handles wholesale customer enquiries, prepares orders, and follows up on sales.'
       }
     ];
 
@@ -320,13 +330,21 @@
         employeeCount: 1,
         systemDefined: false,
         permissions: ['inv.view', 'inv.adjust', 'inv.transfer', 'sup.view']
+      },
+      {
+        id: 'role-seller',
+        name: 'Seller',
+        description: 'Handles wholesale customers, prepares sales orders, and checks product availability. Payment collection remains with the cashier.',
+        employeeCount: 1,
+        systemDefined: false,
+        permissions: ['sales.view', 'sales.create', 'inv.view']
       }
     ];
 
     const permissionGroups = [
       {
         group: 'Sales & Checkout',
-        description: 'Backend-defined permission group placeholder for POS operations.',
+        description: 'Illustrative sales capabilities only; the current local permission catalogue does not yet include sales permissions.',
         items: [
           { key: 'sales.view', label: 'View sales & receipts' },
           { key: 'sales.create', label: 'Create wholesale/retail sales' },
@@ -336,7 +354,7 @@
       },
       {
         group: 'Inventory & Stock',
-        description: 'Backend-defined permission group placeholder for stock control.',
+        description: 'Illustrative inventory capabilities; the live permission catalogue currently exposes employee, role, and audit permissions.',
         items: [
           { key: 'inv.view', label: 'View stock levels & product catalog' },
           { key: 'inv.adjust', label: 'Record stock adjustments' },
@@ -957,7 +975,7 @@
                 </div>
                 <h3 class="text-[15px] font-semibold text-[#1E2924]">No employees registered yet</h3>
                 <p class="text-[13px] text-[#5A6B63] max-w-md mx-auto mt-1 mb-5">
-                  Register your store managers, cashiers, or inventory clerks to assign roles and track accountability in the audit log.
+                  Register store managers, sellers, cashiers, and inventory clerks to assign responsibilities and track accountability in the audit log.
                 </p>
                 <button id="btn-empty-add-emp" class="btn-primary px-4 py-2 text-[13px]">+ Register First Employee</button>
               </div>
@@ -1069,7 +1087,7 @@
 
               <div class="p-5 space-y-5 bg-white">
                 <div class="p-3 rounded bg-[#F4F6F5] border border-[#E2E7E4] text-[12px] text-[#5A6B63]">
-                  <strong>Note:</strong> Permission groups below are illustrative UI placeholders representing backend-defined capability groups. No backend capability strings are invented.
+                  <strong>Note:</strong> This prototype shows the intended role experience. Seller and other operational permissions are illustrative; the current backend catalogue is limited to employee, role, and audit access.
                 </div>
 
                 ${permissionGroups.map(group => `
