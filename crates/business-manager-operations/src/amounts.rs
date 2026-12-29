@@ -153,7 +153,9 @@ pub fn parse_money(input: &str, currency: &str, field: &'static str) -> Result<i
 
 /// For display: thousands separators, and cents only when there are any.
 pub fn format_money(minor: i64, currency: &str) -> Result<String> {
-    let unit = 10_i64.pow(currency_exponent(currency)?);
+    let unit = 10_u64.pow(currency_exponent(currency)?);
+    let sign = if minor < 0 { "-" } else { "" };
+    let minor = minor.unsigned_abs();
     let whole = (minor / unit).to_string();
     let mut grouped = String::new();
     for (index, digit) in whole.chars().enumerate() {
@@ -164,10 +166,42 @@ pub fn format_money(minor: i64, currency: &str) -> Result<String> {
     }
     let cents = minor % unit;
     Ok(if cents == 0 {
-        grouped
+        format!("{sign}{grouped}")
     } else {
-        format!("{grouped}.{cents:02}")
+        format!("{sign}{grouped}.{cents:02}")
     })
+}
+
+fn round_half_up(numerator: i128, denominator: i128) -> Option<i64> {
+    let doubled = numerator.checked_mul(2)?.checked_add(denominator)?;
+    i64::try_from(doubled / denominator.checked_mul(2)?).ok()
+}
+
+/// Price of a quantity: `unit price x quantity in that unit`, rounded half-up
+/// to the minor unit once per line. This is the only place a sale rounds, so the
+/// open rounding decision (D-10) can be changed here.
+pub fn line_amount(
+    unit_price_minor: i64,
+    qty_base: i64,
+    factor_num: i64,
+    factor_den: i64,
+    scale: u32,
+) -> Result<i64> {
+    let too_large = || OpsError::invalid("quantity", "That line amount is too large.");
+    let numerator = i128::from(unit_price_minor)
+        .checked_mul(i128::from(qty_base))
+        .and_then(|v| v.checked_mul(i128::from(factor_den)))
+        .ok_or_else(too_large)?;
+    round_half_up(numerator, i128::from(factor_num) * pow10(scale))
+        .filter(|v| *v <= MAX_MONEY_MINOR)
+        .ok_or_else(too_large)
+}
+
+/// The part of `total` that `part` of `whole` stands for. Taking the difference
+/// between cumulative shares makes partial returns add up to exactly the total.
+pub fn share_of(total: i64, part: i64, whole: i64) -> Result<i64> {
+    round_half_up(i128::from(total) * i128::from(part), i128::from(whole))
+        .ok_or_else(|| OpsError::invalid("quantity", "That amount is too large."))
 }
 
 #[cfg(test)]
@@ -238,5 +272,31 @@ mod tests {
         }
         assert!(parse_money("1.005", "TZS", "p").is_err());
         assert!(parse_money("1", "XXX", "p").is_err());
+    }
+
+    #[test]
+    fn negative_money_is_grouped_like_positive() {
+        assert_eq!(format_money(-15_000_050, "TZS").unwrap(), "-150,000.50");
+        assert_eq!(format_money(-5, "TZS").unwrap(), "-0.05");
+    }
+
+    #[test]
+    fn line_amounts_round_half_up_once() {
+        assert_eq!(line_amount(1_400_000, 48, 24, 1, 0).unwrap(), 2_800_000);
+        assert_eq!(line_amount(100, 5, 1, 1, 3).unwrap(), 1); // 0.5 rounds up
+        assert_eq!(line_amount(100, 4, 1, 1, 3).unwrap(), 0);
+        assert_eq!(line_amount(155_500, 335, 1, 1, 3).unwrap(), 52_093); // 52,092.5
+        assert!(line_amount(MAX_MONEY_MINOR, MAX_QTY_BASE, 1, MAX_FACTOR, 0).is_err());
+        assert!(line_amount(MAX_MONEY_MINOR, 2, 1, 1, 0).is_err());
+    }
+
+    #[test]
+    fn cumulative_shares_add_up_to_the_total() {
+        let (total, whole) = (10_000, 3);
+        let mut credited = 0;
+        for returned in 1..=whole {
+            credited += share_of(total, returned, whole).unwrap() - credited;
+        }
+        assert_eq!(credited, total);
     }
 }

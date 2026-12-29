@@ -413,6 +413,26 @@ pub fn remove_price(
     })
 }
 
+/// The set price as `(price id, unit price)`: the highest tier the quantity reaches.
+pub(crate) fn price_on(
+    session: &Session<'_>,
+    product_unit_id: &str,
+    qty_base: i64,
+    date: &str,
+) -> Result<Option<(String, i64)>> {
+    Ok(session
+        .connection()
+        .query_row(
+            "SELECT id,unit_price_minor FROM price
+             WHERE business_id=?1 AND product_unit_id=?2 AND status='active' AND min_qty_base<=?3
+               AND valid_from<=?4 AND COALESCE(valid_to,'9999-12-31')>=?4
+             ORDER BY min_qty_base DESC LIMIT 1",
+            params![session.business_id, product_unit_id, qty_base, date],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// The price for a quantity of a unit on a date, or `None` when there is none.
 pub fn applicable_price(
     db: &Database,
@@ -436,17 +456,7 @@ pub fn applicable_price(
             .filter(|d| !d.is_empty())
             .unwrap_or(&session.today);
         session.check_date("date", date)?;
-        let found: Option<(String, i64)> = session
-            .connection()
-            .query_row(
-                "SELECT id,min_qty_base FROM price
-                 WHERE business_id=?1 AND product_unit_id=?2 AND status='active' AND min_qty_base<=?3
-                   AND valid_from<=?4 AND COALESCE(valid_to,'9999-12-31')>=?4
-                 ORDER BY min_qty_base DESC LIMIT 1",
-                params![session.business_id, product_unit_id, base, date],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
+        let found = price_on(session, product_unit_id, base, date)?;
         found
             .map(|(id, _)| {
                 let price = price_by_id(session, &id)?;

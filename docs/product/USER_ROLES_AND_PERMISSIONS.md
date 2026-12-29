@@ -42,6 +42,8 @@ Suggested explicit actions:
 
 **Milestone 5 implementation note.** Implemented for products, prices, locations and stock, with three added codes: `category.manage`, `stock.opening` and `stock.reverse`. Default grants are in [Milestone 5](MILESTONE_5_IMPLEMENTATION.md#5-default-permissions).
 
+**Milestone 6 implementation note.** Implemented for customers, sales, payments, returns and refunds. `return.approve` and `credit_note.issue` are not used yet. Default grants are in [Milestone 6](MILESTONE_6_SALES_BACKEND.md#4-permissions).
+
 ## 5. Separation of duties
 Where configured, separate creation from approval for stock adjustments, refunds/credit notes, expenses, high-value purchases, supplier payments and cash variance adjustments. A user should not approve their own high-risk event unless the owner explicitly accepts that policy. Overrides are audited.
 

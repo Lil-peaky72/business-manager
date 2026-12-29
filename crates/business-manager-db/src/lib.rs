@@ -35,6 +35,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_5_inventory",
         include_str!("../migrations/0004_inventory.sql"),
     ),
+    (
+        5,
+        "milestone_6_sales",
+        include_str!("../migrations/0005_sales.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -606,9 +611,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 4);
+        assert_eq!(database.schema_version().unwrap(), 5);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 4);
+        assert_eq!(database.schema_version().unwrap(), 5);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -966,7 +971,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (5, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (6, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -977,7 +982,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 5 }
+            DatabaseError::NewerSchemaVersion { version: 6 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1320,7 +1325,27 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    /// Returns a database to the Milestone 4 schema so upgrades can be tested.
+    /// Returns a database to the Milestone 5 schema so upgrades can be tested.
+    const UNDO_MIGRATION_5: &str = "
+        DROP VIEW customer_credit_balance;
+        DROP VIEW sale_balance;
+        DROP TABLE allocation;
+        DROP TABLE customer_credit;
+        DROP TABLE payment_reversal;
+        DROP TABLE payment;
+        DROP TABLE sale_return_line;
+        DROP TABLE sale_return;
+        DROP TABLE sale_line;
+        DROP TABLE sale;
+        DROP TABLE customer;
+        DELETE FROM schema_migrations WHERE version = 5;
+        DELETE FROM default_role_permission WHERE permission_code LIKE 'customer.%'
+            OR permission_code LIKE 'sale.%' OR permission_code LIKE 'payment.%'
+            OR permission_code IN ('return.create', 'refund.issue');
+        DELETE FROM permission_catalog WHERE code LIKE 'customer.%' OR code LIKE 'sale.%'
+            OR code LIKE 'payment.%' OR code IN ('return.create', 'refund.issue');";
+
+    /// Then to the Milestone 4 schema.
     const UNDO_MIGRATION_4: &str = "
         DROP TABLE stock_balance;
         DROP TABLE stock_movement;
@@ -1350,7 +1375,8 @@ mod tests {
         database
             .transaction::<_, rusqlite::Error>(|tx| {
                 tx.execute_batch(&format!(
-                    "{UNDO_MIGRATION_4}
+                    "{UNDO_MIGRATION_5}
+                     {UNDO_MIGRATION_4}
                      DROP TRIGGER system_role_permissions_no_delete;
                      DROP TRIGGER system_role_permissions_no_update;
                      DROP TRIGGER system_role_permissions_no_insert;
@@ -1378,7 +1404,7 @@ mod tests {
             .unwrap();
         assert_eq!(database.schema_version().unwrap(), 1);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 4);
+        assert_eq!(database.schema_version().unwrap(), 5);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {
@@ -1395,6 +1421,7 @@ mod tests {
         let mut database = Database::open_in_memory(&KEY).unwrap();
         database
             .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch(UNDO_MIGRATION_5)?;
                 tx.execute_batch(UNDO_MIGRATION_4)?;
                 tx.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
@@ -1427,7 +1454,17 @@ mod tests {
         };
         assert_eq!(
             permissions("s"),
-            ["employee.view", "price.view", "product.view", "stock.view"]
+            [
+                "customer.create",
+                "customer.view",
+                "employee.view",
+                "price.view",
+                "product.view",
+                "sale.create",
+                "sale.post",
+                "sale.view",
+                "stock.view"
+            ]
         );
         assert!(permissions("o").is_empty() && permissions("c").is_empty());
         let audit: i64 = database
@@ -1438,6 +1475,42 @@ mod tests {
             })
             .unwrap();
         assert_eq!(audit, 1);
+        assert!(database.integrity_check().unwrap().is_clean());
+    }
+
+    #[test]
+    fn upgrades_milestone_5_without_restoring_permissions_the_owner_removed() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        database
+            .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch(UNDO_MIGRATION_5)?;
+                tx.execute_batch(
+                    "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
+                     INSERT INTO role (id, business_id, name, is_system, created_at) VALUES ('c', 'b', 'Cashier', 0, 'x');
+                     INSERT INTO role_permission VALUES ('b', 'c', 'product.view');",
+                )
+            })
+            .unwrap();
+        assert_eq!(database.schema_version().unwrap(), 4);
+        database.apply_migrations().unwrap();
+        let codes: Vec<String> = database
+            .read(|c| {
+                c.prepare("SELECT permission_code FROM role_permission ORDER BY 1")?
+                    .query_map([], |r| r.get(0))?
+                    .collect()
+            })
+            .unwrap();
+        // price.view was a Milestone 5 default; its absence was the owner's choice.
+        assert_eq!(
+            codes,
+            [
+                "customer.view",
+                "payment.receive",
+                "product.view",
+                "sale.post",
+                "sale.view"
+            ]
+        );
         assert!(database.integrity_check().unwrap().is_clean());
     }
 }

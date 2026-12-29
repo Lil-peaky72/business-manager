@@ -266,10 +266,43 @@ fn milestone_5_operations_work_over_ipc() {
         assert_eq!(transfer("transfer-001", "99").unwrap_err()["code"], "insufficient_stock");
         assert_eq!(transfer("transfer-002", "3").unwrap()["status"], "completed");
 
+        // Milestone 6: a part-paid credit sale, a payment and a return.
+        let customer = call(&w, "create_customer", json!({"input": {"name": "Juma", "phone": null, "note": null}})).unwrap();
+        let customer = call(&w, "configure_customer_credit", json!({"id": customer["id"], "version": customer["version"],
+            "allowed": true, "limit": "100,000"})).unwrap();
+        let cart = json!({"locationId": shop, "customerId": customer["id"], "note": null,
+            "lines": [{"productUnitId": crate_unit, "quantity": "2", "unitPrice": null, "discount": null}]});
+        assert_eq!(call(&w, "quote_sale", json!({"input": cart})).unwrap()["total"], "28,000");
+        let draft = call(&w, "save_sale_draft", json!({"requestId": "draft-00001", "draft": null, "input": cart})).unwrap();
+        let post = json!({"requestId": "sale-000001", "input": {
+            "draft": {"id": draft["id"], "version": draft["version"]}, "sale": null, "expectedTotal": "28,000", "useCredit": null,
+            "payment": {"amount": "8000", "tender": {"method": "mobile_money", "reference": "QX1", "allowRepeatedReference": false}}}});
+        let sale = call(&w, "post_sale", post.clone()).unwrap();
+        assert_eq!(call(&w, "post_sale", post).unwrap()["id"], sale["id"]);
+        assert_eq!((&sale["number"], &sale["paymentState"], &sale["outstanding"]),
+            (&json!("MAIN-SAL-000001"), &json!("part_paid"), &json!("20,000")));
+        let paid = call(&w, "record_payment", json!({"requestId": "payment-0001", "input": {"customerId": customer["id"], "branchId": branch,
+            "amount": "15000", "tender": {"method": "cash", "reference": null}, "note": null, "allocations": null}})).unwrap();
+        assert_eq!(paid["allocations"][0]["saleNumber"], "MAIN-SAL-000001");
+        let back = json!({"saleId": sale["id"], "reason": "Too many", "refund": {"method": "cash", "reference": null},
+            "lines": [{"saleLineId": sale["lines"][0]["id"], "quantity": "1", "disposition": "restock", "note": null}]});
+        let preview = call(&w, "preview_return", json!({"input": back})).unwrap();
+        assert_eq!((&preview["reducesDebt"], &preview["refundable"]), (&json!("5,000"), &json!("9,000")));
+        let returned = call(&w, "post_return", json!({"requestId": "return-00001", "input": back})).unwrap();
+        assert_eq!(returned["refund"]["amount"], "9,000");
+        assert_eq!(call(&w, "get_customer", json!({"id": customer["id"]})).unwrap()["balance"], "0");
+        let statement = call(&w, "customer_statement", json!({"id": customer["id"], "dateFrom": null, "dateTo": null})).unwrap();
+        assert_eq!((statement["entries"].as_array().unwrap().len(), &statement["closingBalance"]), (5, &json!("0")));
+        assert_eq!(call(&w, "list_sales", json!({"filter": {"search": "juma"}})).unwrap()["items"][0]["returnState"], "partial");
+        let mut forged = cart.clone();
+        forged["actorUserId"] = json!("someone");
+        assert!(call(&w, "quote_sale", json!({"input": forged})).is_err());
+
         // A caller cannot smuggle in an identity.
         assert!(call(&w, "create_category", json!({"input": {"name": "X", "parentId": null, "businessId": "other"}})).is_err());
         let events = call(&w, "search_audit", json!({"filter": {}})).unwrap()["events"].clone();
-        for action in ["product.created", "price.created", "stock.opening_posted", "stock.receipt_posted", "transfer.received"] {
+        for action in ["product.created", "price.created", "stock.opening_posted", "stock.receipt_posted", "transfer.received",
+            "sale.posted", "payment.received", "return.posted", "payment.refunded"] {
             assert!(events.as_array().unwrap().iter().any(|e| e["action"] == action), "{action}");
         }
         (product["id"].clone(), store)
