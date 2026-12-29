@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,12 +17,16 @@ pub enum RecoveryQaError {
     InvalidKeyOrCorrupt,
     #[error("backup file missing at {0}")]
     MissingBackup(PathBuf),
+    #[error("a backup already exists at {0}")]
+    BackupExists(PathBuf),
     #[error("backup file is truncated or incomplete")]
     IncompleteBackup,
     #[error("backup checksum mismatch or corrupted payload")]
     CorruptBackup,
     #[error("silent empty-database recreation is blocked by recovery policy")]
     SilentRecreateBlocked,
+    #[error("database schema version {0} is newer than this build supports")]
+    UnsupportedSchema(i64),
     #[error("migration failed at version {version}: {reason}")]
     MigrationFailed { version: i64, reason: String },
     #[error("migration checksum mismatch at version {version}: expected {expected}, got {actual}")]
@@ -103,14 +107,17 @@ pub fn open_sqlcipher(
     conn.execute_batch(&format!(
         "PRAGMA key = '{escaped}';
          PRAGMA cipher_compatibility = 4;
-         PRAGMA foreign_keys = ON;
-         PRAGMA journal_mode = WAL;"
+         PRAGMA foreign_keys = ON;"
     ))?;
 
     let check: Result<i64, rusqlite::Error> =
         conn.query_row("SELECT count(*) FROM sqlite_master;", [], |r| r.get(0));
     match check {
-        Ok(_) => Ok(conn),
+        Ok(_) => {
+            // Only after the key is proven: this is the first write.
+            conn.execute_batch("PRAGMA journal_mode = WAL;")?;
+            Ok(conn)
+        }
         Err(_) => Err(RecoveryQaError::InvalidKeyOrCorrupt),
     }
 }
@@ -142,6 +149,16 @@ pub fn run_migrations(
         );",
     )?;
 
+    let applied: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM _qa_migrations;",
+        [],
+        |r| r.get(0),
+    )?;
+    let newest = migrations.iter().map(|m| m.version).max();
+    if newest.is_some_and(|newest| applied > newest) {
+        return Err(RecoveryQaError::UnsupportedSchema(applied));
+    }
+
     for m in migrations {
         let actual = sha256_sql(m.sql);
         if let Some(expected) = m.expected_sha256 {
@@ -160,7 +177,7 @@ pub fn run_migrations(
                 params![m.version],
                 |r| r.get(0),
             )
-            .ok();
+            .optional()?;
 
         match stored {
             Some(existing) if existing != actual => {
@@ -191,32 +208,39 @@ pub fn run_migrations(
     Ok(())
 }
 
+/// Writes the backup under a temporary name, so an interrupted run never leaves
+/// a file at `backup_path`. An existing backup is never overwritten.
 pub fn create_backup_snapshot(
     source_db: &Path,
     key: &str,
     backup_path: &Path,
     simulate_interruption: bool,
 ) -> Result<String, RecoveryQaError> {
+    if backup_path.exists() {
+        return Err(RecoveryQaError::BackupExists(backup_path.to_path_buf()));
+    }
     let conn = open_sqlcipher(source_db, Some(key), false)?;
-    wal_checkpoint_truncate(&conn)?;
+    let partial = with_suffix(backup_path, ".partial");
+    remove_if_present(&partial)?;
 
     if simulate_interruption {
         let raw = fs::read(source_db)?;
-        let half = raw.len() / 2;
-        fs::write(backup_path, &raw[..half])?;
+        fs::write(&partial, &raw[..raw.len() / 2])?;
         return Err(RecoveryQaError::IncompleteBackup);
     }
 
-    let escaped_dest = backup_path.to_string_lossy().replace('\'', "''");
-    conn.execute_batch(&format!("VACUUM INTO '{escaped_dest}';"))?;
+    let escaped = partial.to_string_lossy().replace('\'', "''");
+    conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
     drop(conn);
 
-    let bytes = fs::read(backup_path)?;
-    let digest = sha256_bytes(&bytes);
-    fs::write(sidecar_path(backup_path), &digest)?;
+    let digest = sha256_bytes(&fs::read(&partial)?);
+    fs::write(with_suffix(backup_path, ".sha256"), &digest)?;
+    fs::rename(&partial, backup_path)?;
     Ok(digest)
 }
 
+/// Verifies a staged copy before it takes the target's place, so a bad backup
+/// leaves the existing database untouched.
 pub fn restore_backup_snapshot(
     backup_path: &Path,
     expected_sha256: Option<&str>,
@@ -229,33 +253,62 @@ pub fn restore_backup_snapshot(
     }
 
     let bytes = fs::read(backup_path)?;
-    if bytes.len() < 96 {
+    if bytes.len() < 512 {
         return Err(RecoveryQaError::IncompleteBackup);
     }
 
-    let actual_digest = sha256_bytes(&bytes);
-    if let Some(expected) = expected_sha256 {
-        if actual_digest != expected {
-            return Err(RecoveryQaError::CorruptBackup);
-        }
+    // Without a caller-supplied digest the recorded one is required.
+    let expected = match expected_sha256 {
+        Some(digest) => digest.to_owned(),
+        None => fs::read_to_string(with_suffix(backup_path, ".sha256"))
+            .map_err(|_| RecoveryQaError::CorruptBackup)?,
+    };
+    if sha256_bytes(&bytes) != expected.trim() {
+        return Err(RecoveryQaError::CorruptBackup);
     }
 
     if target_db.exists() && !allow_replace_existing {
         return Err(RecoveryQaError::SilentRecreateBlocked);
     }
 
-    fs::copy(backup_path, target_db)?;
-    let restored = open_sqlcipher(target_db, Some(key), false)?;
-    if !integrity_check_ok(&restored)? {
-        return Err(RecoveryQaError::CorruptBackup);
+    let staged = with_suffix(target_db, ".restoring");
+    remove_database(&staged)?;
+    fs::write(&staged, &bytes)?;
+    let verified = open_sqlcipher(&staged, Some(key), false).and_then(|conn| {
+        if !integrity_check_ok(&conn)? {
+            return Err(RecoveryQaError::CorruptBackup);
+        }
+        wal_checkpoint_truncate(&conn)
+    });
+    if let Err(error) = verified {
+        remove_database(&staged)?;
+        return Err(error);
     }
+
+    // A WAL left by the old database must not be replayed over the restored one.
+    remove_if_present(&with_suffix(target_db, "-wal"))?;
+    remove_if_present(&with_suffix(target_db, "-shm"))?;
+    fs::rename(&staged, target_db)?;
     Ok(())
 }
 
-fn sidecar_path(backup_path: &Path) -> PathBuf {
-    let mut os = backup_path.as_os_str().to_os_string();
-    os.push(".sha256");
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
     PathBuf::from(os)
+}
+
+fn remove_if_present(path: &Path) -> Result<(), RecoveryQaError> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+fn remove_database(path: &Path) -> Result<(), RecoveryQaError> {
+    remove_if_present(path)?;
+    remove_if_present(&with_suffix(path, "-wal"))?;
+    remove_if_present(&with_suffix(path, "-shm"))
 }
 
 pub fn evaluate_startup(

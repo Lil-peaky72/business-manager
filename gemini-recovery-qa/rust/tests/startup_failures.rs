@@ -14,7 +14,12 @@ fn covers_all_startup_failure_and_recovery_states() {
     let missing_db = dir.path().join("missing.db");
 
     assert_eq!(
-        evaluate_startup(&missing_db, &StaticKeyProvider(Some(KEY.into())), &[], false),
+        evaluate_startup(
+            &missing_db,
+            &StaticKeyProvider(Some(KEY.into())),
+            &[],
+            false
+        ),
         StartupOutcome::RecoveryRequired {
             code: "MISSING_DATABASE",
             detail: "Local database file is missing. Restore from backup or run setup.".into(),
@@ -31,7 +36,8 @@ fn covers_all_startup_failure_and_recovery_states() {
 
     let db = dir.path().join("app.db");
     let conn = open_sqlcipher(&db, Some(KEY), true).unwrap();
-    conn.execute_batch("CREATE TABLE meta (k TEXT PRIMARY KEY);").unwrap();
+    conn.execute_batch("CREATE TABLE meta (k TEXT PRIMARY KEY);")
+        .unwrap();
     drop(conn);
 
     assert_eq!(
@@ -51,7 +57,12 @@ fn covers_all_startup_failure_and_recovery_states() {
     );
 
     assert_eq!(
-        evaluate_startup(&db, &StaticKeyProvider(Some("wrong-key".into())), &[], false),
+        evaluate_startup(
+            &db,
+            &StaticKeyProvider(Some("wrong-key".into())),
+            &[],
+            false
+        ),
         StartupOutcome::RecoveryRequired {
             code: "INVALID_KEY_OR_CORRUPT",
             detail: "Unable to decrypt or verify database header.".into(),
@@ -64,7 +75,12 @@ fn covers_all_startup_failure_and_recovery_states() {
         sql: "CREATE TABLE INVALID SYNTAX;",
         expected_sha256: None,
     }];
-    let mig_outcome = evaluate_startup(&db, &StaticKeyProvider(Some(KEY.into())), &bad_migration, false);
+    let mig_outcome = evaluate_startup(
+        &db,
+        &StaticKeyProvider(Some(KEY.into())),
+        &bad_migration,
+        false,
+    );
     assert!(matches!(
         mig_outcome,
         StartupOutcome::RecoveryRequired {

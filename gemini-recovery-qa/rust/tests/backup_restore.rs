@@ -1,6 +1,6 @@
 use gemini_recovery_qa::{
-    create_backup_snapshot, open_sqlcipher, restore_backup_snapshot, run_migrations,
-    MigrationSpec, RecoveryKeyProvider, RecoveryQaError, StaticKeyProvider, UnavailableKeyProvider,
+    create_backup_snapshot, open_sqlcipher, restore_backup_snapshot, run_migrations, MigrationSpec,
+    RecoveryKeyProvider, RecoveryQaError, StaticKeyProvider, UnavailableKeyProvider,
 };
 use std::fs::{self, OpenOptions};
 use std::io::{Seek, Write};
@@ -35,7 +35,9 @@ fn create_and_restore_backup_snapshot() {
 
     let check = open_sqlcipher(&restored, Some(KEY), false).unwrap();
     let sum: i64 = check
-        .query_row("SELECT COALESCE(SUM(amount), 0) FROM ledger;", [], |r| r.get(0))
+        .query_row("SELECT COALESCE(SUM(amount), 0) FROM ledger;", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(sum, 250000);
 }
@@ -49,14 +51,15 @@ fn rejects_corrupted_incomplete_and_interrupted_backups() {
     let target = dir.path().join("target.db");
 
     let conn = open_sqlcipher(&src, Some(KEY), true).unwrap();
-    conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY);").unwrap();
+    conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY);")
+        .unwrap();
     drop(conn);
 
     let err = create_backup_snapshot(&src, KEY, &interrupted, true).unwrap_err();
     assert!(matches!(err, RecoveryQaError::IncompleteBackup));
     assert!(matches!(
         restore_backup_snapshot(&interrupted, None, &target, KEY, false),
-        Err(RecoveryQaError::IncompleteBackup)
+        Err(RecoveryQaError::MissingBackup(_))
     ));
 
     let digest = create_backup_snapshot(&src, KEY, &good_bak, false).unwrap();
@@ -79,11 +82,13 @@ fn prevents_accidental_overwrite_and_detects_key_errors() {
     let existing_target = dir.path().join("existing.db");
 
     let c1 = open_sqlcipher(&src, Some(KEY), true).unwrap();
-    c1.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY);").unwrap();
+    c1.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY);")
+        .unwrap();
     drop(c1);
 
     let c2 = open_sqlcipher(&existing_target, Some(KEY), true).unwrap();
-    c2.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY);").unwrap();
+    c2.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY);")
+        .unwrap();
     drop(c2);
 
     let digest = create_backup_snapshot(&src, KEY, &bak, false).unwrap();
@@ -99,4 +104,54 @@ fn prevents_accidental_overwrite_and_detects_key_errors() {
         Err(RecoveryQaError::KeyProviderUnavailable)
     ));
     let _ = fs::remove_file(bak);
+}
+
+#[test]
+fn a_bad_backup_never_replaces_the_existing_database() {
+    let dir = TempDir::new().unwrap();
+    let live = dir.path().join("live.db");
+    let bad = dir.path().join("bad.bak");
+
+    let conn = open_sqlcipher(&live, Some(KEY), true).unwrap();
+    conn.execute_batch("CREATE TABLE t (v INTEGER); INSERT INTO t VALUES (42);")
+        .unwrap();
+    drop(conn);
+    let before = fs::read(&live).unwrap();
+
+    // Correct digest, unreadable content.
+    fs::write(&bad, vec![7u8; 8192]).unwrap();
+    let digest = gemini_recovery_qa::sha256_bytes(&fs::read(&bad).unwrap());
+    assert!(restore_backup_snapshot(&bad, Some(&digest), &live, KEY, true).is_err());
+    // No digest at all.
+    assert!(matches!(
+        restore_backup_snapshot(&bad, None, &live, KEY, true),
+        Err(RecoveryQaError::CorruptBackup)
+    ));
+    assert_eq!(fs::read(&live).unwrap(), before);
+}
+
+#[test]
+fn restore_replaces_an_existing_database_when_allowed() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src.db");
+    let live = dir.path().join("live.db");
+    let bak = dir.path().join("src.bak");
+    for (path, value) in [(&src, 1), (&live, 2)] {
+        let conn = open_sqlcipher(path, Some(KEY), true).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE t (v INTEGER); INSERT INTO t VALUES ({value});"
+        ))
+        .unwrap();
+    }
+    create_backup_snapshot(&src, KEY, &bak, false).unwrap();
+    assert!(matches!(
+        create_backup_snapshot(&src, KEY, &bak, false),
+        Err(RecoveryQaError::BackupExists(_))
+    ));
+    restore_backup_snapshot(&bak, None, &live, KEY, true).unwrap();
+    let conn = open_sqlcipher(&live, Some(KEY), false).unwrap();
+    let value: i64 = conn
+        .query_row("SELECT v FROM t;", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(value, 1);
 }

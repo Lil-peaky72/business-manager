@@ -53,8 +53,11 @@ fn rollback_and_foreign_key_constraints() {
         .is_err());
 
     let tx = conn.transaction().unwrap();
-    tx.execute("INSERT INTO customers (name) VALUES ('Rolled Back Co');", [])
-        .unwrap();
+    tx.execute(
+        "INSERT INTO customers (name) VALUES ('Rolled Back Co');",
+        [],
+    )
+    .unwrap();
     tx.rollback().unwrap();
 
     let count: i64 = conn
@@ -81,5 +84,8 @@ fn migration_idempotency_and_checksum_mismatch() {
     }];
 
     let err = run_migrations(&conn, &tampered).unwrap_err();
-    assert!(matches!(err, RecoveryQaError::ChecksumMismatch { version: 1, .. }));
+    assert!(matches!(
+        err,
+        RecoveryQaError::ChecksumMismatch { version: 1, .. }
+    ));
 }
