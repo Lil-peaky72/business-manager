@@ -435,10 +435,11 @@ fn purchases_by_supplier(session: &Session<'_>, range: &Range) -> Result<Table> 
            SELECT r.supplier_id,r.branch_id,r.business_date,0,1,0,0,0 FROM goods_receipt r WHERE r.business_id=?1
              AND NOT EXISTS(SELECT 1 FROM goods_receipt_reversal v WHERE v.business_id=r.business_id AND v.receipt_id=r.id)
            UNION ALL
-           SELECT supplier_id,branch_id,business_date,0,0,total_minor,0,0 FROM supplier_invoice WHERE business_id=?1
+           SELECT supplier_id,branch_id,business_date,0,0,total_minor,0,0 FROM supplier_invoice WHERE business_id=?1 AND is_opening=0
            UNION ALL
            SELECT i.supplier_id,i.branch_id,v.business_date,0,0,-i.total_minor,0,0
-             FROM supplier_invoice_reversal v JOIN supplier_invoice i ON i.business_id=v.business_id AND i.id=v.invoice_id WHERE v.business_id=?1
+             FROM supplier_invoice_reversal v JOIN supplier_invoice i ON i.business_id=v.business_id AND i.id=v.invoice_id
+             WHERE v.business_id=?1 AND i.is_opening=0
            UNION ALL
            SELECT supplier_id,branch_id,business_date,0,0,0,amount_minor,0 FROM supplier_credit WHERE business_id=?1
            UNION ALL
@@ -762,8 +763,8 @@ fn customer_balances(session: &Session<'_>, range: &Range) -> Result<Table> {
         "SELECT c.id,c.name,c.phone,sum(e.a),sum(e.b),sum(e.c),sum(e.d),sum(e.credit) FROM (
            SELECT customer_id,outstanding_minor*(age<=30) AS a,outstanding_minor*(age BETWEEN 31 AND 60) AS b,
                   outstanding_minor*(age BETWEEN 61 AND 90) AS c,outstanding_minor*(age>90) AS d,0 AS credit
-             FROM (SELECT b.customer_id,b.outstanding_minor,CAST(julianday(?4)-julianday(s.business_date) AS INTEGER) AS age
-                   FROM sale_balance b JOIN sale s ON s.business_id=b.business_id AND s.id=b.sale_id
+             FROM (SELECT b.customer_id,b.outstanding_minor,CAST(julianday(?4)-julianday(b.business_date) AS INTEGER) AS age
+                   FROM customer_debt b
                    WHERE b.business_id=?1 AND b.outstanding_minor>0 AND b.customer_id IS NOT NULL
                      AND (?2 OR b.branch_id IN (SELECT value FROM json_each(?3))))
            UNION ALL
@@ -1137,6 +1138,15 @@ pub fn run_report(db: &Database, actor: &Actor, request: &ReportRequest) -> Resu
     context::read(db, actor, |session| Ok(build(session, request)?.0))
 }
 
+/// A report with its values still typed, for writing a file.
+pub struct ReportTable {
+    pub report: Report,
+    pub rows: Vec<Vec<Cell>>,
+    pub totals: Vec<Cell>,
+    /// Whole sentences.
+    pub notes: Vec<&'static str>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportFile {
@@ -1216,7 +1226,8 @@ fn csv(report: &Report, table: &Table) -> Result<String> {
     Ok(format!("\u{feff}{}\r\n", lines.join("\r\n")))
 }
 
-/// The name an export will have. Also checks that this user may make it.
+/// The name an export will have, without its ending. Also checks that this user
+/// may make it.
 pub fn file_name(db: &Database, actor: &Actor, request: &ReportRequest) -> Result<String> {
     context::read(db, actor, |session| {
         session.require("report.export", context::Scope::Any)?;
@@ -1229,19 +1240,19 @@ fn name_of(session: &Session<'_>, report: &Report) -> String {
         (Some(from), Some(to)) => format!("{from}-to-{to}"),
         _ => session.today.clone(),
     };
-    format!("{}-{period}.csv", report.kind.name().replace('_', "-"))
+    format!("{}-{period}", report.kind.name().replace('_', "-"))
 }
 
-/// The same report as a CSV file. Who exported what is audited.
-pub fn export_report(
+/// Builds a report to be saved as a file. Who exported what is audited.
+fn export<T>(
     db: &mut Database,
     actor: &Actor,
     request: &ReportRequest,
-) -> Result<ReportFile> {
+    work: impl FnOnce(&Session<'_>, Report, Table) -> Result<T>,
+) -> Result<T> {
     context::write(db, actor, "Export report", |session| {
         session.require("report.export", context::Scope::Any)?;
         let (report, table) = build(session, request)?;
-        let content = csv(&report, &table)?;
         let period = match (&report.date_from, &report.date_to) {
             (Some(from), Some(to)) => format!("{from}-to-{to}"),
             _ => session.today.clone(),
@@ -1255,9 +1266,36 @@ pub fn export_report(
             None,
             Some(json!({"report": report.kind.name(), "period": period, "branches": report.branches, "rows": report.rows.len()})),
         )?;
+        work(session, report, table)
+    })
+}
+
+/// The same report as a CSV file.
+pub fn export_report(
+    db: &mut Database,
+    actor: &Actor,
+    request: &ReportRequest,
+) -> Result<ReportFile> {
+    export(db, actor, request, |session, report, table| {
         Ok(ReportFile {
-            file_name: name_of(session, &report),
-            content,
+            file_name: format!("{}.csv", name_of(session, &report)),
+            content: csv(&report, &table)?,
+        })
+    })
+}
+
+/// The same report for an Excel file.
+pub fn export_table(
+    db: &mut Database,
+    actor: &Actor,
+    request: &ReportRequest,
+) -> Result<ReportTable> {
+    export(db, actor, request, |_, report, table| {
+        Ok(ReportTable {
+            notes: report.notes.iter().map(|code| words::note(code)).collect(),
+            rows: table.rows.into_iter().map(|(_, cells)| cells).collect(),
+            totals: table.totals,
+            report,
         })
     })
 }

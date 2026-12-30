@@ -9,11 +9,13 @@ use outbox::Change;
 use rusqlite::backup::Backup;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::Action;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -80,8 +82,15 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "staff_sign_in_and_costing",
         include_str!("../migrations/0012_staff_costing.sql"),
     ),
+    (
+        13,
+        "speed_openings_barcodes",
+        include_str!("../migrations/0013_speed_openings_barcodes.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
+/// Local note of when a complete check last found the file sound.
+pub const FOUND_SOUND: &str = "database.found_sound";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
 
@@ -152,6 +161,7 @@ impl Database {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => {}
         }
+        start_sqlcipher();
         let connection = Connection::open(path)?;
         Self::initialize(connection, key, true, LATEST_VERSION)
     }
@@ -167,9 +177,13 @@ impl Database {
         validate_key(key)?;
         let path = path.as_ref();
         if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            start_sqlcipher();
             // Target 0 opens the database as it is.
-            let current = Self::initialize(Connection::open(path)?, key, true, 0)?;
+            let current = Self::initialize_unchecked(Connection::open(path)?, key, true, 0)?;
             let version = current.schema_version()?;
+            if version != LATEST_VERSION || !current.checked_lately()? {
+                current.require_sound()?;
+            }
             if version > 0 && version < LATEST_VERSION {
                 std::fs::create_dir_all(&copies)?;
                 let stamp: String = current.connection.query_row(
@@ -179,6 +193,8 @@ impl Database {
                 )?;
                 let name = format!("before-upgrade-v{version}-{stamp}.db");
                 current.backup_to(copies.as_ref().join(name), key)?;
+            } else if version == LATEST_VERSION {
+                return Ok(current);
             }
         }
         Self::open(path, key)
@@ -187,40 +203,85 @@ impl Database {
     /// Opens an encrypted in-memory database for tests and isolated operations.
     pub fn open_in_memory(key: &[u8]) -> Result<Self, DatabaseError> {
         validate_key(key)?;
+        start_sqlcipher();
         let connection = Connection::open_in_memory()?;
         Self::initialize(connection, key, false, LATEST_VERSION)
     }
 
+    /// Opens a second, read-only connection to a file that this program already
+    /// holds open, for long reads such as a backup. Work goes on beside it, and
+    /// what it reads inside one [`Self::steady`] stays as it was at the start.
+    pub fn open_beside(path: impl AsRef<Path>, key: &[u8]) -> Result<Self, DatabaseError> {
+        validate_key(key)?;
+        start_sqlcipher();
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        harden(&connection, key)?;
+        connection.execute_batch("PRAGMA query_only = ON;")?;
+        Ok(Self {
+            connection,
+            changes: Arc::default(),
+        })
+    }
+
+    /// Everything read inside sees the records as of one moment, whatever other
+    /// connections write meanwhile. Only for [`Self::open_beside`].
+    pub fn steady<T>(&self, work: impl FnOnce(&Self) -> T) -> Result<T, DatabaseError> {
+        self.connection.execute_batch("BEGIN")?;
+        // Taking the first look fixes the moment.
+        let begun = self.schema_version();
+        let result = begun.map(|_| work(self));
+        // Nothing was written, so ending it cannot lose anything.
+        let _ = self.connection.execute_batch("ROLLBACK");
+        result
+    }
+
     fn initialize(
+        connection: Connection,
+        key: &[u8],
+        use_wal: bool,
+        target: i64,
+    ) -> Result<Self, DatabaseError> {
+        let database = Self::initialize_unchecked(connection, key, use_wal, target)?;
+        database.require_sound()?;
+        Ok(database)
+    }
+
+    /// Whether a complete check, which the host makes every day beside the work,
+    /// found this file sound in the last two days. With years of records the
+    /// check takes many seconds, and every page is authenticated again whenever
+    /// it is read.
+    fn checked_lately(&self) -> Result<bool, DatabaseError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key = ?1
+               AND value BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 days') AND strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            [FOUND_SOUND],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn require_sound(&self) -> Result<(), DatabaseError> {
+        let report = self.integrity_check()?;
+        if !report.is_clean() {
+            return Err(DatabaseError::IntegrityCheckFailed {
+                details: format!(
+                    "integrity={:?}; foreign_key_violations={}",
+                    report.integrity_messages, report.foreign_key_violations
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    fn initialize_unchecked(
         mut connection: Connection,
         key: &[u8],
         use_wal: bool,
         target: i64,
     ) -> Result<Self, DatabaseError> {
-        // Enable SQLCipher memory sanitization before the key touches SQLite allocations.
-        connection.execute_batch("PRAGMA cipher_memory_security = ON;")?;
-        apply_encryption_key(&connection, key)?;
-        ensure_sqlcipher(&connection)?;
-        ensure_wal_safe_sqlite(&connection)?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
-        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
-        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
-        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
-        connection.execute_batch(&format!(
-            "PRAGMA foreign_keys = ON;
-             PRAGMA recursive_triggers = ON;
-             PRAGMA synchronous = FULL;
-             PRAGMA secure_delete = ON;
-             PRAGMA trusted_schema = OFF;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
-        ))?;
-
-        // Force a read now so a wrong key fails during startup, not later.
-        let _: i64 =
-            connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
-
-        verify_runtime_pragmas(&connection)?;
+        harden(&connection, key)?;
 
         // Check schema compatibility before changing journal_mode on disk so a
         // newer or unmanaged database is never mutated before rejection.
@@ -254,15 +315,6 @@ impl Database {
             changes,
         };
         database.migrate_to(target)?;
-        let report = database.integrity_check()?;
-        if !report.is_clean() {
-            return Err(DatabaseError::IntegrityCheckFailed {
-                details: format!(
-                    "integrity={:?}; foreign_key_violations={}",
-                    report.integrity_messages, report.foreign_key_violations
-                ),
-            });
-        }
         Ok(database)
     }
 
@@ -483,7 +535,7 @@ impl Database {
             )?;
 
             let backup = Backup::new(&self.connection, &mut target)?;
-            // The caller already holds the only connection, so pausing helps nobody.
+            // Pausing helps nobody: this connection writes nothing meanwhile.
             backup.run_to_completion(1024, Duration::ZERO, None)?;
             drop(backup);
 
@@ -544,9 +596,48 @@ impl Database {
     }
 }
 
+/// SQLite reports itself ready to a second thread before SQLCipher's own start
+/// has finished, and a key given in that moment is refused. So the first use in
+/// this program happens alone, before any database is opened.
+fn start_sqlcipher() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| drop(Connection::open_in_memory()));
+}
+
+/// Applies the key and every safety setting, and proves that the key fits.
+fn harden(connection: &Connection, key: &[u8]) -> Result<(), DatabaseError> {
+    // Enable SQLCipher memory sanitization before the key touches SQLite allocations.
+    connection.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+    apply_encryption_key(connection, key)?;
+    ensure_sqlcipher(connection)?;
+    ensure_wal_safe_sqlite(connection)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
+    connection.execute_batch(&format!(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA recursive_triggers = ON;
+         PRAGMA synchronous = FULL;
+         PRAGMA secure_delete = ON;
+         PRAGMA trusted_schema = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -65536;
+         PRAGMA journal_size_limit = {JOURNAL_SIZE_LIMIT_BYTES};"
+    ))?;
+
+    // Force a read now so a wrong key fails during startup, not later.
+    let _: i64 =
+        connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
+
+    verify_runtime_pragmas(connection)
+}
+
 struct ReadOnlyGuard<'a> {
     connection: &'a Connection,
     previous_query_only: i64,
+    /// Inside [`Database::steady`], whose moment must outlive one read.
+    inside: bool,
 }
 
 impl<'a> ReadOnlyGuard<'a> {
@@ -555,6 +646,7 @@ impl<'a> ReadOnlyGuard<'a> {
             connection.query_row("PRAGMA query_only", [], |row| row.get(0))?;
         connection.execute_batch("PRAGMA query_only = ON;")?;
         Ok(Self {
+            inside: !connection.is_autocommit(),
             connection,
             previous_query_only,
         })
@@ -563,7 +655,7 @@ impl<'a> ReadOnlyGuard<'a> {
 
 impl Drop for ReadOnlyGuard<'_> {
     fn drop(&mut self) {
-        if !self.connection.is_autocommit() {
+        if !self.inside && !self.connection.is_autocommit() {
             let _ = self.connection.execute_batch("ROLLBACK");
         }
         let restore = if self.previous_query_only != 0 {
@@ -1687,5 +1779,72 @@ mod tests {
             .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
             .unwrap();
         assert!(enabled);
+    }
+
+    /// A second connection sees one moment while the first goes on writing.
+    #[test]
+    fn long_reading_beside_the_work_is_steady_and_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("business.db");
+        let mut db = Database::open(&path, &KEY).unwrap();
+        let note = |db: &mut Database, key: &str| {
+            db.transaction(|tx| {
+                tx.execute(
+                    "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,'','')",
+                    [key],
+                )
+            })
+            .unwrap();
+        };
+        let count = |db: &Database| -> i64 {
+            db.read(|c| c.query_row("SELECT count(*) FROM app_meta", [], |r| r.get(0)))
+                .unwrap()
+        };
+        note(&mut db, "one");
+        let beside = Database::open_beside(&path, &KEY).unwrap();
+        let copy = dir.path().join("copy.db");
+        beside
+            .steady(|beside| {
+                assert_eq!(count(beside), 1);
+                note(&mut db, "two");
+                assert_eq!(count(beside), 1);
+                beside.backup_to(&copy, &KEY).unwrap();
+                assert!(beside.integrity_check().unwrap().is_clean());
+            })
+            .unwrap();
+        assert_eq!(count(&beside), 2);
+        assert_eq!(count(&Database::open(&copy, &KEY).unwrap()), 1);
+        let mut beside = beside;
+        assert!(
+            beside
+                .transaction(|tx| tx.execute("DELETE FROM app_meta", []))
+                .is_err()
+        );
+        assert!(Database::open_beside(&path, &[9; 32]).is_err());
+        assert!(Database::open_beside(dir.path().join("none.db"), &KEY).is_err());
+    }
+
+    /// The complete check is skipped at the start only after a recent good one.
+    #[test]
+    fn a_file_found_sound_lately_opens_without_a_second_check() {
+        let mut db = Database::open_in_memory(&KEY).unwrap();
+        for (value, lately) in [
+            ("strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour')", true),
+            ("strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days')", false),
+            ("strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 day')", false),
+            ("''", false),
+        ] {
+            db.transaction(|tx| {
+                tx.execute(
+                    &format!(
+                        "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,{value},'')
+                         ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                    ),
+                    [FOUND_SOUND],
+                )
+            })
+            .unwrap();
+            assert_eq!(db.checked_lately().unwrap(), lately, "{value}");
+        }
     }
 }

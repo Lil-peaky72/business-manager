@@ -112,12 +112,32 @@ pub(crate) fn next_number(
     filter: &str,
     code: &str,
 ) -> Result<String> {
-    let used: i64 = session.connection().query_row(
-        &format!("SELECT count(*) FROM {table} WHERE business_id=?1 AND {filter}"),
-        [&session.business_id],
-        |row| row.get(0),
-    )?;
-    Ok(format!("{}-{code}-{:06}", session.number_prefix, used + 1))
+    let start = format!("{}-{code}-", session.number_prefix);
+    // The last number under this prefix is found through the unique index.
+    // Longer numbers would sort before it, so past six digits they are counted.
+    let last: Option<String> = session
+        .connection()
+        .query_row(
+            &format!(
+                "SELECT doc_number FROM {table} WHERE business_id=?1 AND doc_number>?2 AND doc_number<?2||':'
+                 ORDER BY doc_number DESC LIMIT 1"
+            ),
+            params![session.business_id, start],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let last = last
+        .and_then(|number| number.strip_prefix(&start)?.parse::<i64>().ok())
+        .filter(|number| *number < 999_999);
+    let used = match last {
+        Some(number) => number,
+        None => session.connection().query_row(
+            &format!("SELECT count(*) FROM {table} WHERE business_id=?1 AND {filter}"),
+            [&session.business_id],
+            |row| row.get(0),
+        )?,
+    };
+    Ok(format!("{start}{:06}", used + 1))
 }
 
 // Ledger -----------------------------------------------------------------------
@@ -1145,55 +1165,67 @@ pub fn create_document(
         if let Some(id) = session.replay(request_id, input)? {
             return Ok(load_document(session, &id)?.0);
         }
-        location.require_active()?;
-        let immediate = input.post_now && input.doc_type.needs_approval();
-        if immediate && !session.is_owner {
-            return Err(OpsError::Denied {
-                permission: "stock.adjust.approve".to_owned(),
-                message: "Someone else must approve your adjustment or count.".to_owned(),
-            });
-        }
-        let reason = optional_text(
-            input.reason.as_deref().unwrap_or_default(),
-            "reason",
-            "Reason",
-            240,
-        )?;
-        if input.doc_type == DocumentType::Adjustment && reason.is_empty() {
-            return Err(OpsError::invalid(
-                "reason",
-                "Give a reason for the adjustment.",
-            ));
-        }
-        let supplier = optional_text(
-            input.supplier_name.as_deref().unwrap_or_default(),
-            "supplierName",
-            "Supplier",
-            160,
-        )?;
-        let reference = optional_text(
-            input.reference.as_deref().unwrap_or_default(),
-            "reference",
-            "Reference",
-            80,
-        )?;
-        let lines = prepare_lines(session, input, &location)?;
+        let document = insert_document(session, input, &location)?;
+        session.remember(request_id, input, &document.id)?;
+        Ok(document)
+    })
+}
 
-        let kind = input.doc_type.as_str();
-        let status = if input.doc_type.needs_approval() && !immediate {
-            "pending"
-        } else {
-            "posted"
-        };
-        let number = next_number(
-            session,
-            "stock_document",
-            &format!("doc_type='{kind}'"),
-            input.doc_type.code(),
-        )?;
-        let id = new_id()?;
-        let decided = immediate.then_some((session.user_id.as_str(), session.now.as_str()));
-        session.connection().execute(
+/// The same, inside the caller's transaction, which must have checked the permission.
+pub(crate) fn insert_document(
+    session: &Session<'_>,
+    input: &DocumentInput,
+    location: &LocationRef,
+) -> Result<Document> {
+    location.require_active()?;
+    let immediate = input.post_now && input.doc_type.needs_approval();
+    if immediate && !session.is_owner {
+        return Err(OpsError::Denied {
+            permission: "stock.adjust.approve".to_owned(),
+            message: "Someone else must approve your adjustment or count.".to_owned(),
+        });
+    }
+    let reason = optional_text(
+        input.reason.as_deref().unwrap_or_default(),
+        "reason",
+        "Reason",
+        240,
+    )?;
+    if input.doc_type == DocumentType::Adjustment && reason.is_empty() {
+        return Err(OpsError::invalid(
+            "reason",
+            "Give a reason for the adjustment.",
+        ));
+    }
+    let supplier = optional_text(
+        input.supplier_name.as_deref().unwrap_or_default(),
+        "supplierName",
+        "Supplier",
+        160,
+    )?;
+    let reference = optional_text(
+        input.reference.as_deref().unwrap_or_default(),
+        "reference",
+        "Reference",
+        80,
+    )?;
+    let lines = prepare_lines(session, input, location)?;
+
+    let kind = input.doc_type.as_str();
+    let status = if input.doc_type.needs_approval() && !immediate {
+        "pending"
+    } else {
+        "posted"
+    };
+    let number = next_number(
+        session,
+        "stock_document",
+        &format!("doc_type='{kind}'"),
+        input.doc_type.code(),
+    )?;
+    let id = new_id()?;
+    let decided = immediate.then_some((session.user_id.as_str(), session.now.as_str()));
+    session.connection().execute(
             "INSERT INTO stock_document(id,business_id,branch_id,location_id,device_id,doc_type,doc_number,status,
                  supplier_name,reference,reason,created_by,created_at,business_date,decided_by,decided_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
@@ -1201,8 +1233,8 @@ pub fn create_document(
                 status, supplier, reference, reason, session.user_id, session.now, session.today,
                 decided.map(|d| d.0), decided.map(|d| d.1)],
         )?;
-        for (index, line) in lines.iter().enumerate() {
-            session.connection().execute(
+    for (index, line) in lines.iter().enumerate() {
+        session.connection().execute(
                 "INSERT INTO stock_document_line(id,business_id,document_id,line_no,product_id,product_unit_id,
                      unit_name,factor_num,factor_den,entered_qty,qty_base,expected_base,counted_base,unit_cost_minor)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
@@ -1210,31 +1242,29 @@ pub fn create_document(
                     line.unit.product_unit_id, line.unit.unit_name, line.unit.factor_num, line.unit.factor_den,
                     line.entered, line.qty_base, line.expected, line.counted, line.unit_cost],
             )?;
-        }
-        if status == "posted" {
-            post_document(session, &id, &location, kind)?;
-        }
-        let document = load_document(session, &id)?.0;
-        let action = match (input.doc_type, status) {
-            (DocumentType::Opening, _) => "stock.opening_posted",
-            (DocumentType::Receipt, _) => "stock.receipt_posted",
-            (DocumentType::Adjustment, "pending") => "stock.adjustment_requested",
-            (DocumentType::Adjustment, _) => "stock.adjustment_posted",
-            (DocumentType::Count, "pending") => "stock.count_submitted",
-            (DocumentType::Count, _) => "stock.count_posted",
-        };
-        session.audit(
-            action,
-            "stock_document",
-            Some(&id),
-            Some(&location.branch_id),
-            Some(&reason),
-            None,
-            Some(document_json(&document)),
-        )?;
-        session.remember(request_id, input, &id)?;
-        Ok(document)
-    })
+    }
+    if status == "posted" {
+        post_document(session, &id, location, kind)?;
+    }
+    let document = load_document(session, &id)?.0;
+    let action = match (input.doc_type, status) {
+        (DocumentType::Opening, _) => "stock.opening_posted",
+        (DocumentType::Receipt, _) => "stock.receipt_posted",
+        (DocumentType::Adjustment, "pending") => "stock.adjustment_requested",
+        (DocumentType::Adjustment, _) => "stock.adjustment_posted",
+        (DocumentType::Count, "pending") => "stock.count_submitted",
+        (DocumentType::Count, _) => "stock.count_posted",
+    };
+    session.audit(
+        action,
+        "stock_document",
+        Some(&id),
+        Some(&location.branch_id),
+        Some(&reason),
+        None,
+        Some(document_json(&document)),
+    )?;
+    Ok(document)
 }
 
 pub fn approve_document(

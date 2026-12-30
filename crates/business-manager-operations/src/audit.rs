@@ -54,9 +54,10 @@ fn chain_hash(previous: Option<&[u8]>, input: &HashInput<'_>) -> Vec<u8> {
 /// Appends inside the caller's transaction, so the event and the change it
 /// describes commit or roll back together.
 pub fn append(connection: &Connection, entry: &Entry<'_>) -> rusqlite::Result<()> {
+    // The plus sign keeps SQLite on the newest rows instead of sorting them all.
     let previous: Option<Vec<u8>> = connection
         .query_row(
-            "SELECT hash FROM audit_log WHERE business_id=?1 ORDER BY rowid DESC LIMIT 1",
+            "SELECT hash FROM audit_log WHERE +business_id=?1 ORDER BY rowid DESC LIMIT 1",
             [entry.business_id],
             |row| row.get(0),
         )

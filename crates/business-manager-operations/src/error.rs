@@ -20,6 +20,8 @@ pub enum OpsError {
     InsufficientStock(String),
     /// The licence ended. Only downloading, backup, restore and a new licence work.
     LicenceEnded,
+    /// The licence asks this computer to reach the internet before work goes on.
+    NeedsInternet,
     /// The local database is not open.
     Unavailable,
     /// Details stay in Rust; the screen only learns that the operation failed.
@@ -54,6 +56,7 @@ impl OpsError {
             Self::Conflict(_) => "conflict",
             Self::InsufficientStock(_) => "insufficient_stock",
             Self::LicenceEnded => "licence_ended",
+            Self::NeedsInternet => "needs_internet",
             Self::Unavailable => "unavailable",
             Self::Storage(_) => "storage",
         }
@@ -70,6 +73,9 @@ impl fmt::Display for OpsError {
             Self::InsufficientStock(message) => f.write_str(message),
             Self::LicenceEnded => f.write_str(
                 "The licence has ended. The owner can still download all records and enter a new licence.",
+            ),
+            Self::NeedsInternet => f.write_str(
+                "This computer must connect to the internet. The program opens again as soon as it does.",
             ),
             Self::Unavailable => f.write_str("The local database is not available."),
             Self::Storage(_) => {

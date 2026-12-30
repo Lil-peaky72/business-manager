@@ -30,7 +30,7 @@ fn supplier_terms(session: &Session<'_>, id: &str) -> Result<Option<i64>> {
         .ok_or(OpsError::NotFound("supplier"))
 }
 
-fn require_branch(session: &Session<'_>, id: &str) -> Result<()> {
+pub(crate) fn require_branch(session: &Session<'_>, id: &str) -> Result<()> {
     let active: Option<bool> = session
         .connection()
         .query_row(
@@ -112,6 +112,8 @@ pub struct Invoice {
     pub currency: String,
     pub total: String,
     pub outstanding: String,
+    /// Owed from before the business used this program.
+    pub is_opening: bool,
     /// `unpaid`, `part_paid`, `paid` or `reversed`.
     pub payment_state: &'static str,
     pub business_date: String,
@@ -127,7 +129,8 @@ const INVOICE_SELECT: &str = "
   SELECT i.id,i.doc_number,i.supplier_id,s.name,i.branch_id,b.name,i.supplier_reference,i.invoice_date,i.due_date,i.note,
          i.currency,i.total_minor,k.outstanding_minor,i.business_date,COALESCE(c.display_name,'Unknown'),v.reason,w.display_name,
          EXISTS(SELECT 1 FROM supplier_invoice_line x JOIN supplier_return_line t ON t.business_id=x.business_id
-                AND t.receipt_line_id=x.receipt_line_id AND t.credit_minor>0 WHERE x.business_id=i.business_id AND x.invoice_id=i.id)
+                AND t.receipt_line_id=x.receipt_line_id AND t.credit_minor>0 WHERE x.business_id=i.business_id AND x.invoice_id=i.id),
+         i.is_opening
   FROM supplier_invoice i
   JOIN supplier s ON s.business_id=i.business_id AND s.id=i.supplier_id
   JOIN branch b ON b.business_id=i.business_id AND b.id=i.branch_id
@@ -160,6 +163,7 @@ fn invoice_row(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<Invoice
         note: row.get(9)?,
         total: format_money(total, &currency)?,
         outstanding: format_money(outstanding.unwrap_or(0), &currency)?,
+        is_opening: row.get(18)?,
         payment_state: match outstanding {
             None => "reversed",
             Some(0) => "paid",
@@ -413,7 +417,7 @@ pub fn record_invoice(
                  invoice_date,due_date,note,currency,total_minor,created_by,created_at,business_date)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             params![id, session.business_id, input.branch_id, session.device_id, input.supplier_id,
-                next_number(session, "supplier_invoice", "1=1", "BIL")?, reference, input.invoice_date, due_date, note,
+                next_number(session, "supplier_invoice", "is_opening=0", "BIL")?, reference, input.invoice_date, due_date, note,
                 session.currency, total, session.user_id, session.now, session.today],
         )?;
         for (index, line) in lines.iter().enumerate() {
@@ -436,6 +440,103 @@ pub fn record_invoice(
         )?;
         session.remember(request_id, input, &id)?;
         Ok(done)
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SupplierOpeningInput {
+    pub supplier_id: String,
+    pub branch_id: String,
+    pub amount: String,
+    /// Since when it is owed. Today or earlier.
+    pub owed_since: String,
+    pub due_date: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Writes an opening debt inside the caller's transaction, which must have
+/// checked the permission.
+pub(crate) fn insert_opening(
+    session: &Session<'_>,
+    input: &SupplierOpeningInput,
+) -> Result<String> {
+    require_branch(session, &input.branch_id)?;
+    supplier_terms(session, &input.supplier_id)?;
+    let amount = parse_money(&input.amount, &session.currency, "amount")?;
+    if amount == 0 {
+        return Err(OpsError::invalid(
+            "amount",
+            "The amount must be above zero.",
+        ));
+    }
+    let since = session.past_date("owedSince", &input.owed_since)?;
+    let due = input
+        .due_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    if let Some(due) = due {
+        session.check_date("dueDate", due)?;
+        if due < since.as_str() {
+            return Err(OpsError::invalid(
+                "dueDate",
+                "The due date is before the debt began.",
+            ));
+        }
+    }
+    let note = optional_text(
+        input.note.as_deref().unwrap_or_default(),
+        "note",
+        "Note",
+        240,
+    )?;
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO supplier_invoice(id,business_id,branch_id,device_id,supplier_id,doc_number,
+             invoice_date,due_date,note,currency,total_minor,created_by,created_at,business_date,is_opening)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?7,1)",
+        params![id, session.business_id, input.branch_id, session.device_id, input.supplier_id,
+            next_number(session, "supplier_invoice", "is_opening=1", "OWD")?, since, due, note,
+            session.currency, amount, session.user_id, session.now],
+    )?;
+    session.connection().execute(
+        "INSERT INTO supplier_invoice_line(id,business_id,invoice_id,line_no,description,amount_minor)
+         VALUES (?1,?2,?3,1,'Owed before using this program',?4)",
+        params![new_id()?, session.business_id, id, amount],
+    )?;
+    let done = load_invoice(session, &id)?;
+    session.audit(
+        "supplier.opening_recorded",
+        "supplier_invoice",
+        Some(&id),
+        Some(&input.branch_id),
+        Some(&note),
+        None,
+        Some(invoice_json(&done)),
+    )?;
+    Ok(id)
+}
+
+/// Records what the business already owed a supplier. It is paid like any other
+/// invoice, and no purchase report counts it as bought.
+pub fn record_supplier_opening(
+    db: &mut Database,
+    actor: &Actor,
+    request_id: &str,
+    input: &SupplierOpeningInput,
+) -> Result<Invoice> {
+    context::write(db, actor, "Record opening debt", |session| {
+        session.require("supplier_invoice.record", Scope::Branch(&input.branch_id))?;
+        let id = match session.replay(request_id, input)? {
+            Some(id) => id,
+            None => {
+                let id = insert_opening(session, input)?;
+                session.remember(request_id, input, &id)?;
+                id
+            }
+        };
+        load_invoice(session, &id)
     })
 }
 

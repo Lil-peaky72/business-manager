@@ -2,6 +2,7 @@
 //! All persistence behaviour lives in that crate.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bm_core::database::{
@@ -9,7 +10,9 @@ use bm_core::database::{
 };
 use business_manager_db::{Database, DatabaseError as EngineError};
 use business_manager_identity::{IdentityError, Store};
-use business_manager_licensing::{installed, TrustedKeys};
+use business_manager_licensing::installed::{self, Memory};
+use business_manager_licensing::TrustedKeys;
+use business_manager_operations::insight::{self, Health};
 use business_manager_operations::OpsError;
 use business_manager_recovery::{finish_pending, remove_leftovers, Prepared};
 use rusqlite::ErrorCode;
@@ -18,6 +21,8 @@ use crate::key::{self, KeyProtector};
 
 pub use business_manager_recovery::{DATABASE_FILE, KEY_FILE};
 pub const DEVICE_KEY_FILE: &str = "device.key";
+/// What this computer remembers about the licence, outside the records.
+pub const LICENCE_MEMORY_FILE: &str = "licence.memory";
 /// Copies made before this version changed the structure of the records.
 const UPGRADE_COPIES: &str = "before-upgrade";
 /// Public keys whose licences this build accepts. Empty until the vendor has
@@ -29,6 +34,10 @@ pub struct EncryptedDatabase {
     protector: Box<dyn KeyProtector>,
     database: Mutex<Option<Database>>,
     data_dir: OnceLock<PathBuf>,
+    /// The file was checked while opening, so the start need not do it twice.
+    just_checked: AtomicBool,
+    /// Held while a second connection reads, so the files are not swapped then.
+    beside: Mutex<()>,
     /// Public keys whose licences count.
     trusted: TrustedKeys,
 }
@@ -39,6 +48,8 @@ impl EncryptedDatabase {
             protector,
             database: Mutex::new(None),
             data_dir: OnceLock::new(),
+            just_checked: AtomicBool::new(false),
+            beside: Mutex::new(()),
             trusted: TrustedKeys::from_json(LICENCE_KEYS).unwrap_or_default(),
         }
     }
@@ -70,6 +81,35 @@ impl EncryptedDatabase {
         self.require_open_licence(database)
             .map_err(|_| crate::access_control::AccessError::LicenceEnded)?;
         operation(database)
+    }
+
+    /// Runs long reading on a second connection, so selling goes on meanwhile.
+    /// One at a time. The work may use this database as well, but not swap it.
+    pub fn beside<T>(
+        &self,
+        work: impl FnOnce(&Database) -> Result<T, OpsError>,
+    ) -> Result<T, OpsError> {
+        let _beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
+        let database = {
+            // Only while the first connection is open are the files in place.
+            let slot = self.lock();
+            if slot.is_none() {
+                return Err(OpsError::Unavailable);
+            }
+            let data_dir = self.data_dir()?;
+            let path = data_dir.join(DATABASE_FILE);
+            let key = key::load_or_create(&data_dir.join(KEY_FILE), &path, self.protector.as_ref())
+                .map_err(OpsError::Storage)?;
+            Database::open_beside(&path, &key)?
+        };
+        database.steady(|database| work(database))?
+    }
+
+    /// Checks all records now and keeps the outcome for the dashboard.
+    pub fn check_health(&self) -> Result<Health, OpsError> {
+        let health = self.beside(insight::check_health)?;
+        self.with_operations(|db| insight::save_health(db, &health))?;
+        Ok(health)
     }
 
     pub fn data_dir(&self) -> Result<&Path, OpsError> {
@@ -104,6 +144,7 @@ impl EncryptedDatabase {
             .data_dir
             .get()
             .ok_or_else(|| internal("the data folder is not known".to_owned()))?;
+        let _beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
         let mut slot = self.lock();
         *slot = None;
         prepared.commit().map_err(|e| internal(e.to_string()))?;
@@ -124,18 +165,64 @@ impl EncryptedDatabase {
             })?;
         let mut database = Database::open_keeping_copy(&path, &key, data_dir.join(UPGRADE_COPIES))
             .map_err(translate)?;
-        installed::note_today(&mut database, &self.trusted).map_err(|e| DatabaseError {
+        let internal = |e: OpsError| DatabaseError {
             code: DatabaseErrorCode::Internal,
             detail: e.to_string(),
-        })?;
+        };
+        let known = self.licence_memory(data_dir);
+        installed::recall(&mut database, &self.trusted, &known).map_err(internal)?;
+        installed::note_today(&mut database, &self.trusted).map_err(internal)?;
+        self.remember_licence(&database, data_dir);
         Ok(database)
     }
 
-    fn require_open_licence(&self, database: &Database) -> Result<(), OpsError> {
-        if installed::is_closed(database, &self.trusted)? {
-            return Err(OpsError::LicenceEnded);
+    fn licence_memory(&self, data_dir: &Path) -> Vec<Memory> {
+        std::fs::read(data_dir.join(LICENCE_MEMORY_FILE))
+            .ok()
+            .and_then(|protected| self.protector.unprotect(&protected).ok())
+            .and_then(|plain| serde_json::from_slice(&plain).ok())
+            .unwrap_or_default()
+    }
+
+    /// Never a reason to stop work: the records hold the licence as well.
+    fn remember_licence(&self, database: &Database, data_dir: &Path) {
+        let result = (|| -> Result<(), String> {
+            let Some(now) =
+                installed::memory(database, &self.trusted).map_err(|e| e.to_string())?
+            else {
+                return Ok(());
+            };
+            let mut all = self.licence_memory(data_dir);
+            if all.contains(&now) {
+                return Ok(());
+            }
+            all.retain(|m| m.business_id != now.business_id);
+            all.push(now);
+            let plain = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+            let protected = self.protector.protect(&plain)?;
+            key::write_durably(&data_dir.join(LICENCE_MEMORY_FILE), &protected)
+                .map_err(|e| e.to_string())
+        })();
+        if let Err(detail) = result {
+            log::warn!("the licence was not remembered: {detail}");
         }
-        Ok(())
+    }
+
+    /// Runs work that may change the licence, or notes the day, and remembers
+    /// the outcome outside the records.
+    pub fn with_licence<T>(
+        &self,
+        operation: impl FnOnce(&mut Database) -> Result<T, OpsError>,
+    ) -> Result<T, OpsError> {
+        let mut slot = self.lock();
+        let database = slot.as_mut().ok_or(OpsError::Unavailable)?;
+        let result = operation(database)?;
+        self.remember_licence(database, self.data_dir()?);
+        Ok(result)
+    }
+
+    fn require_open_licence(&self, database: &Database) -> Result<(), OpsError> {
+        installed::closed_by(database, &self.trusted)?.map_or(Ok(()), Err)
     }
 
     /// Runs everyday work: everything a business records and looks at. Closed
@@ -188,12 +275,21 @@ impl LocalDatabase for EncryptedDatabase {
         // Known even if opening fails, so a backup can still be restored.
         let _ = self.data_dir.set(context.data_dir.clone());
         *slot = Some(self.open(&context.data_dir)?);
+        self.just_checked.store(true, Ordering::Relaxed);
         remove_leftovers(&context.data_dir);
         Ok(())
     }
 
     fn verify(&self) -> Result<DatabaseInfo, DatabaseError> {
         let mut slot = self.lock();
+        if self.just_checked.swap(false, Ordering::Relaxed) {
+            if let Some(database) = slot.as_ref() {
+                let version = database.schema_version().map_err(translate)?;
+                return Ok(DatabaseInfo {
+                    schema_version: u32::try_from(version).unwrap_or(u32::MAX),
+                });
+            }
+        }
         let result = check(slot.as_ref());
         if result.is_err() {
             // A retry must reopen the file rather than reuse a suspect handle.

@@ -153,7 +153,7 @@ pub fn finish_recovery(
     let (link, epoch) = store.with(|db| {
         let epoch: i64 = context::read(db, actor, |session| {
             require_owner(session)?;
-            let failed: Vec<&str> =
+            let failed: Vec<String> =
                 integrity::record_checks(session.connection(), &session.business_id)?
                     .into_iter()
                     .filter(|check| !check.ok)

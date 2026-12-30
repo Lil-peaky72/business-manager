@@ -4,6 +4,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bm_core::actor::{Actor, ActorProvider};
 use business_manager_db::Database;
@@ -69,6 +70,17 @@ impl Shop {
             .unwrap()
     }
     /// Pretends that this computer has already seen a later day.
+    fn seen(&self) -> String {
+        self.db
+            .read(|c| {
+                c.query_row(
+                    "SELECT value FROM app_meta WHERE key='licence.latest_seen'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap()
+    }
     fn see(&mut self, day: &str) {
         self.db
             .transaction(|tx| {
@@ -106,6 +118,7 @@ fn terms(starts: &str, ends: Option<&str>) -> Terms {
         branches: Some(1),
         computers: Some(1),
         users: None,
+        online_every_days: None,
         message: String::new(),
     }
 }
@@ -343,6 +356,143 @@ fn a_clock_set_back_is_noticed_and_gains_nothing() {
     installed::note_today(&mut s.db, &trusted).unwrap();
     let now = s.status(&trusted);
     assert_eq!((now.state, now.clock_set_back), (State::Expired, true));
+}
+
+#[test]
+fn a_clock_that_stands_still_does_not_make_a_licence_last_for_ever() {
+    let mut d = desk();
+    let mut s = Shop::new(5);
+    let trusted = d.vault.trusted().unwrap();
+    let id = d
+        .vault
+        .approve(
+            &s.request(),
+            &terms("2020-01-01", Some("2098-06-30")),
+            &Contact::default(),
+        )
+        .unwrap()
+        .id;
+    s.paste(&trusted, &d.vault.licence_text(&id).unwrap())
+        .unwrap();
+    let hours = |n: u64| Duration::from_secs(n * 60 * 60);
+    installed::note_today(&mut s.db, &trusted).unwrap();
+    // From here on this computer's clock never passes the last paid day.
+    s.see("2098-06-30");
+    for _ in 0..3 {
+        installed::note_use(&mut s.db, &trusted, hours(8)).unwrap();
+    }
+    // A program can be open for a whole day on one date.
+    assert_eq!(s.status(&trusted).state, State::Valid);
+    installed::note_use(&mut s.db, &trusted, hours(1)).unwrap();
+    assert_eq!(s.status(&trusted).state, State::Expired);
+    assert!(installed::is_closed(&s.db, &trusted).unwrap());
+}
+
+#[test]
+fn a_clock_that_is_right_is_never_hurried() {
+    let d = desk();
+    let mut s = Shop::new(6);
+    let trusted = d.vault.trusted().unwrap();
+    installed::note_today(&mut s.db, &trusted).unwrap();
+    let today = s.seen();
+    // Open all of yesterday, and still open today.
+    s.see(&licensing::date(licensing::days(&today).unwrap() - 1));
+    installed::note_use(&mut s.db, &trusted, Duration::from_secs(1)).unwrap();
+    assert_eq!(s.seen(), today);
+    installed::note_use(&mut s.db, &trusted, Duration::from_secs(23 * 60 * 60)).unwrap();
+    assert_eq!(s.seen(), today);
+}
+
+#[test]
+fn a_customer_can_be_asked_to_go_online_so_that_a_pause_arrives() {
+    let mut d = desk();
+    let mut s = Shop::new(7);
+    let every = |days| Terms {
+        online_every_days: Some(days),
+        ..terms("2026-01-01", Some("2099-12-31"))
+    };
+    // Nobody is asked to fetch what is not there.
+    assert!(matches!(
+        d.vault.approve(&s.request(), &every(30), &Contact::default()),
+        Err(VendorError::Invalid { field, .. }) if field == "onlineEveryDays"
+    ));
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap().to_owned();
+    d.vault
+        .save_settings(&settings("folder", &path, "https://example.com/a", None))
+        .unwrap();
+    let trusted = d.vault.trusted().unwrap();
+    let id = d
+        .vault
+        .approve(&s.request(), &every(30), &Contact::default())
+        .unwrap()
+        .id;
+    s.paste(&trusted, &d.vault.licence_text(&id).unwrap())
+        .unwrap();
+    installed::note_today(&mut s.db, &trusted).unwrap();
+    let start = licensing::days(&s.seen()).unwrap();
+    let day = |n: i64| licensing::date(start + n);
+    let told = |s: &Shop| installed::notice(&s.db, &s.owner, &trusted).unwrap();
+
+    // Quiet at first, told during the last week, closed after the last day.
+    let now = s.status(&trusted);
+    assert_eq!(now.connect_by, Some(day(30)));
+    assert_eq!((now.state, told(&s).show), (State::Valid, false));
+    s.see(&day(22));
+    assert!(!told(&s).show);
+    s.see(&day(23));
+    let notice = told(&s);
+    assert_eq!((notice.show, notice.closed), (true, false));
+    assert_eq!(notice.connect_by, Some(day(30)));
+    assert_eq!(notice.connect_days_left, Some(7));
+    s.see(&day(30));
+    assert!(!installed::is_closed(&s.db, &trusted).unwrap());
+    s.see(&day(31));
+    assert!(matches!(
+        installed::closed_by(&s.db, &trusted).unwrap(),
+        Some(OpsError::NeedsInternet)
+    ));
+    let now = s.status(&trusted);
+    assert_eq!((now.state, now.closed), (State::NeedsInternet, true));
+    assert!(told(&s).needs_internet);
+
+    // The vendor's address answers with the licence that is already here.
+    let sealed = |d: &Desk| {
+        let (_, parcels) = d.vault.outgoing().unwrap();
+        parcels[0].content.clone()
+    };
+    let same = sealed(&d);
+    assert!(!installed::receive(&mut s.db, &trusted, same.as_bytes()).unwrap());
+    assert!(!installed::is_closed(&s.db, &trusted).unwrap());
+    assert_eq!(s.status(&trusted).connect_by, Some(day(61)));
+    // Something else at that address is not an answer.
+    s.see(&day(62));
+    assert!(installed::receive(&mut s.db, &trusted, b"<html>Welcome to the hotel</html>").is_err());
+    assert!(installed::is_closed(&s.db, &trusted).unwrap());
+
+    // Going online is also how a pause arrives, and it is told as a pause.
+    d.vault
+        .decide(&id, Decision::Pause, "Not paid", "Please call me.")
+        .unwrap();
+    let paused = sealed(&d);
+    assert!(installed::receive(&mut s.db, &trusted, paused.as_bytes()).unwrap());
+    assert!(matches!(
+        installed::closed_by(&s.db, &trusted).unwrap(),
+        Some(OpsError::LicenceEnded)
+    ));
+    assert_eq!(s.status(&trusted).connect_by, None);
+
+    // The developer cannot take the address away from under this customer.
+    assert!(matches!(
+        d.vault.save_settings(&settings("nowhere", "", "", None)),
+        Err(VendorError::Invalid { field, .. }) if field == "place"
+    ));
+    d.vault
+        .renew(&id, &terms("2026-01-01", Some("2099-12-31")), "")
+        .unwrap();
+    d.vault
+        .save_settings(&settings("nowhere", "", "", None))
+        .unwrap();
 }
 
 #[test]

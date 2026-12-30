@@ -31,13 +31,13 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-23 | Demo data | No demo or isolated labelled demo tenant | Sample data visibly labelled and isolated | Proposed |
 | D-24 | Pilot validation | Owner test, consenting pilot customer, structured interviews | Validate real wholesale workflows with consent | Open |
 | D-25 | Multiple PCs in one location without internet | Independent local databases, local-network host/server, or another coordination model; affects availability, stock visibility and recovery | Do not assume devices share data while disconnected; define the operating model before architecture | Open |
-| D-26 | Existing-business opening balances and migration | Manual entry, spreadsheet import, controlled opening events, or staged migration for customer debts, supplier debts, stock and cash | Preserve source, date, amount/quantity, approval and opening-event traceability; scope and import validation remain owner decisions | Open |
+| D-26 | Existing-business opening balances and migration | Manual entry, spreadsheet import, controlled opening events, or staged migration for customer debts, supplier debts, stock and cash | Preserve source, date, amount/quantity, approval and opening-event traceability; opening stock, cash, customer debts and supplier debts are entered by hand or imported from Excel, all rows or none. Approved by the owner on 2026-12-30 | Decided |
 | D-27 | Inventory costing method | Weighted average, FIFO or another reviewed method; affects stock value, cost of goods sold and gross margin | The customer chooses moving average or FIFO. Decided by the owner on 2026-12-30. Figures stay labelled as estimates | Decided |
 | D-28 | Cash below zero | Refuse, warn or allow when a cash account would go below zero | Refused for cash, allowed for bank and mobile money | Open |
 | D-29 | Who hosts and administers the central service | Vendor, customer or a hosting company; whoever administers its database could read customers' records | The customer hosts and controls it, including customer records; the vendor has no access. Decided by the owner on 2026-12-30 | Decided |
 | D-30 | Advance payments to suppliers | Allow money paid before an invoice, or refuse | Refused | Open |
 | D-31 | Staff accounts | Who adds staff and gives roles | The customer: the owner, or a role trusted with *Assign roles* for the whole business. Decided by the owner on 2026-12-30 | Decided |
-| D-32 | Trial before approval | Days a new business may work without a licence | Set in the Licence Manager before the app is built; it suggests 14 | Open |
+| D-32 | Trial before approval | Days a new business may work without a licence | 14 days. Decided by the owner on 2026-12-30 | Decided |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.

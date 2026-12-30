@@ -43,11 +43,11 @@ export function Download({ notify, bare = false }: { notify: (text: string) => v
     const folder = await chooseFolder();
     if (!folder) return;
     const done = await exportAllRecords(folder);
-    notify(`${done.files} files with ${done.rows.toLocaleString("en-GB")} rows saved in ${done.folder}. They are not encrypted, so keep them safe.`);
+    notify(`Saved in ${done.folder}. Open “All records” there in Excel. The files are not locked, so keep them safe.`);
   });
   const button = <button type="button" className={bare ? "button primary" : "button secondary"} disabled={busy} onClick={() => void save()}><FolderOpen size={16} aria-hidden="true" /> {busy ? "Saving…" : "Download my information"}</button>;
   if (bare) return <>{button}<FormError failure={failure} /></>;
-  return <div className="panel"><div className="panel-heading"><div><h3>Download all your information</h3><p>Every record as files that open in Excel. Useful for your accountant, or to keep your own copy.</p></div>{button}</div><FormError failure={failure} /></div>;
+  return <div className="panel"><div className="panel-heading"><div><h3>Download all your information</h3><p>One Excel file with a sheet for products, customers, sales, payments and the rest. A complete copy for another program is saved beside it.</p></div>{button}</div><FormError failure={failure} /></div>;
 }
 
 function Schedule({ status, onSaved }: { status: BackupStatus; onSaved: () => Promise<void> }) {

@@ -15,7 +15,7 @@ type Handler = (args: Record<string, unknown>) => unknown;
 let handlers: Record<string, Handler>;
 const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name === command).map(([, args]) => args as Record<string, unknown>);
 const owner = { userId: "u-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false };
-const quiet = { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null };
+const quiet = { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null, needsInternet: false, connectBy: null, connectDaysLeft: null };
 const me = { isOwner: true, any: [] as string[], businessWide: [] as string[], currency: "TZS", today: "2026-12-30", roles: [] as string[] };
 const allow = (codes: string[], isOwner = false) => ({ access: accessOf({ ...me, isOwner, any: codes, businessWide: codes }), notify: vi.fn(), go: vi.fn() });
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -106,7 +106,7 @@ describe("licence", () => {
     render(<Shell appVersion="1" />);
     const dialog = within(await screen.findByRole("dialog", { name: "Your licence ends in 14 days" }));
     fireEvent.click(dialog.getByRole("button", { name: /Download my information/ }));
-    expect(await dialog.findByText(/40 files with 1,234 rows/)).toBeTruthy();
+    expect(await dialog.findByText(/Open “All records” there in Excel/)).toBeTruthy();
     fireEvent.click(dialog.getByRole("button", { name: "Remind me tomorrow" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -120,7 +120,7 @@ describe("licence", () => {
   });
   it("closes everything but the way out when it has ended", async () => {
     handlers.licence_notice = () => ({ ...quiet, closed: true });
-    handlers.licence_status = () => ({ state: "suspended", licenceId: "BM-1", edition: "Standard", modules: [], limits: { branches: 1, computers: 1, users: null }, usage: { branches: 1, computers: 1, users: 1 }, overLimit: [], endsOn: "2027-01-01", closesOn: "2027-01-01", closed: true, daysLeft: null, clockSetBack: false, canImport: true, trial: false, message: "Please call me.", contact: "vendor@example.com", canFetch: true });
+    handlers.licence_status = () => ({ state: "suspended", licenceId: "BM-1", edition: "Standard", modules: [], limits: { branches: 1, computers: 1, users: null }, usage: { branches: 1, computers: 1, users: 1 }, overLimit: [], endsOn: "2027-01-01", closesOn: "2027-01-01", closed: true, daysLeft: null, clockSetBack: false, canImport: true, trial: false, message: "Please call me.", contact: "vendor@example.com", canFetch: true, connectBy: null });
     handlers.backup_status = () => ({ codeConfirmedAt: null, settings: null, sameDrive: null, overdue: false, backups: [] });
     render(<Shell appVersion="1" />);
     expect(await screen.findByRole("heading", { name: "The licence has ended" })).toBeTruthy();
@@ -128,6 +128,30 @@ describe("licence", () => {
     expect(await screen.findByRole("button", { name: /Download my information/ })).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(calls("my_permissions")).toHaveLength(0);
+  });
+  it("asks for the internet before it closes, and only when that comes first", async () => {
+    handlers.licence_notice = () => ({ ...ending, connectBy: "2027-01-04", connectDaysLeft: 5 });
+    render(<Shell appVersion="1" />);
+    const dialog = within(await screen.findByRole("dialog", { name: "Connect to the internet within 5 days" }));
+    expect(dialog.getByText(/by 4 Jan 2027/)).toBeTruthy();
+    cleanup();
+    handlers.licence_notice = () => ({ ...ending, daysLeft: 3, connectBy: "2027-01-04", connectDaysLeft: 5 });
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByRole("dialog", { name: "Your licence ends in 3 days" })).toBeTruthy();
+  });
+  it("opens again as soon as the computer was online", async () => {
+    let closed = true;
+    const status = { state: "needs_internet", licenceId: "BM-1", edition: "Standard", modules: [], limits: { branches: 1, computers: 1, users: null }, usage: { branches: 1, computers: 1, users: 1 }, overLimit: [], endsOn: "2027-12-31", closesOn: "2027-12-31", closed: true, daysLeft: 300, clockSetBack: false, canImport: true, trial: false, message: null, contact: null, canFetch: true, connectBy: "2027-01-04" };
+    handlers.licence_notice = () => ({ ...quiet, closed, needsInternet: closed });
+    handlers.licence_status = () => status;
+    handlers.backup_status = () => ({ codeConfirmedAt: null, settings: null, sameDrive: null, overdue: false, backups: [] });
+    handlers.fetch_licence = () => { closed = false; return { ...status, state: "valid", closed: false }; };
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByRole("heading", { name: "Connect this computer to the internet" })).toBeTruthy();
+    expect(screen.queryByText("The licence has ended")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Check for my licence" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Connect this computer to the internet" })).toBeNull());
+    expect(await screen.findByRole("navigation")).toBeTruthy();
   });
 });
 

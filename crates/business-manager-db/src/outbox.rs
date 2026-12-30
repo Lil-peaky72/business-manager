@@ -37,7 +37,7 @@ pub const SHARED_TABLES: [&str; 17] = [
 ];
 
 /// Facts written only by the computer of the branch they belong to.
-pub const BRANCH_TABLES: [&str; 35] = [
+pub const BRANCH_TABLES: [&str; 38] = [
     "stock_document",
     "stock_document_line",
     "stock_transfer",
@@ -52,6 +52,9 @@ pub const BRANCH_TABLES: [&str; 35] = [
     "payment_reversal",
     "customer_credit",
     "allocation",
+    "customer_opening",
+    "customer_opening_reversal",
+    "opening_allocation",
     "purchase_order",
     "purchase_order_line",
     "goods_receipt",

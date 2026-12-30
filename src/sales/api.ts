@@ -14,7 +14,7 @@ export type Quote = { currency: string; subtotal: string; discount: string; tota
 export type Payment = {
   id: string; number: string; direction: "in" | "out"; method: Method; reference: string; note: string; amount: string; currency: string;
   branchId: string; branchName: string; customerId: string | null; customerName: string | null; saleReturnId: string | null; businessDate: string; createdByName: string;
-  isReversed: boolean; reversalReason: string | null; reversedByName: string | null; allocations: { saleId: string; saleNumber: string; amount: string }[]; canReverse: boolean;
+  isReversed: boolean; reversalReason: string | null; reversedByName: string | null; allocations: { kind: "sale" | "opening"; saleId: string; saleNumber: string; amount: string }[]; canReverse: boolean;
 };
 export type SaleSummary = {
   id: string; number: string | null; status: "draft" | "posted" | "discarded"; version: number; branchId: string; branchName: string; locationId: string; locationName: string;
@@ -34,7 +34,10 @@ export type SaleFilter = { search?: string; status?: string; customerId?: string
 
 export type Customer = { id: string; name: string; phone: string; note: string; isActive: boolean; version: number; creditAllowed: boolean; creditLimit: string | null; owed: string; credit: string; balance: string };
 export type CustomerInput = { name: string; phone: string | null; note: string | null };
-export type StatementEntry = { kind: "sale" | "payment" | "payment_reversal" | "return" | "refund"; sourceId: string; number: string; businessDate: string; branchName: string; change: string; balance: string };
+export type StatementEntry = { kind: "opening" | "opening_reversal" | "sale" | "payment" | "payment_reversal" | "return" | "refund"; sourceId: string; number: string; businessDate: string; branchName: string; change: string; balance: string };
+/** What a customer owed before the business used this program. */
+export type Opening = { id: string; number: string; branchId: string; branchName: string; owedSince: string; amount: string; outstanding: string; note: string; createdByName: string; removedReason: string | null; canRemove: boolean };
+export type OpeningInput = { customerId: string; branchId: string; amount: string; owedSince: string; note: string | null };
 export type Statement = { customer: Customer; currency: string; dateFrom: string | null; dateTo: string | null; openingBalance: string; closingBalance: string; entries: StatementEntry[] };
 export type PaymentInput = { customerId: string; branchId: string; amount: string; tender: Tender; note: string | null; allocations: { saleId: string; amount: string }[] | null };
 export type ReturnInput = { saleId: string; reason: string; refund: Tender | null; lines: { saleLineId: string; quantity: string; inBaseUnits: boolean; disposition: "restock" | "damaged"; note: string | null }[] };
@@ -55,6 +58,10 @@ export const updateCustomer = (id: string, version: number, input: CustomerInput
 export const setCustomerActive = (id: string, version: number, active: boolean) => invoke<Customer>("set_customer_active", { id, version, active });
 export const configureCustomerCredit = (id: string, version: number, allowed: boolean, limit: string | null) => invoke<Customer>("configure_customer_credit", { id, version, allowed, limit });
 export const customerStatement = (id: string, dateFrom: string | null, dateTo: string | null) => invoke<Statement>("customer_statement", { id, dateFrom, dateTo });
+
+export const customerOpenings = (customerId: string) => invoke<Opening[]>("customer_openings", { customerId });
+export const recordCustomerOpening = (requestId: string, input: OpeningInput) => invoke<Opening>("record_customer_opening", { requestId, input });
+export const removeCustomerOpening = (id: string, reason: string) => invoke<Opening>("remove_customer_opening", { id, reason });
 
 export const recordPayment = (requestId: string, input: PaymentInput) => invoke<Payment>("record_payment", { requestId, input });
 export const reversePayment = (id: string, reason: string) => invoke<Payment>("reverse_payment", { id, reason });

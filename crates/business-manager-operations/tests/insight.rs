@@ -223,11 +223,11 @@ fn health_reports_what_is_really_wrong() {
         .checks
         .iter()
         .filter(|c| !c.ok)
-        .map(|c| c.code)
+        .map(|c| c.code.clone())
         .collect();
     assert_eq!(
         (health.percent.as_str(), failed),
-        ("85", vec!["stock_ledger"])
+        ("85", vec!["stock_ledger".to_owned()])
     );
     // Someone edits history behind the app's back.
     w.db.transaction(|tx| {
@@ -367,6 +367,7 @@ fn a_product_at_its_reorder_level_is_listed_until_enough_is_there() {
             base_unit_id: now.base_unit_id,
             qty_scale: now.qty_scale,
             reorder_level: level.map(str::to_owned),
+            barcode: None,
         };
         catalog::update_product(&mut w.db, &owner, &product, now.version, &input)
     };

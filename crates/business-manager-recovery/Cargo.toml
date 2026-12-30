@@ -12,6 +12,7 @@ business-manager-db = { path = "../business-manager-db" }
 business-manager-identity = { path = "../business-manager-identity" }
 business-manager-operations = { path = "../business-manager-operations" }
 business-manager-seal = { path = "../business-manager-seal" }
+business-manager-workbook = { path = "../business-manager-workbook" }
 hex = "0.4"
 rusqlite = { version = "0.44", default-features = false }
 serde = { version = "1", features = ["derive"] }

@@ -61,6 +61,10 @@ pub struct Terms {
     pub branches: Option<u32>,
     pub computers: Option<u32>,
     pub users: Option<u32>,
+    /// The customer's program must reach the internet at least this often, so
+    /// that a pause arrives. `None`: never asked for.
+    #[serde(default)]
+    pub online_every_days: Option<u32>,
     /// Shown to the customer.
     #[serde(default)]
     pub message: String,
@@ -307,7 +311,14 @@ fn apply(licence: &mut Licence, terms: &Terms) -> Result<()> {
         computers: terms.computers,
         users: terms.users,
     };
+    licence.online_every_days = terms.online_every_days;
     licence.message = plain("message", &terms.message, 300)?;
+    if terms
+        .online_every_days
+        .is_some_and(|n| !(1..=366).contains(&n))
+    {
+        return Err(invalid("onlineEveryDays", "Choose 1 to 366 days."));
+    }
     if terms.grace_days > 366 {
         return Err(invalid("graceDays", "Allow at most 366 days."));
     }
@@ -372,6 +383,7 @@ fn view(customer: &Customer) -> CustomerView {
             branches: licence.limits.branches,
             computers: licence.limits.computers,
             users: licence.limits.users,
+            online_every_days: licence.online_every_days,
             message: licence.message.clone(),
         },
         closes_on,
@@ -502,6 +514,7 @@ impl Vault {
         terms: &Terms,
         contact: &Contact,
     ) -> Result<CustomerView> {
+        self.reachable(terms)?;
         let request = parse(text)?;
         if self.current_for(&request.business_id).is_some() {
             return Err(refused(
@@ -529,6 +542,7 @@ impl Vault {
             starts_on: String::new(),
             ends_on: None,
             refresh_by: None,
+            online_every_days: None,
             grace_days: 0,
             message: String::new(),
         };
@@ -602,8 +616,20 @@ impl Vault {
         self.customer(id)
     }
 
+    /// A customer can only be asked to go online for something that is there.
+    fn reachable(&self, terms: &Terms) -> Result<()> {
+        if terms.online_every_days.is_some() && self.register.settings.place == Place::Nowhere {
+            return Err(invalid(
+                "onlineEveryDays",
+                "Set up online approvals under Settings first.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Renews, or changes what the customer may use.
     pub fn renew(&mut self, id: &str, terms: &Terms, reason: &str) -> Result<CustomerView> {
+        self.reachable(terms)?;
         let now = self.customer(id)?.terms.ends_on;
         let longer = now.is_some() && (terms.ends_on.is_none() || terms.ends_on > now);
         let action = if longer { "Renewed" } else { "Changed" };
@@ -743,6 +769,19 @@ impl Vault {
             return Err(invalid(
                 "trialDays",
                 "Choose 1 to 366 days, or leave it empty.",
+            ));
+        }
+        let asked = self
+            .register
+            .customers
+            .iter()
+            .map(Customer::licence)
+            .filter(|l| l.online_every_days.is_some() && l.standing != Standing::Revoked)
+            .count();
+        if place == Place::Nowhere && asked > 0 {
+            return Err(invalid(
+                "place",
+                "Some customers must go online regularly, and would be closed. Change that for them first, under Renew or change.",
             ));
         }
         let moved = publish::address(&place) != publish::address(&self.register.settings.place);

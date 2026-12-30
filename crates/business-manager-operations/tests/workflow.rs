@@ -48,6 +48,7 @@ fn twelve_step_workflow_persists_across_restart() {
             base_unit_id: piece.id.clone(),
             qty_scale: 0,
             reorder_level: None,
+            barcode: None,
         },
     )
     .unwrap();
@@ -62,6 +63,7 @@ fn twelve_step_workflow_persists_across_restart() {
             factor_den: 1,
             for_sale: true,
             for_purchase: true,
+            barcode: None,
         },
     )
     .unwrap();

@@ -2,25 +2,27 @@
 //! backup and restore before a copy is trusted.
 
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{audit, stock};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthCheck {
     /// `database_file`, `linked_records`, or one of [`record_checks`].
-    pub code: &'static str,
+    pub code: String,
     pub ok: bool,
 }
 
-/// What customers owe equals sales less returns and payments, plus refunds.
+/// What customers owe equals opening debts and sales, less returns and payments,
+/// plus refunds.
 const CUSTOMERS: &str = "
-  SELECT NOT EXISTS(SELECT 1 FROM sale_balance WHERE business_id=?1 AND outstanding_minor<0)
+  SELECT NOT EXISTS(SELECT 1 FROM customer_debt WHERE business_id=?1 AND outstanding_minor<0)
      AND NOT EXISTS(SELECT 1 FROM customer_credit_balance WHERE business_id=?1 AND available_minor<0)
-     AND COALESCE((SELECT sum(outstanding_minor) FROM sale_balance WHERE business_id=?1),0)
+     AND COALESCE((SELECT sum(outstanding_minor) FROM customer_debt WHERE business_id=?1),0)
         -COALESCE((SELECT sum(available_minor) FROM customer_credit_balance WHERE business_id=?1),0)
-       =COALESCE((SELECT sum(total_minor) FROM sale WHERE business_id=?1 AND status='posted'),0)
+       =COALESCE((SELECT sum(total_minor) FROM customer_debt WHERE business_id=?1 AND kind='opening'),0)
+        +COALESCE((SELECT sum(total_minor) FROM sale WHERE business_id=?1 AND status='posted'),0)
         -COALESCE((SELECT sum(total_minor) FROM sale_return WHERE business_id=?1),0)
         -COALESCE((SELECT sum(amount_minor) FROM payment p WHERE business_id=?1 AND direction='in'
             AND NOT EXISTS(SELECT 1 FROM payment_reversal v WHERE v.business_id=p.business_id AND v.payment_id=p.id)),0)
@@ -73,23 +75,23 @@ pub fn record_checks(
     let holds = |sql: &str| connection.query_row(sql, [business_id], |row| row.get::<_, bool>(0));
     Ok(vec![
         HealthCheck {
-            code: "stock_ledger",
+            code: "stock_ledger".into(),
             ok: stock::balance_mismatches(connection, business_id)? == 0,
         },
         HealthCheck {
-            code: "customer_balances",
+            code: "customer_balances".into(),
             ok: holds(CUSTOMERS)?,
         },
         HealthCheck {
-            code: "supplier_balances",
+            code: "supplier_balances".into(),
             ok: holds(SUPPLIERS)?,
         },
         HealthCheck {
-            code: "cash_ledger",
+            code: "cash_ledger".into(),
             ok: holds(CASH)?,
         },
         HealthCheck {
-            code: "audit_history",
+            code: "audit_history".into(),
             ok: audit::verify_chain(connection, business_id)?.is_none(),
         },
     ])

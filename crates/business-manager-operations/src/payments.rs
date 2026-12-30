@@ -51,6 +51,7 @@ pub struct Tender {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AllocationInput {
+    /// A posted sale or an opening debt.
     pub sale_id: String,
     pub amount: String,
 }
@@ -70,6 +71,8 @@ pub struct PaymentInput {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentAllocation {
+    /// `sale` or `opening`.
+    pub kind: String,
     pub sale_id: String,
     pub sale_number: String,
     pub amount: String,
@@ -103,12 +106,13 @@ pub struct Payment {
 
 // Building blocks shared with sales and returns ---------------------------------
 
-pub(crate) fn outstanding(session: &Session<'_>, sale_id: &str) -> Result<i64> {
+/// What a posted sale or an opening debt still owes.
+pub(crate) fn outstanding(session: &Session<'_>, debt_id: &str) -> Result<i64> {
     session
         .connection()
         .query_row(
-            "SELECT outstanding_minor FROM sale_balance WHERE business_id=?1 AND sale_id=?2",
-            params![session.business_id, sale_id],
+            "SELECT outstanding_minor FROM customer_debt WHERE business_id=?1 AND debt_id=?2",
+            params![session.business_id, debt_id],
             |row| row.get(0),
         )
         .optional()?
@@ -210,7 +214,18 @@ pub(crate) enum Source<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Target<'a> {
     Sale(&'a str),
+    Opening(&'a str),
     Refund(&'a str),
+}
+
+impl<'a> Target<'a> {
+    fn debt(kind: &str, id: &'a str) -> Self {
+        if kind == "opening" {
+            Self::Opening(id)
+        } else {
+            Self::Sale(id)
+        }
+    }
 }
 
 pub(crate) fn allocate(
@@ -226,6 +241,14 @@ pub(crate) fn allocate(
     let (sale, refund) = match to {
         Target::Sale(id) => (Some(id), None),
         Target::Refund(id) => (None, Some(id)),
+        Target::Opening(id) => {
+            session.connection().execute(
+                "INSERT INTO opening_allocation(id,business_id,payment_id,credit_id,opening_id,amount_minor,created_by,created_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![new_id()?, session.business_id, payment, credit, id, amount, session.user_id, session.now],
+            )?;
+            return Ok(());
+        }
     };
     session.connection().execute(
         "INSERT INTO allocation(id,business_id,payment_id,credit_id,sale_id,refund_payment_id,amount_minor,created_by,created_at)
@@ -347,16 +370,21 @@ pub(crate) fn load(session: &Session<'_>, id: &str) -> Result<Payment> {
         && payment.customer_id.is_some()
         && session.allows("payment.reverse", Scope::Branch(&payment.branch_id));
     let mut statement = session.connection().prepare(
-        "SELECT s.id,s.doc_number,a.amount_minor FROM allocation a
+        "SELECT 'opening',o.id,o.doc_number,a.amount_minor,a.rowid FROM opening_allocation a
+         JOIN customer_opening o ON o.business_id=a.business_id AND o.id=a.opening_id
+         WHERE a.business_id=?1 AND a.payment_id=?2
+         UNION ALL
+         SELECT 'sale',s.id,s.doc_number,a.amount_minor,a.rowid FROM allocation a
          JOIN sale s ON s.business_id=a.business_id AND s.id=a.sale_id
-         WHERE a.business_id=?1 AND a.payment_id=?2 ORDER BY a.rowid",
+         WHERE a.business_id=?1 AND a.payment_id=?2 ORDER BY 1,5",
     )?;
     let mut rows = statement.query(params![session.business_id, id])?;
     while let Some(row) = rows.next()? {
         payment.allocations.push(PaymentAllocation {
-            sale_id: row.get(0)?,
-            sale_number: row.get(1)?,
-            amount: format_money(row.get(2)?, &payment.currency)?,
+            kind: row.get(0)?,
+            sale_id: row.get(1)?,
+            sale_number: row.get(2)?,
+            amount: format_money(row.get(3)?, &payment.currency)?,
         });
     }
     Ok(payment)
@@ -404,16 +432,15 @@ pub fn record_payment(
             "Note",
             240,
         )?;
-        let owed: Vec<(String, String, i64)> = {
+        let owed: Vec<(String, String, i64, String)> = {
             let mut statement = session.connection().prepare(
-                "SELECT b.sale_id,s.doc_number,b.outstanding_minor FROM sale_balance b
-                 JOIN sale s ON s.business_id=b.business_id AND s.id=b.sale_id
-                 WHERE b.business_id=?1 AND b.customer_id=?2 AND b.branch_id=?3 AND b.outstanding_minor>0
-                 ORDER BY s.closed_at,s.doc_number",
+                "SELECT debt_id,doc_number,outstanding_minor,kind FROM customer_debt
+                 WHERE business_id=?1 AND customer_id=?2 AND branch_id=?3 AND outstanding_minor>0
+                 ORDER BY at,doc_number",
             )?;
             let rows = statement.query_map(
                 params![session.business_id, input.customer_id, input.branch_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )?;
             rows.collect::<rusqlite::Result<_>>()?
         };
@@ -432,7 +459,7 @@ pub fn record_payment(
             Some(chosen) if !chosen.is_empty() => {
                 let mut parts: Vec<(String, i64)> = Vec::with_capacity(chosen.len());
                 for part in chosen {
-                    let (sale_id, number, open) = owed
+                    let (sale_id, number, open, _) = owed
                         .iter()
                         .find(|o| o.0 == part.sale_id)
                         .ok_or(OpsError::NotFound("unpaid sale"))?;
@@ -466,7 +493,7 @@ pub fn record_payment(
             _ => {
                 let mut left = amount;
                 owed.iter()
-                    .map_while(|(id, _, open)| {
+                    .map_while(|(id, _, open, _)| {
                         let part = left.min(*open);
                         left -= part;
                         (part > 0).then(|| (id.clone(), part))
@@ -487,7 +514,16 @@ pub fn record_payment(
             },
         )?;
         for (sale_id, part) in &parts {
-            allocate(session, Source::Payment(&id), Target::Sale(sale_id), *part)?;
+            let kind = owed
+                .iter()
+                .find(|o| o.0 == *sale_id)
+                .map_or("sale", |o| o.3.as_str());
+            allocate(
+                session,
+                Source::Payment(&id),
+                Target::debt(kind, sale_id),
+                *part,
+            )?;
         }
         let payment = load(session, &id)?;
         session.audit(
@@ -548,11 +584,12 @@ pub fn reverse_payment(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApplyCreditInput {
+    /// A posted sale or an opening debt.
     pub sale_id: String,
     pub amount: String,
 }
 
-/// Settles part or all of a sale with credit the customer holds at that branch.
+/// Settles part or all of a sale or an opening debt with credit the customer holds at that branch.
 /// Returns what the sale still owes.
 pub fn apply_credit(
     db: &mut Database,
@@ -561,12 +598,12 @@ pub fn apply_credit(
     input: &ApplyCreditInput,
 ) -> Result<String> {
     context::write(db, actor, "Use customer credit", |session| {
-        let (branch_id, customer_id, number): (String, Option<String>, String) = session
+        let (branch_id, customer_id, number, kind): (String, Option<String>, String, String) = session
             .connection()
             .query_row(
-                "SELECT branch_id,customer_id,doc_number FROM sale WHERE business_id=?1 AND id=?2 AND status='posted'",
+                "SELECT branch_id,customer_id,doc_number,kind FROM customer_debt WHERE business_id=?1 AND debt_id=?2",
                 params![session.business_id, input.sale_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?
             .ok_or(OpsError::NotFound("sale"))?;
@@ -590,13 +627,13 @@ pub fn apply_credit(
                 session,
                 &customer_id,
                 &branch_id,
-                Target::Sale(&input.sale_id),
+                Target::debt(&kind, &input.sale_id),
                 amount,
             )?;
             session.audit(
                 "payment.credit_applied",
-                "sale",
-                Some(&input.sale_id),
+                if kind == "opening" { "customer" } else { "sale" },
+                Some(if kind == "opening" { &customer_id } else { &input.sale_id }),
                 Some(&branch_id),
                 None,
                 None,

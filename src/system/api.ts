@@ -14,11 +14,11 @@ export const setCostingMethod = (method: CostingMethod) => invoke<BusinessDetail
 export const chooseFolder = () => invoke<string | null>("choose_folder");
 export const chooseBackupFile = () => invoke<string | null>("choose_backup_file");
 
-export type LicenceNotice = { closed: boolean; closesOn: string | null; daysLeft: number | null; show: boolean; trial: boolean; message: string | null; contact: string | null };
+export type LicenceNotice = { closed: boolean; closesOn: string | null; daysLeft: number | null; show: boolean; trial: boolean; message: string | null; contact: string | null; /** Closed only until this computer reaches the internet once. */ needsInternet: boolean; /** Set in the last days before that. */ connectBy: string | null; connectDaysLeft: number | null };
 export type LicenceStatus = {
-  state: "none" | "valid" | "refresh_due" | "grace" | "expired" | "not_started" | "suspended" | "revoked" | "other_computer"; licenceId: string | null; edition: string | null; modules: string[];
+  state: "none" | "valid" | "refresh_due" | "grace" | "expired" | "not_started" | "suspended" | "revoked" | "other_computer" | "needs_internet"; licenceId: string | null; edition: string | null; modules: string[];
   limits: { branches: number | null; computers: number | null; users: number | null } | null; usage: { branches: number; computers: number; users: number }; overLimit: string[];
-  endsOn: string | null; closesOn: string | null; closed: boolean; daysLeft: number | null; clockSetBack: boolean; canImport: boolean; trial: boolean; message: string | null; contact: string | null; canFetch: boolean;
+  endsOn: string | null; closesOn: string | null; closed: boolean; daysLeft: number | null; clockSetBack: boolean; canImport: boolean; trial: boolean; message: string | null; contact: string | null; canFetch: boolean; connectBy: string | null;
 };
 export const licenceNotice = () => invoke<LicenceNotice>("licence_notice");
 export const licenceNoticeSeen = () => invoke<void>("licence_notice_seen");

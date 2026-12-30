@@ -277,6 +277,16 @@ impl<'c> Session<'c> {
         }
     }
 
+    /// A real date that is not in the future.
+    pub(crate) fn past_date(&self, field: &'static str, date: &str) -> Result<String> {
+        let date = date.trim();
+        self.check_date(field, date)?;
+        if date > self.today.as_str() {
+            return Err(OpsError::invalid(field, "Choose today or an earlier date."));
+        }
+        Ok(date.to_owned())
+    }
+
     /// Checks that both ends of a period are real dates in order.
     pub(crate) fn period(&self, from: &str, to: &str) -> Result<()> {
         self.check_date("dateFrom", from)?;

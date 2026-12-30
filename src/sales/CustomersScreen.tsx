@@ -3,19 +3,21 @@ import { PrintButton } from "../print";
 import type { ScreenProps } from "../access";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, longDate, Status, optionalOf, textOf, useLoad, useSubmit, type Ask } from "../ui";
 import { listBranches, newRequestId, type Branch } from "../operations/api";
-import { configureCustomerCredit, createCustomer, customerStatement, listCustomers, recordPayment, refundCustomerCredit, setCustomerActive, updateCustomer, type Customer, type StatementEntry } from "./api";
-import { TenderFields, cashTender, isRepeated, tenderOf } from "./shared";
+import { ImportPanel } from "../importing/ImportPanel";
+import { configureCustomerCredit, createCustomer, customerOpenings, customerStatement, listCustomers, recordCustomerOpening, recordPayment, refundCustomerCredit, removeCustomerOpening, setCustomerActive, updateCustomer, type Customer, type StatementEntry } from "./api";
+import { OpeningForm, TenderFields, cashTender, isRepeated, tenderOf } from "./shared";
 
 export function CustomersScreen({ id, ...props }: ScreenProps & { id?: string | undefined }) {
   const { access, notify } = props;
   const [openId, setOpenId] = useState<string | null>(id ?? null);
   const [filter, setFilter] = useState({ search: "", status: "active", owingOnly: false });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"one" | "list" | null>(null);
   const customers = useLoad(() => listCustomers({ ...filter, limit: 200 }), [filter]);
   if (openId) return <CustomerDetails key={openId} {...props} id={openId} onBack={() => { setOpenId(null); void customers.reload(); }} />;
   return <section className="page-stack">
-    <PageIntro title="Customers" subtitle="Who buys from you, what they owe and the credit they hold." action={access.can("customer.create") && <button className="button primary" onClick={() => setAdding(true)}>＋ Add customer</button>} />
-    {adding && <CustomerForm customer={null} onClose={() => setAdding(false)} onSaved={(saved) => { setAdding(false); notify(`${saved.name} added.`); setOpenId(saved.id); }} />}
+    <PageIntro title="Customers" subtitle="Who buys from you, what they owe and the credit they hold." action={access.can("customer.create") && <div className="toolbar-actions"><button className="button secondary" onClick={() => setAdding("list")}>Import from Excel</button><button className="button primary" onClick={() => setAdding("one")}>＋ Add customer</button></div>} />
+    {adding === "list" && <ImportPanel kind="customers" onClose={() => setAdding(null)} onDone={(text) => { setAdding(null); notify(text); void customers.reload(); }} />}
+    {adding === "one" && <CustomerForm customer={null} onClose={() => setAdding(null)} onSaved={(saved) => { setAdding(null); notify(`${saved.name} added.`); setOpenId(saved.id); }} />}
     <div className="panel">
       <div className="filter-row"><input className="search-input" type="search" aria-label="Search customers" placeholder="Name or phone…" value={filter.search} onChange={(event) => setFilter({ ...filter, search: event.target.value })} />
         <select className="search-input" aria-label="Status filter" value={filter.status} onChange={(event) => setFilter({ ...filter, status: event.target.value })}><option value="active">Active</option><option value="inactive">Inactive</option><option value="all">All</option></select>
@@ -46,15 +48,16 @@ function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | nul
   </form></FormPanel>;
 }
 
-const kinds: Record<StatementEntry["kind"], string> = { sale: "Sale", payment: "Payment", payment_reversal: "Payment reversed", return: "Return", refund: "Refund" };
+const kinds: Record<StatementEntry["kind"], string> = { opening: "Opening debt", opening_reversal: "Opening debt removed", sale: "Sale", payment: "Payment", payment_reversal: "Payment reversed", return: "Return", refund: "Refund" };
 
 function CustomerDetails({ id, access, notify, go, onBack }: ScreenProps & { id: string; onBack: () => void }) {
   const [dates, setDates] = useState({ from: "", to: "" });
   const statement = useLoad(() => customerStatement(id, dates.from || null, dates.to || null), [id, dates]);
-  const branches = useLoad(async () => (access.can("payment.receive") || access.can("refund.issue") ? listBranches().catch(() => []) : []), []);
-  const [form, setForm] = useState<"edit" | "credit" | "pay" | "refund" | null>(null);
+  const branches = useLoad(async () => (access.can("payment.receive") || access.can("refund.issue") || access.canEverywhere("customer.credit.configure") ? listBranches().catch(() => []) : []), []);
+  const openings = useLoad(() => customerOpenings(id), [id]);
+  const [form, setForm] = useState<"edit" | "credit" | "pay" | "refund" | "opening" | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
-  const done = async (text: string) => { setForm(null); await statement.reload(); notify(text); };
+  const done = async (text: string) => { setForm(null); await Promise.all([statement.reload(), openings.reload()]); notify(text); };
   const close = () => setForm(null);
 
   return <section className="page-stack">
@@ -67,6 +70,7 @@ function CustomerDetails({ id, access, notify, go, onBack }: ScreenProps & { id:
           {access.can("payment.receive") && customer.owed !== "0" && places.length > 0 && <button className="button primary" onClick={() => setForm("pay")}>Receive payment</button>}
           {access.can("refund.issue") && customer.credit !== "0" && places.length > 0 && <button className="button secondary" onClick={() => setForm("refund")}>Refund credit</button>}
           {access.canEverywhere("customer.credit.configure") && <button className="button secondary" onClick={() => setForm("credit")}>Credit terms</button>}
+          {access.canEverywhere("customer.credit.configure") && places.length > 0 && <button className="button secondary" onClick={() => setForm("opening")}>Add opening debt</button>}
           {access.canEverywhere("customer.update") && <><button className="button secondary" onClick={() => setForm("edit")}>Edit</button><button className="button secondary" onClick={() => setAsk({
             title: `${customer.isActive ? "Deactivate" : "Activate"} ${customer.name}?`, text: customer.isActive ? "They can no longer buy, but can still pay what they owe." : "They can buy again.", confirm: customer.isActive ? "Deactivate" : "Activate", reason: "none",
             run: async () => { await setCustomerActive(customer.id, customer.version, !customer.isActive); await done(customer.isActive ? "Customer deactivated." : "Customer activated."); },
@@ -74,12 +78,14 @@ function CustomerDetails({ id, access, notify, go, onBack }: ScreenProps & { id:
         </div>} />
         {form === "edit" && <CustomerForm customer={customer} onClose={close} onSaved={() => void done("Customer updated.")} />}
         {form === "credit" && <CreditForm customer={customer} currency={page.currency} onClose={close} onDone={done} />}
+        {form === "opening" && <OpeningForm today={access.me.today} currency={page.currency} branches={places} text={`What ${customer.name} already owed before you used this program. It is not counted as a sale.`} onClose={close} save={async (requestId, input) => { const made = await recordCustomerOpening(requestId, { customerId: customer.id, ...input }); await done(`${made.number} recorded.`); }} />}
         {(form === "pay" || form === "refund") && <MoneyForm key={form} kind={form} customer={customer} currency={page.currency} branches={places} onClose={close} onDone={done} />}
         <div className="panel"><dl className="detail-list money-list">
           <div><dt>Owes</dt><dd>{page.currency} {customer.owed}</dd></div><div><dt>Has credit</dt><dd>{page.currency} {customer.credit}</dd></div><div><dt>Balance</dt><dd>{page.currency} {customer.balance}</dd></div>
           <div><dt>Buys on credit</dt><dd>{customer.creditAllowed ? customer.creditLimit ? `Up to ${customer.creditLimit}` : "Yes, no limit" : "No"}</dd></div><div><dt>Status</dt><dd><Status value={customer.isActive ? "active" : "inactive"} /></dd></div>
           {customer.note && <div className="detail-wide"><dt>Note</dt><dd>{customer.note}</dd></div>}
         </dl></div>
+        {(openings.data?.length ?? 0) > 0 && <div className="panel"><div className="panel-heading"><div><h3>Opening debts</h3><p>Owed from before you used this program</p></div></div><div className="table-wrap"><table><thead><tr><th>Number</th><th>Owed since</th><th>Branch</th><th className="number">Amount</th><th className="number">Still owed</th><th /></tr></thead><tbody>{openings.data?.map((row) => <tr key={row.id}><td><strong>{row.number}</strong><small>{row.removedReason ? `Removed: ${row.removedReason}` : row.note}</small></td><td>{longDate(row.owedSince)}</td><td>{row.branchName}</td><td className="number">{row.amount}</td><td className="number"><strong>{row.outstanding}</strong></td><td className="row-actions">{row.canRemove && <button className="table-action" onClick={() => setAsk({ title: `Remove ${row.number}?`, text: "Only for a debt entered by mistake. They no longer owe it, and both entries stay in the statement.", confirm: "Remove debt", reason: "required", run: async (reason) => { await removeCustomerOpening(row.id, reason); await done(`${row.number} removed.`); } })}>Remove</button>}</td></tr>)}</tbody></table></div></div>}
         <div className="panel"><div className="table-toolbar"><div><h3>Statement</h3><p>A plus raises what they owe; a minus lowers it</p></div><div className="toolbar-actions"><PrintButton title={`Statement ${customer.name}`} /><input className="search-input" type="date" aria-label="From date" value={dates.from} onChange={(event) => setDates({ ...dates, from: event.target.value })} /><input className="search-input" type="date" aria-label="To date" value={dates.to} onChange={(event) => setDates({ ...dates, to: event.target.value })} /></div></div>
           {page.entries.length ? <div className="table-wrap"><table><thead><tr><th>Date</th><th>Entry</th><th>Number</th><th>Branch</th><th className="number">Change</th><th className="number">Balance</th></tr></thead><tbody>
             {dates.from && <tr><td colSpan={5}>Balance before {longDate(dates.from)}</td><td className="number">{page.openingBalance}</td></tr>}
@@ -127,7 +133,7 @@ function MoneyForm({ kind, customer, currency, branches, onClose, onDone }: Form
       await onDone(`${payment.number} recorded.`);
     });
   }
-  return <FormPanel title={paying ? "Receive payment" : "Refund credit"} text={paying ? `${customer.name} owes ${currency} ${customer.owed}. The oldest sales are settled first.` : `${customer.name} holds ${currency} ${customer.credit} of credit.`} onClose={onClose}><form className="employee-form" onSubmit={save}>
+  return <FormPanel title={paying ? "Receive payment" : "Refund credit"} text={paying ? `${customer.name} owes ${currency} ${customer.owed}. The oldest debts are settled first.` : `${customer.name} holds ${currency} ${customer.credit} of credit.`} onClose={onClose}><form className="employee-form" onSubmit={save}>
     {branches.length > 1 && <Field label="Branch"><select value={branchId} onChange={(event) => setBranchId(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
     <Field label={`Amount (${currency})`} error={errorFor("amount")}><input inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} /></Field>
     <TenderFields value={tender} onChange={setTender} askRepeated={isRepeated(failure)} error={errorFor("reference")} />

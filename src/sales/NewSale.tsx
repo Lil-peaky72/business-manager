@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ScanBarcode } from "lucide-react";
 import type { ScreenProps } from "../access";
 import { Empty, Field, FormError, Loaded, PageIntro, messageOf, useLoad, useSubmit } from "../ui";
 import { listLocations, newRequestId, productOptions, type Location, type ProductOption } from "../operations/api";
@@ -56,6 +57,15 @@ function Cart({ access, draft, startCustomer, locations, products, onSaved }: Sc
 
   const change = (key: number, patch: Partial<Line>) => setLines((old) => old.map((line) => (line.key === key ? { ...line, ...patch } : line)));
   const add = () => setLines((old) => [...old, blank(Math.max(-1, ...old.map((line) => line.key)) + 1)]);
+  /** Counts one more of the scanned pack, on its own line or on a new one. */
+  function scan(product: ProductOption, unitId: string) {
+    setLines((old) => {
+      const same = old.find((line) => line.unitId === unitId && /^\d*$/.test(line.quantity.trim()));
+      if (same) return old.map((line) => (line === same ? { ...line, quantity: String(BigInt(line.quantity.trim() || "0") + 1n) } : line));
+      const fresh = { ...blank(Math.max(-1, ...old.map((line) => line.key)) + 1), product, unitId, quantity: "1" };
+      return [...old.filter((line) => line.product || line.quantity.trim()), fresh];
+    });
+  }
   function chooseCustomer(next: Customer | null) {
     setCustomer(next);
     setChoice((old) => ({ ...old, useCredit: "", mode: next ? old.mode : "full" }));
@@ -77,6 +87,7 @@ function Cart({ access, draft, startCustomer, locations, products, onSaved }: Sc
         <Field label="Sell from"><select value={locationId} onChange={(event) => setLocationId(event.target.value)}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.branchName}</option>)}</select></Field>
         {access.can("customer.view") && <Field label="Customer"><CustomerPicker value={customer} onChange={chooseCustomer} /></Field>}
       </div>
+      <ScanBox products={products} onFound={scan} />
       <div className="line-editor">{lines.map((line, index) => {
         const units = line.product ? selling(line.product) : [];
         const priced = quote.quote?.lines.find((row) => row.productUnitId === line.unitId);
@@ -107,6 +118,27 @@ function Cart({ access, draft, startCustomer, locations, products, onSaved }: Sc
       </div>
     </aside>
   </div>;
+}
+
+/** Takes what a barcode scanner types: the code, then Enter. */
+function ScanBox({ products, onFound }: { products: ProductOption[]; onFound: (product: ProductOption, unitId: string) => void }) {
+  const [code, setCode] = useState("");
+  const [said, setSaid] = useState<{ good: boolean; text: string } | null>(null);
+  function look() {
+    const typed = code.trim().toLowerCase();
+    if (!typed) return;
+    setCode("");
+    for (const product of products) {
+      const unit = product.units.find((row) => row.barcode?.toLowerCase() === typed) ?? (product.sku.toLowerCase() === typed ? selling(product)[0] : undefined);
+      if (!unit) continue;
+      if (!unit.forSale) { setSaid({ good: false, text: `${product.name} is not sold by the ${unit.unitName}.` }); return; }
+      onFound(product, unit.id);
+      setSaid({ good: true, text: `${product.name}, 1 ${unit.unitName} added.` });
+      return;
+    }
+    setSaid({ good: false, text: `No product has the code ${code.trim()}. Add it to the product first.` });
+  }
+  return <div className="scan-box"><ScanBarcode size={22} aria-hidden="true" /><input aria-label="Scan barcode" placeholder="Scan a barcode, or type a code and press Enter" value={code} autoFocus autoComplete="off" onChange={(event) => setCode(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); look(); } }} />{said && <span className={said.good ? "good" : "bad"} role={said.good ? "status" : "alert"}>{said.text}</span>}</div>;
 }
 
 /** Asks the backend for prices shortly after typing stops, keeping only the latest answer. */

@@ -1,5 +1,7 @@
 //! Categories, units, products and the units each product is handled in.
 
+use std::collections::HashMap;
+
 use bm_core::actor::Actor;
 use business_manager_db::Database;
 use rusqlite::{OptionalExtension, params};
@@ -79,6 +81,8 @@ pub struct ProductUnit {
     pub for_sale: bool,
     pub for_purchase: bool,
     pub is_base: bool,
+    /// What a scanner reads from this pack.
+    pub barcode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -119,6 +123,9 @@ pub struct ProductInput {
     pub base_unit_id: String,
     pub qty_scale: u32,
     pub reorder_level: Option<String>,
+    /// For the base unit of a new product. Change it later with its unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barcode: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -129,6 +136,8 @@ pub struct ProductUnitInput {
     pub factor_den: i64,
     pub for_sale: bool,
     pub for_purchase: bool,
+    #[serde(default)]
+    pub barcode: Option<String>,
 }
 
 // Categories -----------------------------------------------------------------
@@ -248,31 +257,36 @@ pub fn create_category(
     input: &CategoryInput,
 ) -> Result<Category> {
     context::write(db, actor, "Create category", |session| {
-        session.require("category.manage", Scope::Business)?;
-        let name = text(&input.name, "name", "Category name", 80)?;
-        let parent = input.parent_id.as_deref().filter(|p| !p.is_empty());
-        if let Some(parent) = parent {
-            check_parent(&category_tree(session)?, parent, None)?;
-        }
-        check_category_name(session, &name, parent, None)?;
-        let id = new_id()?;
-        session.connection().execute(
-            "INSERT INTO category(id,business_id,name,parent_id,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?5)",
-            params![id, session.business_id, name, parent, session.now],
-        )?;
-        let created = category(session, &id)?;
-        session.audit(
-            "category.created",
-            "category",
-            Some(&id),
-            None,
-            None,
-            None,
-            Some(json!({"name": created.name, "path": created.path})),
-        )?;
-        Ok(created)
+        insert_category(session, input)
     })
+}
+
+/// The same, inside the caller's transaction.
+pub(crate) fn insert_category(session: &Session<'_>, input: &CategoryInput) -> Result<Category> {
+    session.require("category.manage", Scope::Business)?;
+    let name = text(&input.name, "name", "Category name", 80)?;
+    let parent = input.parent_id.as_deref().filter(|p| !p.is_empty());
+    if let Some(parent) = parent {
+        check_parent(&category_tree(session)?, parent, None)?;
+    }
+    check_category_name(session, &name, parent, None)?;
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO category(id,business_id,name,parent_id,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?5)",
+        params![id, session.business_id, name, parent, session.now],
+    )?;
+    let created = category(session, &id)?;
+    session.audit(
+        "category.created",
+        "category",
+        Some(&id),
+        None,
+        None,
+        None,
+        Some(json!({"name": created.name, "path": created.path})),
+    )?;
+    Ok(created)
 }
 
 pub fn update_category(
@@ -444,26 +458,31 @@ pub fn list_units(db: &Database, actor: &Actor) -> Result<Vec<Unit>> {
 
 pub fn create_unit(db: &mut Database, actor: &Actor, input: &UnitInput) -> Result<Unit> {
     context::write(db, actor, "Create unit", |session| {
-        session.require("product.update", Scope::Business)?;
-        let name = text(&input.name, "name", "Unit name", 40)?;
-        let symbol = text(&input.symbol, "symbol", "Symbol", 12)?;
-        check_unit_name(session, &name, None)?;
-        let id = new_id()?;
-        session.connection().execute(
-            "INSERT INTO unit(id,business_id,name,symbol,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?5)",
-            params![id, session.business_id, name, symbol, session.now],
-        )?;
-        session.audit(
-            "unit.created",
-            "unit",
-            Some(&id),
-            None,
-            None,
-            None,
-            Some(json!({"name": name, "symbol": symbol})),
-        )?;
-        unit(session, &id)
+        insert_unit(session, input)
     })
+}
+
+/// The same, inside the caller's transaction.
+pub(crate) fn insert_unit(session: &Session<'_>, input: &UnitInput) -> Result<Unit> {
+    session.require("product.update", Scope::Business)?;
+    let name = text(&input.name, "name", "Unit name", 40)?;
+    let symbol = text(&input.symbol, "symbol", "Symbol", 12)?;
+    check_unit_name(session, &name, None)?;
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO unit(id,business_id,name,symbol,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?5)",
+        params![id, session.business_id, name, symbol, session.now],
+    )?;
+    session.audit(
+        "unit.created",
+        "unit",
+        Some(&id),
+        None,
+        None,
+        None,
+        Some(json!({"name": name, "symbol": symbol})),
+    )?;
+    unit(session, &id)
 }
 
 /// Renames a unit. Posted records keep the name they were written with.
@@ -556,24 +575,39 @@ fn base_is_locked(session: &Session<'_>, product_id: &str) -> Result<bool> {
 }
 
 fn units_of(session: &Session<'_>, product_id: &str) -> Result<Vec<ProductUnit>> {
+    Ok(units_where(session, Some(product_id))?
+        .into_iter()
+        .map(|(_, unit)| unit)
+        .collect())
+}
+
+/// The usable units of one product, or of all of them, with the product's id.
+fn units_where(
+    session: &Session<'_>,
+    product_id: Option<&str>,
+) -> Result<Vec<(String, ProductUnit)>> {
     let mut statement = session.connection().prepare(
-        "SELECT x.id,x.unit_id,u.name,u.symbol,x.factor_num,x.factor_den,x.for_sale,x.for_purchase,x.is_base
+        "SELECT x.id,x.unit_id,u.name,u.symbol,x.factor_num,x.factor_den,x.for_sale,x.for_purchase,x.is_base,x.barcode,x.product_id
          FROM product_unit x JOIN unit u ON u.business_id=x.business_id AND u.id=x.unit_id
-         WHERE x.business_id=?1 AND x.product_id=?2 AND x.is_active=1
+         WHERE x.business_id=?1 AND (?2 IS NULL OR x.product_id=?2) AND x.is_active=1
          ORDER BY x.is_base DESC, x.factor_num/x.factor_den, lower(u.name)",
     )?;
     let rows = statement.query_map(params![session.business_id, product_id], |row| {
-        Ok(ProductUnit {
-            id: row.get(0)?,
-            unit_id: row.get(1)?,
-            unit_name: row.get(2)?,
-            symbol: row.get(3)?,
-            factor_num: row.get(4)?,
-            factor_den: row.get(5)?,
-            for_sale: row.get(6)?,
-            for_purchase: row.get(7)?,
-            is_base: row.get(8)?,
-        })
+        Ok((
+            row.get(10)?,
+            ProductUnit {
+                id: row.get(0)?,
+                unit_id: row.get(1)?,
+                unit_name: row.get(2)?,
+                symbol: row.get(3)?,
+                factor_num: row.get(4)?,
+                factor_den: row.get(5)?,
+                for_sale: row.get(6)?,
+                for_purchase: row.get(7)?,
+                is_base: row.get(8)?,
+                barcode: row.get(9)?,
+            },
+        ))
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -716,7 +750,8 @@ pub fn list_products(db: &Database, actor: &Actor, filter: &ProductFilter) -> Re
                WHERE c.business_id=?1)
              SELECT {PRODUCT_COLUMNS}
              WHERE p.business_id=?1
-               AND (?2 IS NULL OR instr(lower(p.sku),?2)>0 OR instr(lower(p.name),?2)>0)
+               AND (?2 IS NULL OR instr(lower(p.sku),?2)>0 OR instr(lower(p.name),?2)>0
+                    OR p.id IN (SELECT product_id FROM product_unit WHERE business_id=?1 AND is_active=1 AND lower(barcode)=?2))
                AND (?3 IS NULL OR p.is_active=?3)
                AND (?4 IS NULL OR p.category_id IN (SELECT id FROM wanted))
              ORDER BY lower(p.name), p.id LIMIT ?5"
@@ -753,33 +788,45 @@ pub fn create_product(
     input: &ProductInput,
 ) -> Result<ProductDetail> {
     context::write(db, actor, "Create product", |session| {
-        session.require("product.create", Scope::Business)?;
-        let clean = clean_product(input)?;
-        unit(session, &input.base_unit_id)?;
-        if let Some(category) = clean.category_id.as_deref() {
-            check_category(session, category)?;
-        }
-        check_sku(session, &clean.sku, None)?;
-        let id = new_id()?;
-        session.connection().execute(
-            "INSERT INTO product(id,business_id,sku,name,description,category_id,base_unit_id,qty_scale,created_at,updated_at,reorder_base)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
-            params![id, session.business_id, clean.sku, clean.name, clean.description,
-                clean.category_id, input.base_unit_id, input.qty_scale, session.now, clean.reorder_base],
-        )?;
-        insert_base_unit(session, &id, &input.base_unit_id)?;
-        let created = detail(session, &id)?;
-        session.audit(
-            "product.created",
-            "product",
-            Some(&id),
-            None,
-            None,
-            None,
-            Some(product_json(&created.product)),
-        )?;
-        Ok(created)
+        insert_product(session, input)
     })
+}
+
+/// The same, inside the caller's transaction.
+pub(crate) fn insert_product(session: &Session<'_>, input: &ProductInput) -> Result<ProductDetail> {
+    session.require("product.create", Scope::Business)?;
+    let clean = clean_product(input)?;
+    unit(session, &input.base_unit_id)?;
+    if let Some(category) = clean.category_id.as_deref() {
+        check_category(session, category)?;
+    }
+    check_sku(session, &clean.sku, None)?;
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO product(id,business_id,sku,name,description,category_id,base_unit_id,qty_scale,created_at,updated_at,reorder_base)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
+        params![id, session.business_id, clean.sku, clean.name, clean.description,
+            clean.category_id, input.base_unit_id, input.qty_scale, session.now, clean.reorder_base],
+    )?;
+    insert_base_unit(session, &id, &input.base_unit_id)?;
+    if let Some(code) = clean_barcode(input.barcode.as_deref())? {
+        let base = units_of(session, &id)?
+            .into_iter()
+            .find(|u| u.is_base)
+            .ok_or(OpsError::NotFound("product unit"))?;
+        write_barcode(session, &base.id, Some(&code))?;
+    }
+    let created = detail(session, &id)?;
+    session.audit(
+        "product.created",
+        "product",
+        Some(&id),
+        None,
+        None,
+        None,
+        Some(product_json(&created.product)),
+    )?;
+    Ok(created)
 }
 
 pub fn update_product(
@@ -878,7 +925,7 @@ pub fn set_product_active(
 fn unit_json(u: &ProductUnit) -> serde_json::Value {
     json!({
         "unit": u.unit_name, "factor": format!("{}/{}", u.factor_num, u.factor_den),
-        "forSale": u.for_sale, "forPurchase": u.for_purchase,
+        "forSale": u.for_sale, "forPurchase": u.for_purchase, "barcode": u.barcode,
     })
 }
 
@@ -889,52 +936,64 @@ pub fn add_product_unit(
     input: &ProductUnitInput,
 ) -> Result<ProductDetail> {
     context::write(db, actor, "Add product unit", |session| {
-        session.require("product.update", Scope::Business)?;
-        let product = product(session, product_id)?;
-        unit(session, &input.unit_id)?;
-        let range = 1..=MAX_FACTOR;
-        if !range.contains(&input.factor_num) || !range.contains(&input.factor_den) {
-            return Err(OpsError::invalid(
-                "factorNum",
-                "Conversion numbers must be whole numbers from 1 to 1,000,000,000.",
-            ));
-        }
-        let divisor = amounts::gcd(input.factor_num, input.factor_den);
-        let (num, den) = (input.factor_num / divisor, input.factor_den / divisor);
-        if !amounts::factor_is_representable(num, den, product.qty_scale) {
-            return Err(OpsError::invalid(
-                "factorDen",
-                "One of this unit cannot be held exactly at the product's quantity precision.",
-            ));
-        }
-        if units_of(session, product_id)?
-            .iter()
-            .any(|u| u.unit_id == input.unit_id)
-        {
-            return Err(OpsError::conflict(
-                "This product already uses that unit. Retire it first to change the conversion.",
-            ));
-        }
-        let id = new_id()?;
-        session.connection().execute(
-            "INSERT INTO product_unit(id,business_id,product_id,unit_id,factor_num,factor_den,for_sale,for_purchase,created_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![id, session.business_id, product_id, input.unit_id, num, den,
-                input.for_sale, input.for_purchase, session.now],
-        )?;
-        let after = detail(session, product_id)?;
-        let added = after.units.iter().find(|u| u.id == id).map(unit_json);
-        session.audit(
-            "product_unit.added",
-            "product_unit",
-            Some(&id),
-            None,
-            None,
-            None,
-            added,
-        )?;
-        Ok(after)
+        insert_product_unit(session, product_id, input)
     })
+}
+
+/// The same, inside the caller's transaction.
+pub(crate) fn insert_product_unit(
+    session: &Session<'_>,
+    product_id: &str,
+    input: &ProductUnitInput,
+) -> Result<ProductDetail> {
+    session.require("product.update", Scope::Business)?;
+    let product = product(session, product_id)?;
+    unit(session, &input.unit_id)?;
+    let range = 1..=MAX_FACTOR;
+    if !range.contains(&input.factor_num) || !range.contains(&input.factor_den) {
+        return Err(OpsError::invalid(
+            "factorNum",
+            "Conversion numbers must be whole numbers from 1 to 1,000,000,000.",
+        ));
+    }
+    let divisor = amounts::gcd(input.factor_num, input.factor_den);
+    let (num, den) = (input.factor_num / divisor, input.factor_den / divisor);
+    if !amounts::factor_is_representable(num, den, product.qty_scale) {
+        return Err(OpsError::invalid(
+            "factorDen",
+            "One of this unit cannot be held exactly at the product's quantity precision.",
+        ));
+    }
+    if units_of(session, product_id)?
+        .iter()
+        .any(|u| u.unit_id == input.unit_id)
+    {
+        return Err(OpsError::conflict(
+            "This product already uses that unit. Retire it first to change the conversion.",
+        ));
+    }
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO product_unit(id,business_id,product_id,unit_id,factor_num,factor_den,for_sale,for_purchase,created_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![id, session.business_id, product_id, input.unit_id, num, den,
+            input.for_sale, input.for_purchase, session.now],
+    )?;
+    if let Some(code) = clean_barcode(input.barcode.as_deref())? {
+        write_barcode(session, &id, Some(&code))?;
+    }
+    let after = detail(session, product_id)?;
+    let added = after.units.iter().find(|u| u.id == id).map(unit_json);
+    session.audit(
+        "product_unit.added",
+        "product_unit",
+        Some(&id),
+        None,
+        None,
+        None,
+        added,
+    )?;
+    Ok(after)
 }
 
 fn active_product_unit(session: &Session<'_>, id: &str) -> Result<(String, ProductUnit)> {
@@ -978,6 +1037,76 @@ pub fn set_product_unit_use(
             Some(unit_json(&before)),
             Some(unit_json(&after)),
         )?;
+        detail(session, &product_id)
+    })
+}
+
+/// What a scanner sends: printable, without spaces at the ends.
+fn clean_barcode(code: Option<&str>) -> Result<Option<String>> {
+    let code = code.unwrap_or_default().trim();
+    if code.is_empty() {
+        return Ok(None);
+    }
+    if !(3..=64).contains(&code.len()) || !code.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(OpsError::invalid(
+            "barcode",
+            "A barcode has 3 to 64 letters, digits or signs, without spaces.",
+        ));
+    }
+    Ok(Some(code.to_owned()))
+}
+
+/// One code names one pack, so a scan can never pick the wrong product.
+fn write_barcode(session: &Session<'_>, product_unit_id: &str, code: Option<&str>) -> Result<()> {
+    if let Some(code) = code {
+        let holder: Option<String> = session
+            .connection()
+            .query_row(
+                "SELECT p.name||' ('||u.name||')' FROM product_unit x
+                 JOIN product p ON p.business_id=x.business_id AND p.id=x.product_id
+                 JOIN unit u ON u.business_id=x.business_id AND u.id=x.unit_id
+                 WHERE x.business_id=?1 AND x.barcode=?2 AND x.is_active=1 AND x.id<>?3",
+                params![session.business_id, code, product_unit_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(holder) = holder {
+            return Err(OpsError::invalid(
+                "barcode",
+                format!("This barcode already belongs to {holder}."),
+            ));
+        }
+    }
+    session.connection().execute(
+        "UPDATE product_unit SET barcode=?3 WHERE business_id=?1 AND id=?2",
+        params![session.business_id, product_unit_id, code],
+    )?;
+    Ok(())
+}
+
+/// Gives a pack its barcode, or takes it away with an empty one.
+pub fn set_barcode(
+    db: &mut Database,
+    actor: &Actor,
+    product_unit_id: &str,
+    code: Option<&str>,
+) -> Result<ProductDetail> {
+    context::write(db, actor, "Change barcode", |session| {
+        session.require("product.update", Scope::Business)?;
+        let (product_id, before) = active_product_unit(session, product_unit_id)?;
+        write_barcode(session, product_unit_id, clean_barcode(code)?.as_deref())?;
+        let (_, after) = active_product_unit(session, product_unit_id)?;
+        if before.barcode != after.barcode {
+            session.audit(
+                "product_unit.updated",
+                "product_unit",
+                Some(product_unit_id),
+                None,
+                None,
+                Some(unit_json(&before)),
+                Some(unit_json(&after)),
+            )?;
+        }
         detail(session, &product_id)
     })
 }
@@ -1033,11 +1162,15 @@ pub fn product_options(db: &Database, actor: &Actor) -> Result<Vec<ProductOption
         let products = statement
             .query_map([&session.business_id], product_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut units: HashMap<String, Vec<ProductUnit>> = HashMap::new();
+        for (product_id, unit) in units_where(session, None)? {
+            units.entry(product_id).or_default().push(unit);
+        }
         products
             .into_iter()
             .map(|p| {
                 Ok(ProductOption {
-                    units: units_of(session, &p.id)?,
+                    units: units.remove(&p.id).unwrap_or_default(),
                     id: p.id,
                     sku: p.sku,
                     name: p.name,

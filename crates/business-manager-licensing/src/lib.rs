@@ -139,6 +139,10 @@ pub struct Licence {
     /// Days after `ends_on` before the licence counts as expired. Set per
     /// licence by the vendor, so no period is built into the program.
     pub grace_days: u32,
+    /// The program must reach the vendor's address at least this often, so that
+    /// a pause arrives. `None`: it may stay offline until the licence ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online_every_days: Option<u32>,
     /// A short note from the vendor to the customer, such as why it was paused.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message: String,
@@ -213,6 +217,12 @@ impl Licence {
             .is_some_and(|end| *end < self.starts_on)
         {
             return Err("the licence ends before it starts");
+        }
+        if self
+            .online_every_days
+            .is_some_and(|n| !(1..=366).contains(&n))
+        {
+            return Err("ask for the internet every 1 to 366 days");
         }
         if self.message.chars().count() > 300 || self.message.chars().any(char::is_control) {
             return Err("keep the message under 300 plain characters");
@@ -332,6 +342,8 @@ pub enum State {
     Revoked,
     /// Issued for other computers of this business.
     OtherComputer,
+    /// Paid, but it must reach the vendor's address before work goes on.
+    NeedsInternet,
 }
 
 /// The state on a given day, and the last day before it gets worse.
@@ -433,6 +445,7 @@ mod tests {
             ends_on: Some("2026-12-31".into()),
             refresh_by: Some("2026-06-30".into()),
             grace_days: 10,
+            online_every_days: None,
             message: String::new(),
         }
     }

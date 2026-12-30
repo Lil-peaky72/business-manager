@@ -15,7 +15,7 @@ const PAYLOAD_VERSION = 1;
 const SHARED = new Set(["business", "branch", "app_user", "role", "employee", "user_role", "unit", "category", "product", "product_unit", "price", "location", "customer", "supplier", "supplier_contact", "expense_category"]);
 const BRANCH = new Set([
   "stock_document", "stock_document_line", "stock_transfer", "stock_transfer_line", "stock_transfer_receipt", "stock_transfer_receipt_line", "sale", "sale_line", "sale_return", "sale_return_line",
-  "payment", "payment_reversal", "customer_credit", "allocation", "purchase_order", "purchase_order_line", "goods_receipt", "goods_receipt_line", "goods_receipt_reversal", "supplier_invoice",
+  "payment", "payment_reversal", "customer_credit", "allocation", "customer_opening", "customer_opening_reversal", "opening_allocation", "purchase_order", "purchase_order_line", "goods_receipt", "goods_receipt_line", "goods_receipt_reversal", "supplier_invoice",
   "supplier_invoice_line", "supplier_invoice_reversal", "supplier_return", "supplier_return_line", "supplier_payment", "supplier_payment_reversal", "supplier_credit", "supplier_allocation",
   "money_account", "cash_shift", "cash_document", "cash_count", "cash_entry", "stock_movement", "audit_log",
 ]);
@@ -146,9 +146,12 @@ async function checkCredit(x: Context, sale: Json): Promise<void> {
   if (typeof customer !== "string") return;
   const { rows } = await x.client.query<{ credit_limit: string | null; owed: string }>(
     `WITH sales AS (SELECT row_id, (data->>'total_minor')::bigint AS total FROM entity
-                    WHERE business_id=$1 AND table_name='sale' AND data->>'customer_id'=$2 AND data->>'status'='posted'),
-          settled AS (SELECT COALESCE(sum((a.data->>'amount_minor')::bigint),0) AS amount FROM entity a JOIN sales s ON s.row_id=a.data->>'sale_id'
-                      WHERE a.business_id=$1 AND a.table_name='allocation'
+                    WHERE business_id=$1 AND table_name='sale' AND data->>'customer_id'=$2 AND data->>'status'='posted'
+                    UNION ALL SELECT o.row_id, (o.data->>'amount_minor')::bigint FROM entity o
+                    WHERE o.business_id=$1 AND o.table_name='customer_opening' AND o.data->>'customer_id'=$2
+                      AND NOT EXISTS (SELECT 1 FROM entity r WHERE r.business_id=$1 AND r.table_name='customer_opening_reversal' AND r.data->>'opening_id'=o.row_id)),
+          settled AS (SELECT COALESCE(sum((a.data->>'amount_minor')::bigint),0) AS amount FROM entity a JOIN sales s ON s.row_id=COALESCE(a.data->>'sale_id',a.data->>'opening_id')
+                      WHERE a.business_id=$1 AND a.table_name IN ('allocation','opening_allocation')
                         AND NOT EXISTS (SELECT 1 FROM entity v WHERE v.business_id=$1 AND v.table_name='payment_reversal' AND v.data->>'payment_id'=a.data->>'payment_id'))
      SELECT (SELECT data->>'credit_limit_minor' FROM entity WHERE business_id=$1 AND table_name='customer' AND row_id=$2) AS credit_limit,
             (SELECT COALESCE(sum(total),0) FROM sales)-(SELECT amount FROM settled) AS owed`, [x.device.businessId, customer]);

@@ -1,6 +1,6 @@
 # Licensing Contract
 
-**Status:** Implemented and tested. Licensing is **off** until the developer's text is built into the app (`src-tauri/resources/trust/licence-keys.json` holds no key now).
+**Status:** Implemented and tested. Licensing is **on** from version 0.2.0: `src-tauri/resources/trust/licence-keys.json` holds the developer's public key. The private key is only in the developer's own file.
 
 ## 1. Parts
 
@@ -61,7 +61,19 @@ A licence holds: id, serial, key id, business id and name, edition, limits (bran
 
 When closed, the owner can still download all records, make and restore backups, send a request and enter a licence. Staff see that they should ask the owner. **No licence state deletes data.** Rust refuses the closed commands with `licence_ended`; the screens only follow.
 
-Setting the clock back does not reopen the app. A new licence repairs a clock that once ran ahead.
+**None of this needs the internet.** The end date is inside the signed licence, and Rust compares it with the date before every command, also in a program that was never restarted. Dates are counted in UTC, so in Tanzania a licence closes at 3 a.m. after its last day.
+
+A clock that stands still, or is put back every morning, does not stop the licence either: when the program was open for 25 hours without the date moving on, one day is counted. A shop that works 10 hours a day can stretch a licence this way, but not for ever, and all its sales carry the wrong date.
+
+**Must go online (optional, for each customer).** The developer can ask that the program reaches his address at least every 7 to 90 days, so that a pause also reaches someone who stays offline. It is off unless chosen.
+
+- The days are counted from the licence's own signed date or the last genuine answer, whichever is later. Only this business's licence, signed by the developer, counts as an answer.
+- An online computer renews this several times a day and never notices. One that is offline is told daily during the last 7 days (half the period, if that is shorter).
+- After that it closes and tries every minute. It opens by itself when it connects. The owner can still download all records.
+- For a customer without any internet, a new licence text pasted by hand gives a whole new period.
+- The Licence Manager refuses the rule without an online address, and refuses to remove the address while a customer has the rule.
+
+Setting the clock back does not reopen the app, and neither does restoring an older backup on the same computer: the newest licence, the start of the trial and the latest day are also kept in `licence.memory`, protected by Windows, outside the records. A new licence repairs a clock that once ran ahead.
 
 ## 6. The developer's file
 
@@ -71,6 +83,7 @@ Setting the clock back does not reopen the app. A new licence repairs a clock th
 
 ## 7. Limits of protection
 
-- A pause reaches a customer only when their computer is online. Without internet, the end date decides. Shorter licences give closer control.
+- A pause reaches a customer only when their computer is online. Without internet, the end date decides, or the online rule below if it was chosen.
 - The source is public and the app can be changed by someone determined. This keeps honest customers working; it is not strong copy protection.
+- An older backup restored on **another** computer can bring back an earlier licence until that computer is online.
 - A new trial starts if someone registers a new, empty business. It has none of their records.

@@ -6,8 +6,9 @@ use business_manager_operations::context::{self, Session};
 use business_manager_operations::{OpsError, Result, audit};
 use ed25519_dalek::SigningKey;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::time::Duration;
 
 use crate::{
     ActivationRequest, Licence, Limits, State, TrustedKeys, key_id, state_on, verify_licence,
@@ -15,6 +16,12 @@ use crate::{
 };
 
 const LATEST_SEEN: &str = "licence.latest_seen";
+/// Seconds the program was open since the latest day last changed.
+const OPEN_ON_DAY: &str = "licence.open_on_day";
+/// 25 hours, so that a clock that is right always changes the date first.
+const LONGER_THAN_A_DAY: u64 = 25 * 60 * 60;
+/// The latest day the vendor's address answered with this business's licence.
+const LAST_ONLINE: &str = "licence.last_online";
 /// A clock may be corrected by a day without comment.
 const CLOCK_TOLERANCE_DAYS: i64 = 1;
 
@@ -60,6 +67,9 @@ pub struct LicenceStatus {
     pub contact: Option<String>,
     /// Approvals can be fetched, so nothing needs to be pasted.
     pub can_fetch: bool,
+    /// The last day this computer may work without reaching the internet.
+    /// `None` when the vendor did not ask for it.
+    pub connect_by: Option<String>,
 }
 
 /// What everyone who opens the program is told about the licence.
@@ -75,12 +85,22 @@ pub struct Notice {
     pub trial: bool,
     pub message: Option<String>,
     pub contact: Option<String>,
+    /// Closed only until this computer reaches the internet once.
+    pub needs_internet: bool,
+    /// Set in the last days before that would happen.
+    pub connect_by: Option<String>,
+    pub connect_days_left: Option<i64>,
 }
 
 /// The owner is told every day during the last month.
 const NOTICE_DAYS: i64 = 30;
 /// A trial can be shorter than a month, so its notice starts later.
 const TRIAL_NOTICE_DAYS: i64 = 7;
+/// An online computer renews its days several times a day, so this is only seen
+/// by one that has really been offline.
+fn connect_notice_days(every: u32) -> i64 {
+    i64::from(every / 2).min(7)
+}
 /// The first day a program that expects licences was opened here.
 const TRIAL_FROM: &str = "licence.trial_from";
 
@@ -101,6 +121,14 @@ fn latest_seen(connection: &Connection) -> rusqlite::Result<Option<String>> {
 /// Remembers the latest day this computer has seen, so setting the clock back
 /// does not lengthen a licence. The host calls it when the program starts.
 pub fn note_today(db: &mut Database, trusted: &TrustedKeys) -> Result<()> {
+    note_use(db, trusted, Duration::ZERO)
+}
+
+/// Like [`note_today`], after the program was open for `open_for` since the last
+/// note. No program can be open for more than a day on one date, so if it was,
+/// the clock stands still or is put back again and again, and the day moves on
+/// without it. None of this needs the internet.
+pub fn note_use(db: &mut Database, trusted: &TrustedKeys, open_for: Duration) -> Result<()> {
     db.transaction(|tx| {
         // Counted from here and not from the business's first day, so a version
         // that begins to ask for licences does not close anyone at once.
@@ -110,10 +138,30 @@ pub fn note_today(db: &mut Database, trusted: &TrustedKeys) -> Result<()> {
                 [TRIAL_FROM],
             )?;
         }
-        tx.execute(
+        let moved_on = tx.execute(
             "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,date('now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE excluded.value>value",
             [LATEST_SEEN],
+        )? > 0;
+        if open_for.is_zero() && !moved_on {
+            return Ok(());
+        }
+        let before = meta(tx, OPEN_ON_DAY)?.and_then(|v| v.parse().ok());
+        let mut open = match moved_on {
+            true => 0,
+            false => before.unwrap_or(0_u64).saturating_add(open_for.as_secs()),
+        };
+        if open >= LONGER_THAN_A_DAY {
+            open = 0;
+            tx.execute(
+                "UPDATE app_meta SET value=date(value,'+1 day'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key=?1",
+                [LATEST_SEEN],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![OPEN_ON_DAY, open.to_string()],
         )?;
         Ok(())
     })
@@ -170,6 +218,30 @@ struct Opening {
     closed: bool,
     closes_on: Option<String>,
     trial: bool,
+    /// The last day without internet, if the vendor asked for one.
+    connect_by: Option<String>,
+    /// Closed for that reason alone.
+    needs_internet: bool,
+}
+
+/// Counted from the vendor's signed date or the last answer, whichever is later.
+/// A text pasted by hand therefore also gives a customer without internet a
+/// whole new period.
+fn connect_by(
+    connection: &Connection,
+    licence: &Licence,
+    trusted: &TrustedKeys,
+) -> rusqlite::Result<Option<String>> {
+    // Without an address nobody could ever fulfil it.
+    let Some(every) = licence
+        .online_every_days
+        .filter(|_| trusted.address.is_some())
+    else {
+        return Ok(None);
+    };
+    let last = meta(connection, LAST_ONLINE)?.and_then(|day| crate::days(&day));
+    let from = crate::days(&licence.issued_on).max(last);
+    Ok(from.map(|from| crate::date(from + i64::from(every))))
 }
 
 fn opening(
@@ -180,10 +252,15 @@ fn opening(
     day: &str,
 ) -> rusqlite::Result<Opening> {
     if let Some(licence) = licence {
+        let ended = is_closing(open_state(licence, day));
+        let connect_by = connect_by(connection, licence, trusted)?.filter(|_| !ended);
+        let needs_internet = connect_by.as_deref().is_some_and(|last| day > last);
         return Ok(Opening {
-            closed: is_closing(open_state(licence, day)),
+            closed: ended || needs_internet,
             closes_on: licence.closes_on(),
             trial: false,
+            connect_by,
+            needs_internet,
         });
     }
     let last = match trusted.trial_days {
@@ -201,21 +278,33 @@ fn opening(
         closed: last.as_deref().is_some_and(|last| day > last),
         trial: last.is_some(),
         closes_on: last,
+        connect_by: None,
+        needs_internet: false,
     })
 }
 
-/// Whether everyday work is closed. The host asks before every such command.
+/// Whether everyday work is closed.
 pub fn is_closed(db: &Database, trusted: &TrustedKeys) -> Result<bool> {
+    Ok(closed_by(db, trusted)?.is_some())
+}
+
+/// Why everyday work is closed, if it is. The host asks before every such command.
+pub fn closed_by(db: &Database, trusted: &TrustedKeys) -> Result<Option<OpsError>> {
     if trusted.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     Ok(db.read(|connection| {
         let Some(business) = business_id(connection)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let licence = genuine(connection, &business, trusted)?;
         let day = trusted_day(connection)?;
-        Ok(opening(connection, &business, licence.as_ref(), trusted, &day)?.closed)
+        let open = opening(connection, &business, licence.as_ref(), trusted, &day)?;
+        Ok(match (open.closed, open.needs_internet) {
+            (false, _) => None,
+            (true, false) => Some(OpsError::LicenceEnded),
+            (true, true) => Some(OpsError::NeedsInternet),
+        })
     })?)
 }
 
@@ -253,8 +342,15 @@ pub fn notice(db: &Database, actor: &Actor, trusted: &TrustedKeys) -> Result<Not
         } else {
             NOTICE_DAYS
         };
+        let every = licence.as_ref().and_then(|l| l.online_every_days);
+        let connect_days_left = days_between(&day, open.connect_by.as_deref())
+            .filter(|left| every.is_some_and(|every| *left <= connect_notice_days(every)));
+        let ending = days_left.is_some_and(|left| left <= from);
         Ok(Notice {
-            show: !open.closed && !seen_today && days_left.is_some_and(|left| left <= from),
+            show: !open.closed && !seen_today && (ending || connect_days_left.is_some()),
+            needs_internet: open.needs_internet,
+            connect_by: open.connect_by.filter(|_| connect_days_left.is_some()),
+            connect_days_left,
             closed: open.closed,
             closes_on: open.closes_on,
             days_left,
@@ -341,10 +437,16 @@ fn load(
             message: None,
             contact,
             can_fetch,
+            connect_by: None,
         });
     };
     let device_key_id = key_id(&device_key.verifying_key().to_bytes());
     let (state, state_until) = state_on(&licence, &day, &session.device_id, &device_key_id);
+    let state = if open.needs_internet {
+        State::NeedsInternet
+    } else {
+        state
+    };
     let over = |limit: Option<u32>, used: i64| limit.is_some_and(|limit| used > i64::from(limit));
     let over_limit = [
         ("branches", over(licence.limits.branches, usage.branches)),
@@ -373,6 +475,7 @@ fn load(
         message: Some(licence.message).filter(|m| !m.is_empty()),
         contact,
         can_fetch,
+        connect_by: open.connect_by,
     })
 }
 
@@ -519,6 +622,110 @@ pub fn parcel_name(db: &Database) -> Result<Option<String>> {
         .map(|business| crate::parcel::name(&business)))
 }
 
+/// What this computer remembers about the licence outside the records, so an
+/// older backup cannot bring back a licence that has since been paused, a trial
+/// that has run out, or an earlier day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Memory {
+    pub business_id: String,
+    trial_from: Option<String>,
+    latest_seen: Option<String>,
+    licence: Option<String>,
+    #[serde(default)]
+    last_online: Option<String>,
+}
+
+fn meta(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row("SELECT value FROM app_meta WHERE key=?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()
+}
+
+/// `None` before there is a business, and while this build asks for no licence.
+pub fn memory(db: &Database, trusted: &TrustedKeys) -> Result<Option<Memory>> {
+    if trusted.is_empty() {
+        return Ok(None);
+    }
+    Ok(db.read(|connection| {
+        let Some(business_id) = business_id(connection)? else {
+            return Ok(None);
+        };
+        Ok(Some(Memory {
+            trial_from: meta(connection, TRIAL_FROM)?,
+            latest_seen: meta(connection, LATEST_SEEN)?,
+            last_online: meta(connection, LAST_ONLINE)?,
+            licence: current(connection, &business_id)?,
+            business_id,
+        }))
+    })?)
+}
+
+/// Brings back what this computer remembers after records were put in place.
+/// Only a licence that the vendor signed, and that is newer, is taken.
+pub fn recall(db: &mut Database, trusted: &TrustedKeys, known: &[Memory]) -> Result<()> {
+    if trusted.is_empty() {
+        return Ok(());
+    }
+    // Not something a person did, and it must also work while this computer is
+    // still catching up after a restore, so no event is recorded.
+    db.replicate(|tx| {
+        let Some(business) = business_id(tx)? else {
+            return Ok(());
+        };
+        let Some(memory) = known.iter().find(|m| m.business_id == business) else {
+            return Ok(());
+        };
+        for (key, value, earliest) in [
+            (TRIAL_FROM, &memory.trial_from, true),
+            (LATEST_SEEN, &memory.latest_seen, false),
+            (LAST_ONLINE, &memory.last_online, false),
+        ] {
+            if let Some(value) = value.as_ref().filter(|v| crate::days(v).is_some()) {
+                tx.execute(
+                    "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                     ON CONFLICT(key) DO UPDATE SET value=CASE WHEN ?3 THEN min(value,excluded.value) ELSE max(value,excluded.value) END",
+                    params![key, value, earliest],
+                )?;
+            }
+        }
+        let Some(text) = &memory.licence else {
+            return Ok(());
+        };
+        let Ok(Some(licence)) = newer(tx, &business, trusted, text) else {
+            return Ok(());
+        };
+        let held = genuine(tx, &business, trusted)?;
+        if held.is_some_and(|held| held.issued_on > licence.issued_on) {
+            return Ok(());
+        }
+        let (owner, now): (String, String) = tx.query_row(
+            "SELECT owner_user_id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM business WHERE id=?1",
+            [&business],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        tx.execute(
+            "INSERT INTO licence_file(id,business_id,licence_id,serial,content,imported_by,imported_at)
+             VALUES (lower(hex(randomblob(16))),?1,?2,?3,?4,?5,?6)",
+            params![business, licence.licence_id, licence.serial, text.trim(), owner, now],
+        )?;
+        Ok(())
+    })
+}
+
+/// The vendor's address answered with a genuine licence for this business.
+fn note_online(connection: &Connection) -> Result<()> {
+    let day = trusted_day(connection)?;
+    connection.execute(
+        "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+        [LAST_ONLINE, &day],
+    )?;
+    Ok(())
+}
+
 /// Stores a licence that was fetched, with nobody signed in. Answers whether it
 /// changed anything. Only the vendor's signature gives it weight.
 pub fn receive(db: &mut Database, trusted: &TrustedKeys, content: &[u8]) -> Result<bool> {
@@ -530,6 +737,7 @@ pub fn receive(db: &mut Database, trusted: &TrustedKeys, content: &[u8]) -> Resu
             OpsError::invalid("licence", "What was found there is not a licence.")
         })?;
         let Some(licence) = newer(tx, &business, trusted, &text)? else {
+            note_online(tx)?;
             return Ok(false);
         };
         let (owner, device, branch, now): (String, String, String, String) = tx.query_row(
@@ -540,6 +748,7 @@ pub fn receive(db: &mut Database, trusted: &TrustedKeys, content: &[u8]) -> Resu
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         store(tx, &business, &licence, &text, &owner, &now)?;
+        note_online(tx)?;
         let id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
         audit::append(
             tx,

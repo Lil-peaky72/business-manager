@@ -28,6 +28,7 @@ Set this up before step 4 above, because the address is built into the customers
 | Renew | Open the customer, **Renew or change** |
 | Stop someone who has not paid | **Pause**, with a message they will see. **Resume** when they pay |
 | Customer replaced or added a computer | Ask for the request made on it, then **Add computer** |
+| Reach a customer who stays offline | When approving, or under **Renew or change**, choose **Must go online**: at least every 30 days, for example. Leave it at *Never needed* for a customer without internet |
 | End it for good | **Withdraw** |
 
 If *Online* says *Waiting*, open the customer and press **Send online again**, or send the text by hand.

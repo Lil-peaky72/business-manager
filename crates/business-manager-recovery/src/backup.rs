@@ -211,22 +211,18 @@ fn no_code() -> OpsError {
     )
 }
 
-/// The owner makes a backup now.
+/// The owner makes a backup now. Holds the database until it is finished; a
+/// host with other work to do uses [`plan_now`], [`Planned::write`] and
+/// [`Written::record`] instead.
 pub fn back_up(
     db: &mut Database,
     actor: &Actor,
     data_dir: &Path,
     app_version: &str,
 ) -> Result<BackupFile> {
-    context::read(db, actor, require_owner)?;
-    make(
-        db,
-        &actor.user_id,
-        &actor.business_id,
-        data_dir,
-        app_version,
-        false,
-    )
+    plan_now(db, actor)?
+        .write(db, data_dir, app_version)?
+        .record(db)
 }
 
 /// Makes the scheduled backup, if one is due, on behalf of the owner who set it.
@@ -235,6 +231,19 @@ pub fn run_scheduled(
     data_dir: &Path,
     app_version: &str,
 ) -> Result<Option<BackupFile>> {
+    plan_scheduled(db)?
+        .map(|planned| planned.write(db, data_dir, app_version)?.record(db))
+        .transpose()
+}
+
+/// Decides on a backup the owner asked for.
+pub fn plan_now(db: &Database, actor: &Actor) -> Result<Planned> {
+    context::read(db, actor, require_owner)?;
+    plan(db, &actor.user_id, &actor.business_id, false).map(Planned)
+}
+
+/// Decides on the scheduled backup, if one is due.
+pub fn plan_scheduled(db: &Database) -> Result<Option<Planned>> {
     if !is_due(db)? {
         return Ok(None);
     }
@@ -245,7 +254,7 @@ pub fn run_scheduled(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
     })?;
-    make(db, &user, &business, data_dir, app_version, true).map(Some)
+    plan(db, &user, &business, true).map(|plan| Some(Planned(plan)))
 }
 
 fn plan(db: &Database, user_id: &str, business_id: &str, automatic: bool) -> Result<Plan> {
@@ -299,62 +308,78 @@ fn plan(db: &Database, user_id: &str, business_id: &str, automatic: bool) -> Res
     })
 }
 
-fn make(
-    db: &mut Database,
-    user_id: &str,
-    business_id: &str,
-    data_dir: &Path,
-    app_version: &str,
-    automatic: bool,
-) -> Result<BackupFile> {
-    let plan = plan(db, user_id, business_id, automatic)?;
-    let work = data_dir.join(crate::WORK);
-    fs::create_dir_all(&work)?;
-    let copy = work.join(format!("backup-{}.db", plan.id));
-    let target = plan.folder.join(&plan.file_name);
-    let partial = plan.folder.join(format!("{}.partial", plan.file_name));
+/// A backup that was decided on, with its name and key.
+pub struct Planned(Plan);
 
-    let made = (|| {
-        let key = Zeroizing::new(random::<32>()?);
-        db.backup_to(&copy, key.as_ref())?;
-        let size = container::write(
-            &partial,
-            &copy,
-            key.as_ref(),
-            &plan.key,
-            &NewBackup {
-                backup_id: &plan.id,
-                business_id: &plan.business_id,
-                created_at: &plan.now,
-                app_version,
-                schema_version: db.schema_version()?,
-            },
-        )?;
-        // Read back from the destination, as a restore would.
-        container::verify(&partial, &Opener::Key(&plan.key.secret), &work)?;
-        fs::rename(&partial, &target)?;
-        Ok(size)
-    })();
-    container::remove_database(&copy);
-    let size = match made {
-        Ok(size) => i64::try_from(size).unwrap_or(i64::MAX),
-        Err(error) => {
-            let _ = fs::remove_file(&partial);
-            return Err(error);
+/// A finished and checked file that is not in the list yet.
+pub struct Written {
+    plan: Plan,
+    size: i64,
+}
+
+impl Planned {
+    /// The long part: copies the records, writes the file, reads it back and
+    /// checks it. `source` may be a second connection, so work goes on meanwhile.
+    pub fn write(self, source: &Database, data_dir: &Path, app_version: &str) -> Result<Written> {
+        let plan = self.0;
+        let work = data_dir.join(crate::WORK);
+        fs::create_dir_all(&work)?;
+        let copy = work.join(format!("backup-{}.db", plan.id));
+        let target = plan.folder.join(&plan.file_name);
+        let partial = plan.folder.join(format!("{}.partial", plan.file_name));
+
+        let made = (|| {
+            let key = Zeroizing::new(random::<32>()?);
+            source.backup_to(&copy, key.as_ref())?;
+            let size = container::write(
+                &partial,
+                &copy,
+                key.as_ref(),
+                &plan.key,
+                &NewBackup {
+                    backup_id: &plan.id,
+                    business_id: &plan.business_id,
+                    created_at: &plan.now,
+                    app_version,
+                    schema_version: source.schema_version()?,
+                },
+            )?;
+            // Read back from the destination, as a restore would.
+            container::verify(&partial, &Opener::Key(&plan.key.secret), &work)?;
+            fs::rename(&partial, &target)?;
+            Ok(size)
+        })();
+        container::remove_database(&copy);
+        match made {
+            Ok(size) => Ok(Written {
+                size: i64::try_from(size).unwrap_or(i64::MAX),
+                plan,
+            }),
+            Err(error) => {
+                let _ = fs::remove_file(&partial);
+                Err(error)
+            }
         }
-    };
-    record(db, &plan, size)?;
-    remove_old(db, &plan)?;
-    Ok(BackupFile {
-        id: plan.id,
-        folder: plan.folder.to_string_lossy().into_owned(),
-        file_name: plan.file_name,
-        size_bytes: size,
-        automatic,
-        created_at: plan.now,
-        found: true,
-        current_code: true,
-    })
+    }
+}
+
+impl Written {
+    /// Lists the file and removes old ones, when the owner chose that.
+    pub fn record(self, db: &mut Database) -> Result<BackupFile> {
+        let Self { plan, size } = self;
+        record(db, &plan, size)?;
+        remove_old(db, &plan)?;
+        Ok(BackupFile {
+            id: plan.id,
+            folder: plan.folder.to_string_lossy().into_owned(),
+            file_name: plan.file_name,
+            size_bytes: size,
+            automatic: plan.automatic,
+            created_at: plan.now,
+            found: true,
+            current_code: true,
+        })
+    }
 }
 
 fn record(db: &mut Database, plan: &Plan, size: i64) -> Result<()> {

@@ -28,4 +28,18 @@ License: CDLA-Permissive-2.0. The complete license is in CDLA-Permissive-2.0-LIC
 Upstream: https://github.com/rustls/webpki-roots
 Used only to check the identity of the central service, when one is connected.
 
+calamine
+Version: 0.41.0
+Copyright: Copyright (c) 2016 Johann Tuffe
+License: MIT.
+Upstream: https://github.com/tafia/calamine
+Used to read lists from Excel, LibreOffice and CSV files.
+
+rust_xlsxwriter
+Version: 0.107.0
+Copyright: Copyright (c) John McNamara
+License: MIT or Apache License 2.0; used here under MIT.
+Upstream: https://github.com/jmcnamara/rust_xlsxwriter
+Used to write Excel files.
+
 These notices identify the versions recorded in the desktop Cargo.lock and package-lock.json. Recheck this inventory whenever the locked SQLCipher, OpenSSL, Lucide or webpki-roots versions change. This file is distributed as an informational notice and does not replace the complete license texts supplied alongside it.

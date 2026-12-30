@@ -11,6 +11,7 @@ const states: Record<LicenceStatus["state"], [Tone, string, string]> = {
   suspended: ["bad", "Paused by the vendor", "Your records are safe and can still be downloaded. Speak to your vendor."],
   revoked: ["bad", "Withdrawn by the vendor", "Your records are safe and can still be downloaded. Speak to your vendor."],
   not_started: ["wait", "Not started yet", "It begins on a later date."],
+  needs_internet: ["bad", "Waiting for the internet", "Connect this computer to the internet, then press “Check for my licence”. The program opens again at once."],
   other_computer: ["wait", "For another computer", "Send your vendor the request below to add this computer."],
 };
 const limitNames: Record<string, string> = { branches: "branches", computers: "computers", users: "people who sign in" };
@@ -32,7 +33,7 @@ export function LicencePanel({ notify }: { notify: (text: string) => void }) {
     return <>
       <div className="panel"><div className="panel-heading"><div><h3>Licence <Pill tone={tone}>{name}</Pill></h3><p>{meaning}</p></div>{data.canFetch && <button className="button primary" disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Check for my licence"}</button>}</div>
         {data.message && <p className="vendor-message"><strong>Message from your vendor</strong>{data.message}</p>}
-        {data.licenceId && <Facts items={[["Edition", data.edition], ["Ends", data.endsOn ? longDate(data.endsOn) : "Never"], ["Program closes", data.closesOn && longDate(data.closesOn)], ["Branches", share("branches")], ["Computers", share("computers")], ["People who sign in", share("users")]]} />}
+        {data.licenceId && <Facts items={[["Edition", data.edition], ["Ends", data.endsOn ? longDate(data.endsOn) : "Never"], ["Program closes", data.closesOn && longDate(data.closesOn)], ["Go online by", data.connectBy && longDate(data.connectBy)], ["Branches", share("branches")], ["Computers", share("computers")], ["People who sign in", share("users")]]} />}
         {data.overLimit.length > 0 && <p className="inline-note warn table-note">You use more {data.overLimit.map((key) => limitNames[key] ?? key).join(" and ")} than the licence covers. Nothing is switched off; ask your vendor to update it.</p>}
         {data.clockSetBack && <p className="inline-note warn table-note">This computer's date is earlier than it was before. Correct the date in Windows.</p>}
         <p className="inline-note table-note">The licence is checked on this computer. {data.canFetch ? "It also looks by itself, a few times a day, whether your vendor approved or changed it. " : ""}Your vendor receives nothing from this computer and cannot see your records.</p>

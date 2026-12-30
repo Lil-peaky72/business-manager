@@ -12,8 +12,8 @@ import { InventoryModule } from "./InventoryModule";
 
 const ALL = ["product.view", "product.create", "product.update", "product.deactivate", "category.manage", "price.view", "price.update", "warehouse.view", "warehouse.manage", "branch.create", "stock.view", "stock.opening", "stock.receive", "stock.transfer", "stock.count", "stock.adjust.create", "stock.adjust.approve", "stock.reverse"];
 const units = [
-  { id: "pu-1", unitId: "u-1", unitName: "Bottle", symbol: "btl", factorNum: 1, factorDen: 1, forSale: true, forPurchase: true, isBase: true },
-  { id: "pu-2", unitId: "u-2", unitName: "Crate", symbol: "crt", factorNum: 24, factorDen: 1, forSale: true, forPurchase: true, isBase: false },
+  { id: "pu-1", unitId: "u-1", unitName: "Bottle", symbol: "btl", factorNum: 1, factorDen: 1, forSale: true, forPurchase: true, isBase: true, barcode: "600100" },
+  { id: "pu-2", unitId: "u-2", unitName: "Crate", symbol: "crt", factorNum: 24, factorDen: 1, forSale: true, forPurchase: true, isBase: false, barcode: null },
 ];
 const product = { id: "p-1", sku: "S-1", name: "Soda", description: "", categoryId: null, categoryName: null, baseUnitId: "u-1", baseUnitName: "Bottle", baseUnitSymbol: "btl", qtyScale: 0, isActive: true, version: 1 };
 const location = (id: string, name: string) => ({ id, branchId: "b-1", branchName: "Main", kind: "warehouse", name, address: "", notes: "", isActive: true, version: 1, stockedProducts: 0 });
@@ -64,6 +64,38 @@ const type = async (label: string, value: string) => fireEvent.change(await scre
 const submit = (name: string) => fireEvent.submit(screen.getByRole("button", { name }).closest("form")!);
 
 describe("products", () => {
+  it("saves a scanned barcode for one pack", async () => {
+    handlers.set_product_barcode = () => { throw { code: "invalid", field: "barcode", message: "This barcode already belongs to Sugar (Bag)." }; };
+    await show("Products");
+    await click("Open Soda");
+    await type("Barcode of Crate", "600124");
+    fireEvent.keyDown(screen.getByLabelText("Barcode of Crate"), { key: "Enter" });
+    expect(await screen.findByText("This barcode already belongs to Sugar (Bag).")).toBeTruthy();
+    expect(calls("set_product_barcode")).toEqual([{ id: "pu-2", barcode: "600124" }]);
+    fireEvent.blur(screen.getByLabelText("Barcode of Bottle"));
+    expect(calls("set_product_barcode")).toHaveLength(1);
+  });
+
+  it("shows the rows to correct, and imports only a list without mistakes", async () => {
+    const good = { rows: 2, added: 2, skipped: 0, newCategories: 1, newUnits: 0, prices: 2, stockLines: 2, debts: 0, debtsTotal: null, ignoredColumns: ["Shelf"], problems: [], done: false };
+    const answers = [{ ...good, problems: [{ row: 3, column: "Selling price", message: "Enter an amount, such as 12500." }] }, good, { ...good, done: true }];
+    handlers.choose_import_file = () => "C:\\lists\\goods.xlsx";
+    handlers.import_list = () => answers.shift();
+    await show("Products");
+    await click("Import from Excel");
+    await click("Choose file");
+    expect(await screen.findByText("Selling price")).toBeTruthy();
+    expect(screen.getByText("goods.xlsx")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Import 2 products$/ }).disabled).toBe(true);
+    await click("Choose again");
+    expect(await screen.findByText("Ready to add 2 products")).toBeTruthy();
+    expect(screen.getByText("Not used: Shelf")).toBeTruthy();
+    await click("Import 2 products");
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("2 products imported."));
+    expect(calls("import_list").map((call) => call.commit)).toEqual([false, false, true]);
+    expect(calls("import_list")[2]).toEqual({ path: "C:\\lists\\goods.xlsx", options: { kind: "products", locationId: "l-1", branchId: null }, commit: true });
+  });
+
   it("creates a product from the form and opens it", async () => {
     handlers.create_product = () => ({ ...product, baseLocked: false, units });
     await show("Products");
@@ -73,7 +105,7 @@ describe("products", () => {
     await type("Base unit", "u-1");
     submit("Save product");
     await waitFor(() => expect(notify).toHaveBeenCalledWith("Soda added."));
-    expect(calls("create_product")[0]?.input).toEqual({ sku: "S-1", name: "Soda", description: null, categoryId: null, reorderLevel: null, baseUnitId: "u-1", qtyScale: 0 });
+    expect(calls("create_product")[0]?.input).toEqual({ sku: "S-1", name: "Soda", description: null, categoryId: null, reorderLevel: null, barcode: null, baseUnitId: "u-1", qtyScale: 0 });
     expect(await screen.findByText("1 Crate = 24 Bottle")).toBeTruthy();
   });
 

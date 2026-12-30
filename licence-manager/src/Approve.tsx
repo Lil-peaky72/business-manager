@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CircleCheck } from "lucide-react";
-import { Facts, Field, FormError, PageIntro, useSubmit } from "../../src/ui";
-import { addComputer, approve, licenceText, readRequest, type Contact, type Customer, type RequestView } from "./api";
+import { Facts, Field, FormError, PageIntro, useLoad, useSubmit } from "../../src/ui";
+import { addComputer, approve, licenceText, readRequest, settings, type Contact, type Customer, type RequestView } from "./api";
 import type { PageProps } from "./App";
 import { ContactFields, CopyButton, TermsFields, messageFor, newTerms } from "./shared";
 
@@ -28,10 +28,11 @@ export function ApprovePage({ notify, open, send }: PageProps) {
 function NewCustomer({ text, onDone }: { text: string; onDone: (customer: Customer) => Promise<void> }) {
   const [terms, setTerms] = useState(newTerms);
   const [contact, setContact] = useState<Contact>({ phone: "", email: "", note: "" });
+  const place = useLoad(settings, []);
   const { busy, failure, submit, errorFor } = useSubmit();
   return <div className="panel"><div className="panel-heading"><div><h3>3. What you allow</h3><p>You can change any of this later.</p></div></div><form className="employee-form" onSubmit={(event) => { event.preventDefault(); void submit(async () => onDone(await approve(text, terms, contact))); }}>
-    <TermsFields terms={terms} onChange={setTerms} start="12" errorFor={errorFor} /><ContactFields contact={contact} onChange={setContact} errorFor={errorFor} />
-    <FormError failure={failure} shown={["startsOn", "endsOn", "graceDays", "branches", "computers", "users", "edition", "message", "phone", "email", "note"]} /><div className="form-actions"><button className="button primary" disabled={busy}>{busy ? "Approving…" : "Approve"}</button></div></form></div>;
+    <TermsFields terms={terms} onChange={setTerms} start="12" online={!!place.data && place.data.place !== "nowhere"} errorFor={errorFor} /><ContactFields contact={contact} onChange={setContact} errorFor={errorFor} />
+    <FormError failure={failure} shown={["startsOn", "endsOn", "graceDays", "branches", "computers", "users", "onlineEveryDays", "edition", "message", "phone", "email", "note"]} /><div className="form-actions"><button className="button primary" disabled={busy}>{busy ? "Approving…" : "Approve"}</button></div></form></div>;
 }
 
 export function SendByHand({ customer, text, notify }: { customer: Customer; text: string; notify: (text: string) => void }) {
