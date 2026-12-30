@@ -17,4 +17,9 @@ SQLite
 SQLCipher incorporates SQLite. SQLite is in the public domain.
 Upstream: https://www.sqlite.org/copyright.html
 
-These notices identify the versions recorded in the desktop Cargo.lock. Recheck this inventory whenever the locked SQLCipher/OpenSSL versions change. This file is distributed as an informational notice and does not replace the complete license texts supplied alongside it.
+Lucide icons
+Version: 1.96.0 (lucide-react)
+License: ISC, with some icons under MIT. The complete license is in Lucide-LICENSE.txt.
+Upstream: https://github.com/lucide-icons/lucide
+
+These notices identify the versions recorded in the desktop Cargo.lock and package-lock.json. Recheck this inventory whenever the locked SQLCipher, OpenSSL or Lucide versions change. This file is distributed as an informational notice and does not replace the complete license texts supplied alongside it.

@@ -41,11 +41,11 @@ fn open(context: &DatabaseContext) -> Result<DatabaseInfo, DatabaseError> {
 #[test]
 fn creates_an_encrypted_database_and_reopens_it_with_the_same_key() {
     let (dir, context) = context();
-    assert_eq!(open(&context).unwrap().schema_version, 5);
+    assert_eq!(open(&context).unwrap().schema_version, 6);
     let key = fs::read(dir.path().join(KEY_FILE)).unwrap();
     let header = fs::read(dir.path().join(DATABASE_FILE)).unwrap();
     assert!(!header.starts_with(b"SQLite format 3"));
-    assert_eq!(open(&context).unwrap().schema_version, 5);
+    assert_eq!(open(&context).unwrap().schema_version, 6);
     assert_eq!(fs::read(dir.path().join(KEY_FILE)).unwrap(), key);
 }
 

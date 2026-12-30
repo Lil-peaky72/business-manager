@@ -39,7 +39,7 @@ type DraftRef = { id: string; version: number };
 
 | Command | Arguments | Returns | Permission |
 |---|---|---|---|
-| `quote_sale` | `input: SaleInput` | `Quote` | `sale.create` |
+| `quote_sale` | `input: SaleInput, draftId?` (the draft being edited, so its approved prices count) | `Quote` | `sale.create` |
 | `save_sale_draft` | `requestId, draft: DraftRef \| null, input: SaleInput` | `Sale` | `sale.create` |
 | `discard_sale_draft` | `draft: DraftRef` | `Sale` | `sale.create` |
 | `post_sale` | `requestId, input: PostSaleInput` | `Sale` | `sale.post`, plus those below |

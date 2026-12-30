@@ -4,19 +4,19 @@ import {
   addProductUnit, createProduct, getProduct, listBalances, listCategories, listPrices, listProducts, listUnits, retireProductUnit,
   setProductActive, setProductUnitUse, updateProduct, type Category, type ProductDetail, type ProductUnit, type Unit,
 } from "./api";
-import type { Access, ScreenProps } from "./InventoryModule";
+import type { Access, ScreenProps } from "../access";
 import { PriceTable } from "./PricesScreen";
 
 const NO_FILTER = { search: "", categoryId: "", status: "active" };
 
-export function ProductsScreen({ access, notify }: ScreenProps) {
+export function ProductsScreen({ access, notify, go, id, adding: startAdding = false }: ScreenProps & { id?: string | undefined; adding?: boolean }) {
   const [filter, setFilter] = useState(NO_FILTER);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(id ?? null);
+  const [adding, setAdding] = useState(startAdding);
   const products = useLoad(() => listProducts(filter), [filter]);
   const lookups = useLoad(async () => { const [categories, units] = await Promise.all([listCategories(), listUnits()]); return { categories, units }; }, []);
 
-  if (openId) return <ProductDetails id={openId} access={access} notify={notify} categories={lookups.data?.categories ?? []} units={lookups.data?.units ?? []} onBack={() => { setOpenId(null); void products.reload(); }} />;
+  if (openId) return <ProductDetails id={openId} access={access} notify={notify} go={go} categories={lookups.data?.categories ?? []} units={lookups.data?.units ?? []} onBack={() => { setOpenId(null); void products.reload(); }} />;
 
   return <section className="page-stack">
     <PageIntro title="Products" subtitle="The catalogue shared by every branch." action={access.canEverywhere("product.create") && <button className="button primary" onClick={() => setAdding(true)}>＋ Add product</button>} />

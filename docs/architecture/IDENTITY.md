@@ -11,7 +11,7 @@
 
 ## Commands
 
-`business_registered`, `register_business`, `login`, `logout`, `current_session`, `business_profile`, `update_business_profile`. Errors are `{ code, detail? }` and carry no input values.
+`business_registered`, `register_business`, `login`, `logout`, `current_session`, `business_profile`. Business details are changed with `update_business_details` in the operations service, which records the change in the audit history. Errors are `{ code, detail? }` and carry no input values.
 
 ## Bootstrap
 

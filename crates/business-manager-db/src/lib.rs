@@ -40,6 +40,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_6_sales",
         include_str!("../migrations/0005_sales.sql"),
     ),
+    (
+        6,
+        "business_details",
+        include_str!("../migrations/0006_business_details.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -611,9 +616,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 5);
+        assert_eq!(database.schema_version().unwrap(), 6);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 5);
+        assert_eq!(database.schema_version().unwrap(), 6);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -971,7 +976,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (6, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (7, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -982,7 +987,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 6 }
+            DatabaseError::NewerSchemaVersion { version: 7 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1327,6 +1332,11 @@ mod tests {
 
     /// Returns a database to the Milestone 5 schema so upgrades can be tested.
     const UNDO_MIGRATION_5: &str = "
+        ALTER TABLE business DROP COLUMN email;
+        ALTER TABLE business DROP COLUMN phone;
+        ALTER TABLE business DROP COLUMN address;
+        ALTER TABLE business DROP COLUMN tax_number;
+        DELETE FROM schema_migrations WHERE version = 6;
         DROP VIEW customer_credit_balance;
         DROP VIEW sale_balance;
         DROP TABLE allocation;
@@ -1404,7 +1414,7 @@ mod tests {
             .unwrap();
         assert_eq!(database.schema_version().unwrap(), 1);
         database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 5);
+        assert_eq!(database.schema_version().unwrap(), 6);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {

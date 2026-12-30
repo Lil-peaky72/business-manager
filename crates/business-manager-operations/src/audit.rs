@@ -147,7 +147,7 @@ pub fn verify_chain(
 }
 
 /// Filter groups offered on screen, and the action prefixes each one covers.
-const CATEGORIES: [(&str, &[&str]); 13] = [
+const CATEGORIES: [(&str, &[&str]); 14] = [
     ("products", &["product.", "product_unit.", "unit."]),
     ("categories", &["category."]),
     ("prices", &["price."]),
@@ -160,6 +160,7 @@ const CATEGORIES: [(&str, &[&str]); 13] = [
     ("returns", &["return."]),
     ("employees", &["employee."]),
     ("roles", &["role."]),
+    ("settings", &["business."]),
     ("denied", &["access."]),
 ];
 
@@ -231,6 +232,7 @@ const ENTITY_LABEL: &str = "
         JOIN product p ON p.business_id=x.business_id AND p.id=x.product_id
         JOIN unit u ON u.business_id=x.business_id AND u.id=x.unit_id
         WHERE y.business_id=a.business_id AND y.id=a.entity_id)
+    WHEN 'business' THEN (SELECT name FROM business x WHERE x.id=a.business_id)
     WHEN 'branch' THEN (SELECT name FROM branch x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'location' THEN (SELECT name FROM location x WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'stock_document' THEN (SELECT doc_number FROM stock_document x WHERE x.business_id=a.business_id AND x.id=a.entity_id)

@@ -4,6 +4,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuditPanel } from "./AuditPanel";
+import { accessOf, type ScreenProps } from "../access";
+import { Loaded, useLoad } from "../ui";
+import { SalesModule } from "../sales/SalesModule";
+import { myPermissions } from "./api";
 import { InventoryModule } from "./InventoryModule";
 
 const ALL = ["product.view", "product.create", "product.update", "product.deactivate", "category.manage", "price.view", "price.update", "warehouse.view", "warehouse.manage", "branch.create", "stock.view", "stock.opening", "stock.receive", "stock.transfer", "stock.count", "stock.adjust.create", "stock.adjust.approve", "stock.reverse"];
@@ -41,10 +45,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); invokeMock.mockReset(); });
 
 const notify = vi.fn();
+const go = vi.fn();
+/** Opens a page the way the frame does: permissions first, then the module that holds the tab. */
+function Opened({ page }: { page: "sales" | "inventory" }) {
+  const me = useLoad(myPermissions, []);
+  return <Loaded from={me}>{(granted) => { const props: ScreenProps = { access: accessOf(granted), notify, go }; return page === "sales" ? <SalesModule {...props} tab="products" /> : <InventoryModule {...props} />; }}</Loaded>;
+}
+const inSales = ["Products", "Categories & units", "Prices"];
 const show = async (tab?: string) => {
   notify.mockReset();
-  render(<InventoryModule notify={notify} onNavigate={() => {}} />);
-  await screen.findByRole("tablist", { name: "Products and inventory" });
+  const sales = tab !== undefined && inSales.includes(tab);
+  render(<Opened page={sales ? "sales" : "inventory"} />);
+  await screen.findByRole("tablist", { name: sales ? "Sales and products" : "Inventory" });
   if (tab) fireEvent.click(screen.getByRole("tab", { name: tab }));
 };
 const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
@@ -195,13 +207,19 @@ describe("inventory", () => {
   });
 });
 
+it("shows an error instead of a page when permissions cannot be read", async () => {
+  handlers.my_permissions = () => { throw { code: "unavailable", message: "The local database is not available.", field: null }; };
+  render(<Opened page="inventory" />);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/not available/);
+});
+
 describe("permissions", () => {
   const as = (codes: string[]) => { handlers.my_permissions = () => ({ isOwner: false, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-29" }); };
 
   it("shows a cashier only products and prices, without editing", async () => {
     as(["product.view", "price.view"]);
-    await show();
-    expect(within(screen.getByRole("tablist", { name: "Products and inventory" })).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Products", "Categories & units", "Prices"]);
+    await show("Products");
+    expect(within(screen.getByRole("tablist", { name: "Sales and products" })).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Products", "Categories & units", "Prices"]);
     await screen.findByText("Soda");
     expect(screen.queryByRole("button", { name: "＋ Add product" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Soda" }));
@@ -217,12 +235,6 @@ describe("permissions", () => {
     expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Receive stock", "Adjust"]);
     await click("Adjust");
     expect(screen.queryByLabelText(/Approve and post now/)).toBeNull();
-  });
-
-  it("explains an area the role does not include", async () => {
-    as([]);
-    render(<InventoryModule notify={notify} onNavigate={() => {}} />);
-    expect(await screen.findByText("No access to products or stock")).toBeTruthy();
   });
 });
 

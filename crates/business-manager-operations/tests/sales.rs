@@ -1558,6 +1558,17 @@ fn roles_split_selling_paying_and_refunding() {
         )
         .unwrap();
     assert_eq!(kept.lines[0].override_by_name.as_deref(), Some("manager"));
+    let same = s.cart(None, vec![cheap.clone()]);
+    assert_eq!(
+        sales::quote_draft(&s.w.db, &seller, Some(&kept.summary.id), &same)
+            .unwrap()
+            .total,
+        "15,000"
+    );
+    refused!(
+        sales::quote_sale(&s.w.db, &seller, &same),
+        OpsError::Denied { .. }
+    );
     cheap.unit_price = Some("14000".into());
     refused!(
         s.draft_as(

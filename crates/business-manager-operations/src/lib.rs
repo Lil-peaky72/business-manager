@@ -12,11 +12,13 @@ pub mod catalog;
 pub mod context;
 pub mod customers;
 mod error;
+pub mod insight;
 pub mod locations;
 pub mod payments;
 pub mod pricing;
 pub mod returns;
 pub mod sales;
+pub mod settings;
 pub mod stock;
 pub mod transfers;
 

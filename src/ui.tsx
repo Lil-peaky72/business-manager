@@ -112,3 +112,27 @@ export function ConfirmDialog({ ask, onClose }: { ask: Ask; onClose: () => void 
 
 export function textOf(data: FormData, name: string): string { return String(data.get(name) ?? "").trim(); }
 export function optionalOf(data: FormData, name: string): string | null { return textOf(data, name) || null; }
+
+export type Tab = { id: string; label: string };
+export function ModuleTabs({ label, tabs, current, onSelect }: { label: string; tabs: Tab[]; current: string; onSelect: (id: string) => void }) {
+  return <div className="module-tabs" role="tablist" aria-label={label}>{tabs.map((tab) => <button key={tab.id} role="tab" aria-selected={tab.id === current} className={tab.id === current ? "selected" : ""} onClick={() => onSelect(tab.id)}>{tab.label}</button>)}</div>;
+}
+
+/** "2 hours ago"; a plain date once it is older than a week. */
+export function timeAgo(utc: string, now = Date.now()): string {
+  const then = Date.parse(utc);
+  if (Number.isNaN(then)) return utc;
+  const minutes = Math.floor(Math.max(0, now - then) / 60000);
+  const say = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return say(minutes, "minute");
+  if (minutes < 24 * 60) return say(Math.floor(minutes / 60), "hour");
+  if (minutes < 7 * 24 * 60) return say(Math.floor(minutes / (24 * 60)), "day");
+  return new Date(then).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+/** 2026-12-07 as "7 Dec 2026", without shifting the day between time zones. */
+export function longDate(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  if (!year || !month || !day) return date;
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}

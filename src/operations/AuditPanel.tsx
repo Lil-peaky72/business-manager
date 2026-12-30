@@ -4,10 +4,10 @@ import { auditActors, searchAudit, type AuditEvent } from "./api";
 
 const categories: [string, string][] = [
   ["", "All actions"], ["products", "Products & units"], ["categories", "Categories"], ["prices", "Prices"], ["locations", "Branches & locations"],
-  ["stock", "Stock entries"], ["transfers", "Transfers"], ["customers", "Customers"], ["sales", "Sales"], ["payments", "Payments & refunds"], ["returns", "Returns"], ["employees", "Employees"], ["roles", "Roles & permissions"], ["denied", "Denied attempts"],
+  ["stock", "Stock entries"], ["transfers", "Transfers"], ["customers", "Customers"], ["sales", "Sales"], ["payments", "Payments & refunds"], ["returns", "Returns"], ["employees", "Employees"], ["roles", "Roles & permissions"], ["settings", "Business settings"], ["denied", "Denied attempts"],
 ];
 const PAGE = 50;
-const NO_FILTER = { search: "", category: "", actorUserId: "", dateFrom: "", dateTo: "", offset: 0 };
+const NO_FILTER = { search: "", category: "" as string, actorUserId: "", dateFrom: "", dateTo: "", offset: 0 };
 
 /** "stock.receipt_posted" reads as "Stock: receipt posted". */
 export function actionText(action: string): string {
@@ -25,9 +25,9 @@ function valueText(value: unknown): string {
   return String(value);
 }
 
-/** The one audit history, shown under Administration and Reports & Audit. */
-export function AuditPanel() {
-  const [filter, setFilter] = useState(NO_FILTER);
+/** The one audit history. */
+export function AuditPanel({ category = "" }: { category?: string | undefined }) {
+  const [filter, setFilter] = useState({ ...NO_FILTER, category });
   const [openId, setOpenId] = useState<string | null>(null);
   const actors = useLoad(auditActors, []);
   const events = useLoad(() => searchAudit({ ...filter, limit: PAGE }), [filter]);

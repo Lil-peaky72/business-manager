@@ -15,7 +15,7 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-07 | Sync in first pilot | Local single-device pilot first or multi-device sync pilot | Do not call local-only prototype production-ready | Open |
 | D-08 | Customer-specific pricing | Quantity tiers only or customer price lists | Quantity tiers first unless pilot validates need | Open |
 | D-09 | Credit policy | Balance tracking, limits/due dates, approval | Reliable balances and allocations; limits/approval configurable | Open |
-| D-10 | Unit precision | Integer-only per product or decimal precision | Define precision per unit/product; reject unsupported fractions | Open |
+| D-10 | Unit precision and rounding | Integer-only per product or decimal precision | Precision is set per product and unsupported fractions are refused. Money is rounded half-up to the cent, once per line. Approved by the owner on 2026-12-29 | Decided |
 | D-11 | Accounting depth | Operational controls or full double-entry GL | Source transactions/balances first; GL requires reviewed scope | Open |
 | D-12 | Supplier returns | MVP or defer with workaround | Validate with pilot | Open |
 | D-13 | Payment methods/integrations | Manual references or live integrations | Manual cash/bank/mobile-money references first; no paid API without approval | Proposed |

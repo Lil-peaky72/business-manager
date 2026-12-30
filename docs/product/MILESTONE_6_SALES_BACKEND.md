@@ -1,6 +1,6 @@
 # Milestone 6 — Wholesale Sales: Backend
 
-**Status:** Backend implemented on `feat/milestone-6-sales-backend`; awaiting review. The frontend is not part of this delivery.
+**Status:** Backend merged into `main` (pull request 11). The screens were added afterwards; see [APP_LAYOUT.md](APP_LAYOUT.md).
 **Date:** 2026-12-29
 
 ## 1. What works
@@ -48,7 +48,7 @@ The database itself also refuses to: change a posted sale, payment, return or al
 | `payment.allocate`, `return.create`, `refund.issue` | ✓ | | |
 | `customer.credit.configure`, `payment.reverse` | owner only | | |
 
-This follows the approved role baseline: a seller prepares sales and can post credit sales, and a cashier completes drafts and takes the money. The owner can change it. The upgrade adds only these new permissions to existing roles, so anything the owner removed earlier stays removed.
+This follows the approved role baseline: a seller prepares sales and can post credit sales, and a cashier completes drafts and takes the money. The owner approved these defaults on 2026-12-29 and can change them. The upgrade adds only these new permissions to existing roles, so anything the owner removed earlier stays removed.
 
 ## 5. Tests
 
@@ -84,7 +84,7 @@ Run locally on Linux on 2026-12-29:
 
 | Decision | Interim behaviour |
 |---|---|
-| D-10 Rounding | Half-up to the cent, once per line, as recommended in ARCHITECTURE_DECISIONS. It lives in one function |
+| D-10 Rounding | **Decided 2026-12-29.** Half-up to the cent, once per line. It lives in one function |
 | D-09 Credit policy | Credit is off for each customer until the owner allows it. The limit is optional. No due dates |
 | D-02 Tax and document content | No tax fields, rates or documents |
 | D-03 Numbering | Provisional: `MAIN-SAL-`, `MAIN-PAY-`, `MAIN-RTN-`, `MAIN-RFD-` |
@@ -94,7 +94,6 @@ Run locally on Linux on 2026-12-29:
 
 ## 7. Known limitations
 
-- **There is no sales screen yet**, so the app cannot be used to sell until the frontend is built.
 - Only the owner can sign in. Staff rules are tested but not usable in the app until employee sign-in exists.
 - A sale draws from one location.
 - Discounts are per line. Any discount needs permission; there is no allowed percentage, because none has been approved.
@@ -107,4 +106,3 @@ Run locally on Linux on 2026-12-29:
 ## 8. Remaining risks
 
 - The migration is permanent once applied, and the app does not back itself up first. Copy `business.db` and `database.key` before opening real data.
-- Rounding and the default permissions should be confirmed before real use.

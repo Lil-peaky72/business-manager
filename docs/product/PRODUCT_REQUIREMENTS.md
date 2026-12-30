@@ -55,7 +55,9 @@ Desktop-first Windows experience; keyboard/mouse workflows, clear business/branc
 **Maintainability:** domain logic separated from UI/infrastructure; avoid unnecessary dependencies and paid services.
 
 ## 6. Navigation and screen structure
-The primary navigation is grouped into seven modules, in this order:
+**Superseded on 2026-12-29.** The owner supplied the application layout, which has ten sidebar pages. The current structure is in [APP_LAYOUT.md](APP_LAYOUT.md). The list below stays as the record of the required scope: its workflows are still required, including Purchasing & Suppliers and Cash & Expenses, which have no page in the new layout yet.
+
+The primary navigation was grouped into seven modules, in this order:
 
 1. **Dashboard** — business overview, daily activity and operational alerts.
 2. **Business Administration** — business setup, branches, employees and roles, devices, synchronization, backups, licensing and application settings.

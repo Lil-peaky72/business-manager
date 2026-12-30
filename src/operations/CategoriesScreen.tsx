@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Status, textOf, optionalOf, useLoad, useSubmit, type Ask } from "../ui";
 import { createCategory, createUnit, listCategories, listUnits, setCategoryActive, updateCategory, updateUnit, type Category, type Unit } from "./api";
-import type { ScreenProps } from "./InventoryModule";
+import type { ScreenProps } from "../access";
 
 export function CategoriesScreen({ access, notify }: ScreenProps) {
   const categories = useLoad(listCategories, []);
