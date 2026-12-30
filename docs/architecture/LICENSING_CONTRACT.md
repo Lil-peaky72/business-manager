@@ -61,6 +61,10 @@ A licence holds: id, serial, key id, business id and name, edition, limits (bran
 
 When closed, the owner can still download all records, make and restore backups, send a request and enter a licence. Staff see that they should ask the owner. **No licence state deletes data.** Rust refuses the closed commands with `licence_ended`; the screens only follow.
 
+**None of this needs the internet.** The end date is inside the signed licence, and Rust compares it with the date before every command, also in a program that was never restarted. Dates are counted in UTC, so in Tanzania a licence closes at 3 a.m. after its last day.
+
+A clock that stands still, or is put back every morning, does not stop the licence either: when the program was open for 25 hours without the date moving on, one day is counted. A shop that works 10 hours a day can stretch a licence this way, but not for ever, and all its sales carry the wrong date.
+
 Setting the clock back does not reopen the app, and neither does restoring an older backup on the same computer: the newest licence, the start of the trial and the latest day are also kept in `licence.memory`, protected by Windows, outside the records. A new licence repairs a clock that once ran ahead.
 
 ## 6. The developer's file

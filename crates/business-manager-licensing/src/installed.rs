@@ -8,6 +8,7 @@ use ed25519_dalek::SigningKey;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::time::Duration;
 
 use crate::{
     ActivationRequest, Licence, Limits, State, TrustedKeys, key_id, state_on, verify_licence,
@@ -15,6 +16,10 @@ use crate::{
 };
 
 const LATEST_SEEN: &str = "licence.latest_seen";
+/// Seconds the program was open since the latest day last changed.
+const OPEN_ON_DAY: &str = "licence.open_on_day";
+/// 25 hours, so that a clock that is right always changes the date first.
+const LONGER_THAN_A_DAY: u64 = 25 * 60 * 60;
 /// A clock may be corrected by a day without comment.
 const CLOCK_TOLERANCE_DAYS: i64 = 1;
 
@@ -101,6 +106,14 @@ fn latest_seen(connection: &Connection) -> rusqlite::Result<Option<String>> {
 /// Remembers the latest day this computer has seen, so setting the clock back
 /// does not lengthen a licence. The host calls it when the program starts.
 pub fn note_today(db: &mut Database, trusted: &TrustedKeys) -> Result<()> {
+    note_use(db, trusted, Duration::ZERO)
+}
+
+/// Like [`note_today`], after the program was open for `open_for` since the last
+/// note. No program can be open for more than a day on one date, so if it was,
+/// the clock stands still or is put back again and again, and the day moves on
+/// without it. None of this needs the internet.
+pub fn note_use(db: &mut Database, trusted: &TrustedKeys, open_for: Duration) -> Result<()> {
     db.transaction(|tx| {
         // Counted from here and not from the business's first day, so a version
         // that begins to ask for licences does not close anyone at once.
@@ -110,10 +123,30 @@ pub fn note_today(db: &mut Database, trusted: &TrustedKeys) -> Result<()> {
                 [TRIAL_FROM],
             )?;
         }
-        tx.execute(
+        let moved_on = tx.execute(
             "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,date('now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE excluded.value>value",
             [LATEST_SEEN],
+        )? > 0;
+        if open_for.is_zero() && !moved_on {
+            return Ok(());
+        }
+        let before = meta(tx, OPEN_ON_DAY)?.and_then(|v| v.parse().ok());
+        let mut open = match moved_on {
+            true => 0,
+            false => before.unwrap_or(0_u64).saturating_add(open_for.as_secs()),
+        };
+        if open >= LONGER_THAN_A_DAY {
+            open = 0;
+            tx.execute(
+                "UPDATE app_meta SET value=date(value,'+1 day'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key=?1",
+                [LATEST_SEEN],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![OPEN_ON_DAY, open.to_string()],
         )?;
         Ok(())
     })

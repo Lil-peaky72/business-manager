@@ -15,6 +15,7 @@
 | Barcodes | One code for each pack; scanning on New sale |
 | Receipts | 80 mm and 58 mm. They say they are not fiscal receipts |
 | Icon | BM, on the program, its installer and the Licence Manager |
+| Licence without internet | Tried on the app with no internet and the clock moved forward: it sold until the last paid day, refused at midnight UTC without a restart, stayed closed with the clock put back, and opened again with a pasted renewal. New: a clock that stands still no longer keeps a licence open for ever |
 | Opening databases | The encryption library now finishes starting before any database is opened. Before, several opened at the very same moment could be refused |
 | Licensing | On: the developer's public key is built in, with a 14-day trial |
 

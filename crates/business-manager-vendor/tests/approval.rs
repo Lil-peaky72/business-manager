@@ -4,6 +4,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bm_core::actor::{Actor, ActorProvider};
 use business_manager_db::Database;
@@ -343,6 +344,61 @@ fn a_clock_set_back_is_noticed_and_gains_nothing() {
     installed::note_today(&mut s.db, &trusted).unwrap();
     let now = s.status(&trusted);
     assert_eq!((now.state, now.clock_set_back), (State::Expired, true));
+}
+
+#[test]
+fn a_clock_that_stands_still_does_not_make_a_licence_last_for_ever() {
+    let mut d = desk();
+    let mut s = Shop::new(5);
+    let trusted = d.vault.trusted().unwrap();
+    let id = d
+        .vault
+        .approve(
+            &s.request(),
+            &terms("2020-01-01", Some("2098-06-30")),
+            &Contact::default(),
+        )
+        .unwrap()
+        .id;
+    s.paste(&trusted, &d.vault.licence_text(&id).unwrap())
+        .unwrap();
+    let hours = |n: u64| Duration::from_secs(n * 60 * 60);
+    installed::note_today(&mut s.db, &trusted).unwrap();
+    // From here on this computer's clock never passes the last paid day.
+    s.see("2098-06-30");
+    for _ in 0..3 {
+        installed::note_use(&mut s.db, &trusted, hours(8)).unwrap();
+    }
+    // A program can be open for a whole day on one date.
+    assert_eq!(s.status(&trusted).state, State::Valid);
+    installed::note_use(&mut s.db, &trusted, hours(1)).unwrap();
+    assert_eq!(s.status(&trusted).state, State::Expired);
+    assert!(installed::is_closed(&s.db, &trusted).unwrap());
+}
+
+#[test]
+fn a_clock_that_is_right_is_never_hurried() {
+    let d = desk();
+    let mut s = Shop::new(6);
+    let trusted = d.vault.trusted().unwrap();
+    let seen = |s: &Shop| -> String {
+        s.db.read(|c| {
+            c.query_row(
+                "SELECT value FROM app_meta WHERE key='licence.latest_seen'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
+    };
+    installed::note_today(&mut s.db, &trusted).unwrap();
+    let today = seen(&s);
+    // Open all of yesterday, and still open today.
+    s.see(&licensing::date(licensing::days(&today).unwrap() - 1));
+    installed::note_use(&mut s.db, &trusted, Duration::from_secs(1)).unwrap();
+    assert_eq!(seen(&s), today);
+    installed::note_use(&mut s.db, &trusted, Duration::from_secs(23 * 60 * 60)).unwrap();
+    assert_eq!(seen(&s), today);
 }
 
 #[test]

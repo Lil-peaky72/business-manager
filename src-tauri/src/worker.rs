@@ -22,7 +22,7 @@ const LICENCE_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 const RETRY_LICENCE: Duration = Duration::from_secs(15 * 60);
 /// After a failed backup, such as an unplugged drive.
 const RETRY_BACKUP: Duration = Duration::from_secs(60 * 60);
-const EVERY_HOUR: Duration = Duration::from_secs(60 * 60);
+const NOTE_DAY_EVERY: Duration = Duration::from_secs(10 * 60);
 
 pub fn start(database: Arc<EncryptedDatabase>) {
     let spawned = std::thread::Builder::new()
@@ -44,7 +44,8 @@ pub struct Worker {
     backup_after: Option<Instant>,
     licence_after: Option<Instant>,
     health_after: Option<Instant>,
-    day_after: Option<Instant>,
+    /// Up to here the time that the program was open is noted.
+    noted: Instant,
 }
 
 impl Worker {
@@ -54,7 +55,7 @@ impl Worker {
             backup_after: None,
             licence_after: None,
             health_after: None,
-            day_after: None,
+            noted: Instant::now(),
         }
     }
 
@@ -116,19 +117,21 @@ impl Worker {
         });
     }
 
-    /// Notes the day, for a program that stays open for weeks.
+    /// Notes the day and how long the program was open, so that a licence ends
+    /// on its day without internet, and also if the clock stands still.
     fn note_day(&mut self) {
-        if self.day_after.is_some_and(|at| Instant::now() < at) {
+        let open_for = self.noted.elapsed();
+        if open_for < NOTE_DAY_EVERY {
             return;
         }
         let trusted = self.database.licence_keys();
         if let Err(error) = self
             .database
-            .with_licence(|db| installed::note_today(db, trusted))
+            .with_licence(|db| installed::note_use(db, trusted, open_for))
         {
             log::warn!("licence: {error}");
         }
-        self.day_after = Some(Instant::now() + EVERY_HOUR);
+        self.noted += open_for;
     }
 
     fn look_for_licence(&mut self) {
