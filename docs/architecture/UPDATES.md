@@ -32,7 +32,7 @@ The program asks GitHub for one small file. It sends nothing about the business;
 | File | For |
 |---|---|
 | `Business-Manager-<version>-setup.exe` | New customers. Holds everything, also the part of Windows that shows pages |
-| `Business-Manager-<version>-update.exe` | The program itself, for customers who already have it. Much smaller |
+| `Business-Manager-<version>-update.exe` | The program itself, for customers who already have it. About 9 MB instead of 307 MB |
 | `latest.json` | What customers' programs read |
 
 3. When the checks on `main` are green, the developer opens the draft and presses **Publish release**. Only then do customers see it. To stop offering a version, delete the release; computers that already installed it keep it.

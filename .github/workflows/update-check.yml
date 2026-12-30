@@ -40,7 +40,9 @@ jobs:
           $built = "src-tauri/target/release/bundle/nsis"
           npx tauri build --config src-tauri/update.conf.json --config trial.json
           Get-Item "$built/*_x64-setup.exe" | Move-Item -Destination trial/now.exe
-          npx tauri build --config src-tauri/update.conf.json --config later.json
+          # In two steps, as `release.yml` does it.
+          npx tauri build --no-bundle --config later.json
+          npx tauri bundle --bundles nsis --config src-tauri/update.conf.json --config later.json
           Get-Item "$built/*_99.0.0_x64-setup.exe" | Move-Item -Destination trial/later.exe
           Get-Item "$built/*_99.0.0_x64-setup.exe.sig" | Move-Item -Destination trial/later.exe.sig
           node scripts/update-file.mjs trial/later.exe http://127.0.0.1:8765/later.exe trial/latest.json 99.0.0

@@ -32,11 +32,13 @@ When the screen locked itself while a window such as *Change password* was open,
 | Rust tests of the parts that changed (desktop app, licences, register, Licence Manager) | All passed |
 | Every page, form and record opened in Kiswahili in a real browser, on a filled database | 207 buttons pressed. The English that was found was translated; what is left was typed by the business |
 | Window sizes 1672, 1366, 1280 and 1024 wide | Words that did not fit were shortened |
+| A real update on Windows, pressed on the screen | The later version was installed and opened again by itself in about 5 seconds, with the business, its product and the copy of the records. The update file is about 9 MB; the full installer is about 307 MB |
 | First day and end of the trial, with the date moved forward | Notice, closed page and staff page shown as described |
 
 ## Not checked here
 
 - **A real notice through ntfy.** The test uses a server on the same computer, because ntfy cannot be reached from the build environment.
+- **The `release` workflow.** It runs only on `main` and needs the owner's secrets. Its build steps are the same as in the update check.
 - **WhatsApp and the email program opening on Windows.**
 - **The Kiswahili by a native speaker.** The owner does this before release.
 
