@@ -1,0 +1,19 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { LogoMark } from "../Logo";
+import { Field } from "../ui";
+
+export type Brand = { name: string; line: string; foot: string };
+const ours: Brand = { name: "Business Manager", line: "Smarter Business. Greater Control.", foot: "Private local workspace · Offline-first" };
+
+export function AuthLayout({ title, subtitle, brand = ours, children }: { title: string; subtitle: string; brand?: Brand; children: ReactNode }) {
+  return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><LogoMark size={40} /><span>{brand.name}<small>{brand.line}</small></span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}<div className="auth-foot"><span className="online-dot" /> {brand.foot}</div></div></main>;
+}
+/** Typed twice, because a hidden mistake would lock the person out. */
+export function NewPassword({ label, hint }: { label: string; hint?: string }) {
+  const [first, setFirst] = useState("");
+  const [second, setSecond] = useState("");
+  const again = useRef<HTMLInputElement>(null);
+  useEffect(() => again.current?.setCustomValidity(first === second ? "" : "The two passwords are not the same."), [first, second]);
+  return <><Field label={label} hint={hint}><input name="password" type="password" required minLength={12} autoComplete="new-password" placeholder="At least 12 characters" onChange={(event) => setFirst(event.target.value)} /></Field>
+    <Field label="Type it again"><input ref={again} type="password" required autoComplete="new-password" onChange={(event) => setSecond(event.target.value)} /></Field></>;
+}

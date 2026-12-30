@@ -14,16 +14,18 @@ export const setCostingMethod = (method: CostingMethod) => invoke<BusinessDetail
 export const chooseFolder = () => invoke<string | null>("choose_folder");
 export const chooseBackupFile = () => invoke<string | null>("choose_backup_file");
 
-export type LicenceNotice = { closed: boolean; closesOn: string | null; daysLeft: number | null; show: boolean };
+export type LicenceNotice = { closed: boolean; closesOn: string | null; daysLeft: number | null; show: boolean; trial: boolean; message: string | null; contact: string | null };
 export type LicenceStatus = {
   state: "none" | "valid" | "refresh_due" | "grace" | "expired" | "not_started" | "suspended" | "revoked" | "other_computer"; licenceId: string | null; edition: string | null; modules: string[];
   limits: { branches: number | null; computers: number | null; users: number | null } | null; usage: { branches: number; computers: number; users: number }; overLimit: string[];
-  endsOn: string | null; closesOn: string | null; closed: boolean; daysLeft: number | null; clockSetBack: boolean; canImport: boolean;
+  endsOn: string | null; closesOn: string | null; closed: boolean; daysLeft: number | null; clockSetBack: boolean; canImport: boolean; trial: boolean; message: string | null; contact: string | null; canFetch: boolean;
 };
 export const licenceNotice = () => invoke<LicenceNotice>("licence_notice");
 export const licenceNoticeSeen = () => invoke<void>("licence_notice_seen");
 export const licenceStatus = () => invoke<LicenceStatus>("licence_status");
 export const licenceRequest = () => invoke<string>("licence_request");
+/** Asks the vendor's address for a newer approval now. */
+export const fetchLicence = () => invoke<LicenceStatus>("fetch_licence");
 export const importLicence = (text: string) => invoke<LicenceStatus>("import_licence", { text });
 
 export type BackupSettings = { folder: string; everyDays: number | null; keepLast: number | null };

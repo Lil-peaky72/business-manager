@@ -35,15 +35,15 @@ use business_manager_operations::purchasing::{
     self, Order, OrderInput, Page, PurchaseFilter, Receipt, ReceiptInput as GoodsReceiptInput,
     RecordRef,
 };
-use business_manager_operations::reports::{self, Report, ReportFile, ReportChoice, ReportRequest};
+use business_manager_operations::reports::{self, Report, ReportChoice, ReportFile, ReportRequest};
 use business_manager_operations::returns::{self, ReturnInput, ReturnPreview, SaleReturn};
 use business_manager_operations::sales::{
     self, DraftRef, PostSaleInput, Quote, Sale, SaleFilter, SaleInput, SalePage,
 };
 use business_manager_operations::settings::{self, BusinessDetails, BusinessDetailsInput};
 use business_manager_operations::stock::{
-    self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, LowStock, MovementFilter,
-    MovementPage, Position,
+    self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, LowStock,
+    MovementFilter, MovementPage, Position,
 };
 use business_manager_operations::suppliers::{
     self, ContactInput, Supplier, SupplierFilter, SupplierInput, SupplierPage, SupplierStatement,

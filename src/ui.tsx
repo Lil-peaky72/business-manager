@@ -172,6 +172,8 @@ export function RecordPicker<T extends { id: string }>({ label, value, onChange,
 }
 
 export function textOf(data: FormData, name: string): string { return String(data.get(name) ?? "").trim(); }
+/** Exactly as typed, for passwords. */
+export function rawOf(event: FormEvent<HTMLFormElement>, name: string): string { return String(new FormData(event.currentTarget).get(name) ?? ""); }
 export function optionalOf(data: FormData, name: string): string | null { return textOf(data, name) || null; }
 
 export type Tab = { id: string; label: string };

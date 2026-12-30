@@ -2,6 +2,9 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
+licence-manager/src-tauri/target/
+licence-manager/src-tauri/gen/
+*.bmvault
 *.log
 .env
 .env.*

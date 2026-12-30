@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { LockKeyhole } from "lucide-react";
 import type { SessionInfo } from "../commands";
-import { AuthLayout } from "../auth/AuthScreens";
+import { AuthLayout } from "../auth/AuthLayout";
 import { Dialog, longDate } from "../ui";
 import type { LicenceNotice } from "./api";
 import { BackupPanel, Download } from "./BackupPanel";
@@ -12,11 +12,12 @@ const daysText = (days: number) => (days <= 0 ? "today" : days === 1 ? "tomorrow
 /** Every day in the last month, when the program is opened. */
 export function LicenceNoticeDialog({ notice, isOwner, onRenew, onClose }: { notice: LicenceNotice; isOwner: boolean; onRenew: () => void; onClose: () => void }) {
   const [saved, setSaved] = useState<string | null>(null);
-  const title = `Your licence ends ${daysText(notice.daysLeft ?? 0)}`;
+  const title = `Your ${notice.trial ? "trial" : "licence"} ends ${daysText(notice.daysLeft ?? 0)}`;
   return <Dialog label={title} className="wide" onClose={onClose}><div className="form-stack">
-    <div><h3>{title}</h3><p>{isOwner ? `After ${longDate(notice.closesOn ?? "")} this program closes until you enter a new licence. Your records are not deleted. Download your information now, so you have your own copy.` : `This program closes after ${longDate(notice.closesOn ?? "")}. Tell the owner, who can renew it and download the records.`}</p></div>
+    <div><h3>{title}</h3><p>{isOwner ? `After ${longDate(notice.closesOn ?? "")} this program closes until your vendor approves a new licence. Your records are not deleted. Download your information now, so you have your own copy.${notice.contact ? ` To renew, write to ${notice.contact}.` : ""}` : `This program closes after ${longDate(notice.closesOn ?? "")}. Tell the owner, who can renew it and download the records.`}</p></div>
+    {notice.message && <p className="vendor-message"><strong>Message from your vendor</strong>{notice.message}</p>}
     {saved && <p className="inline-note" role="status">{saved}</p>}
-    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{isOwner ? "Remind me tomorrow" : "OK"}</button>{isOwner && <><button type="button" className="button secondary" onClick={onRenew}>Enter a licence</button><Download bare notify={setSaved} /></>}</div>
+    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{isOwner ? "Remind me tomorrow" : "OK"}</button>{isOwner && <><button type="button" className="button secondary" onClick={onRenew}>Open licence</button><Download bare notify={setSaved} /></>}</div>
   </div></Dialog>;
 }
 

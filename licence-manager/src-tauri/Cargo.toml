@@ -1,0 +1,33 @@
+[workspace]
+
+[package]
+name = "licence-manager"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The developer's program for approving and controlling licences. Never given to customers."
+
+[lib]
+name = "licence_manager_lib"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+business-manager-vendor = { path = "../../crates/business-manager-vendor" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

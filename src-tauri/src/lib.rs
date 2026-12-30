@@ -4,6 +4,7 @@ pub mod database;
 pub mod files;
 pub mod identity;
 pub mod key;
+pub mod licence_fetch;
 pub mod operations_commands;
 pub mod system_commands;
 pub mod worker;
@@ -218,6 +219,7 @@ pub fn configure<R: Runtime>(
             system_commands::licence_status,
             system_commands::licence_request,
             system_commands::import_licence,
+            system_commands::fetch_licence,
             system_commands::backup_status,
             system_commands::new_recovery_code,
             system_commands::confirm_recovery_code,

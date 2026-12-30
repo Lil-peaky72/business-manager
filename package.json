@@ -13,7 +13,10 @@
     "test": "vitest run",
     "test:native": "cargo test --manifest-path src-tauri/Cargo.toml --workspace",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "licences:dev": "vite --config licence-manager/vite.config.ts",
+    "licences:build": "tsc --noEmit && vite build --config licence-manager/vite.config.ts",
+    "licences:desktop": "cd licence-manager && tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

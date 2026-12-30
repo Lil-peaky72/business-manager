@@ -9,7 +9,7 @@ const titles: Record<string, string> = {
   "customer.activated": "Customer reactivated", "customer.created": "New customer added", "customer.credit_changed": "Credit terms changed", "customer.deactivated": "Customer deactivated", "customer.updated": "Customer details updated",
   "employee.created": "New employee added", "employee.deactivated": "Employee deactivated", "employee.password_changed": "Password changed", "employee.reactivated": "Employee reactivated", "employee.sign_in_added": "Sign-in given", "employee.sign_in_changed": "Sign-in changed", "employee.updated": "Employee details updated",
   "expense.category_saved": "Kind of expense saved", "expense.posted": "Expense paid", "expense.rejected": "Expense rejected", "expense.requested": "Expense waiting for approval",
-  "goods_receipt.posted": "Goods received", "goods_receipt.reversed": "Delivery reversed", "licence.imported": "Licence saved",
+  "goods_receipt.posted": "Goods received", "goods_receipt.reversed": "Delivery reversed", "licence.imported": "Licence saved", "licence.received": "Licence received from the vendor",
   "location.activated": "Location reactivated", "location.created": "New location added", "location.deactivated": "Location deactivated", "location.updated": "Location changed",
   "payment.credit_applied": "Customer credit used", "payment.received": "Payment received", "payment.refunded": "Refund paid", "payment.reversed": "Payment reversed",
   "price.cancelled": "Price cancelled", "price.created": "New price set", "price.ended": "Price ended", "price.superseded": "Price replaced",

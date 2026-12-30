@@ -38,6 +38,7 @@ sha2 = "0.10"
 log = "0.4"
 
 [dev-dependencies]
+business-manager-vendor = { path = "../crates/business-manager-vendor" }
 tauri = { version = "2", features = ["test"] }
 tempfile = "3"
 

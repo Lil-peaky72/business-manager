@@ -1,23 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { currentSession, login, registerBusiness, type SessionInfo } from "../commands";
-import { LogoMark } from "../Logo";
 import { changePassword, joinService, resetOwnerPassword } from "../system/api";
 import { RestoreForm } from "../system/RestoreForm";
-import { Dialog, Field, FormError, textOf, useSubmit } from "../ui";
-
-export function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
-  return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><LogoMark size={40} /><span>Business Manager<small>Smarter Business. Greater Control.</small></span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}<div className="auth-foot"><span className="online-dot" /> Private local workspace · Offline-first</div></div></main>;
-}
-const raw = (event: FormEvent<HTMLFormElement>, name: string) => String(new FormData(event.currentTarget).get(name) ?? "");
-/** Typed twice, because a hidden mistake would lock the person out. */
-function NewPassword({ label, hint }: { label: string; hint?: string }) {
-  const [first, setFirst] = useState("");
-  const [second, setSecond] = useState("");
-  const again = useRef<HTMLInputElement>(null);
-  useEffect(() => again.current?.setCustomValidity(first === second ? "" : "The two passwords are not the same."), [first, second]);
-  return <><Field label={label} hint={hint}><input name="password" type="password" required minLength={12} autoComplete="new-password" placeholder="At least 12 characters" onChange={(event) => setFirst(event.target.value)} /></Field>
-    <Field label="Type it again"><input ref={again} type="password" required autoComplete="new-password" onChange={(event) => setSecond(event.target.value)} /></Field></>;
-}
+import { Dialog, Field, FormError, rawOf as raw, textOf, useSubmit } from "../ui";
+import { AuthLayout, NewPassword } from "./AuthLayout";
 
 type Way = "choose" | "create" | "join" | "restore";
 /** A computer with no business yet. */

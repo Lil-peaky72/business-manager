@@ -26,6 +26,7 @@ use zeroize::Zeroizing;
 
 use crate::database::EncryptedDatabase;
 use crate::identity::{IdentityState, Service};
+use crate::licence_fetch;
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -235,6 +236,19 @@ commands! {
     import_licence(text: String) -> LicenceStatus => |host| {
         let (actor, key) = (host.actor()?, host.signing_key()?);
         host.database.with_operations(|db| installed::import_licence(db, &actor, host.database.licence_keys(), &key, &text))
+    };
+
+    /// Fetches the vendor's newest approval now instead of waiting.
+    fetch_licence() -> LicenceStatus => |host| {
+        host.owner()?;
+        match licence_fetch::fetch(&host.database) {
+            Err(OpsError::NotFound(_)) => return Err(OpsError::conflict(
+                "Your vendor has not approved this business yet. Send the request below first.",
+            )),
+            other => other?,
+        };
+        let (actor, key) = (host.actor()?, host.signing_key()?);
+        host.database.with_operations(|db| installed::licence_status(db, &actor, host.database.licence_keys(), &key))
     };
 
     backup_status() -> BackupStatus => |host| {
