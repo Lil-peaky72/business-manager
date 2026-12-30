@@ -18,6 +18,8 @@ pub enum OpsError {
     },
     Conflict(String),
     InsufficientStock(String),
+    /// The licence ended. Only downloading, backup, restore and a new licence work.
+    LicenceEnded,
     /// The local database is not open.
     Unavailable,
     /// Details stay in Rust; the screen only learns that the operation failed.
@@ -51,6 +53,7 @@ impl OpsError {
             Self::Invalid { .. } => "invalid",
             Self::Conflict(_) => "conflict",
             Self::InsufficientStock(_) => "insufficient_stock",
+            Self::LicenceEnded => "licence_ended",
             Self::Unavailable => "unavailable",
             Self::Storage(_) => "storage",
         }
@@ -65,6 +68,9 @@ impl fmt::Display for OpsError {
             Self::NotFound(what) => write!(f, "That {what} was not found."),
             Self::Invalid { message, .. } | Self::Conflict(message) => f.write_str(message),
             Self::InsufficientStock(message) => f.write_str(message),
+            Self::LicenceEnded => f.write_str(
+                "The licence has ended. The owner can still download all records and enter a new licence.",
+            ),
             Self::Unavailable => f.write_str("The local database is not available."),
             Self::Storage(_) => {
                 f.write_str("The local data operation failed. Nothing was changed.")

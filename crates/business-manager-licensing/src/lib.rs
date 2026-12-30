@@ -1,10 +1,10 @@
 //! Licences: what they say, how they are signed, and what state they are in.
 //!
 //! The vendor signs a licence for one business. The app checks it offline with
-//! public keys built into it, and holds no private key. Whether a lapsed licence
-//! should limit anything is the owner's open decision (D-17), so this crate only
-//! reports a state. It never stops work, and by design it never can stop
-//! reading, export, backup or restore.
+//! public keys built into it, and holds no private key. During the last month the
+//! owner is told every day to download the records. After the last day everyday
+//! work closes. Downloading, backup, restore and entering a new licence never
+//! close, and nothing is deleted.
 
 pub mod installed;
 
@@ -168,6 +168,12 @@ pub(crate) fn days(date: &str) -> Option<i64> {
 }
 
 impl Licence {
+    /// The last day of work: the end date and the days allowed after it.
+    pub fn closes_on(&self) -> Option<String> {
+        let end = self.ends_on.as_deref().and_then(days)?;
+        Some(date(end + i64::from(self.grace_days)))
+    }
+
     /// Checks that the vendor's tool never signs something meaningless.
     pub fn check(&self) -> Result<(), &'static str> {
         let text = |value: &str, max| !value.trim().is_empty() && value.chars().count() <= max;

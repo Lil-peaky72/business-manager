@@ -3,9 +3,13 @@
 
 use std::sync::Arc;
 
+use bm_core::actor::{Actor, ActorProvider};
+use business_manager_db::Database;
 use business_manager_identity::{
+    staff::{self, Account, AccountInput},
     BusinessProfile, Identity, IdentityError, Registration, Secret, SessionInfo,
 };
+use business_manager_operations::OpsError;
 use tauri::State;
 
 use crate::database::EncryptedDatabase;
@@ -66,4 +70,49 @@ pub async fn business_profile(
     state: State<'_, IdentityState>,
 ) -> Result<BusinessProfile, IdentityError> {
     run(state, |s| s.profile()).await
+}
+
+#[tauri::command]
+pub async fn change_password(
+    state: State<'_, IdentityState>,
+    current: Secret,
+    new_password: Secret,
+) -> Result<SessionInfo, IdentityError> {
+    run(state, move |s| s.change_password(current, new_password)).await
+}
+
+async fn manage<T: Send + 'static>(
+    state: State<'_, IdentityState>,
+    database: State<'_, Arc<EncryptedDatabase>>,
+    operation: impl FnOnce(&mut Database, &Actor) -> Result<T, OpsError> + Send + 'static,
+) -> Result<T, OpsError> {
+    let (identity, database) = (state.inner().clone(), database.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let actor = identity
+            .require_actor()
+            .map_err(|_| OpsError::NotAuthenticated)?;
+        database.with_business(|db| operation(db, &actor))
+    })
+    .await
+    .map_err(|e| OpsError::Storage(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn list_staff_accounts(
+    state: State<'_, IdentityState>,
+    database: State<'_, Arc<EncryptedDatabase>>,
+) -> Result<Vec<Account>, OpsError> {
+    manage(state, database, |db, actor| staff::list_accounts(db, actor)).await
+}
+
+#[tauri::command]
+pub async fn save_staff_account(
+    state: State<'_, IdentityState>,
+    database: State<'_, Arc<EncryptedDatabase>>,
+    input: AccountInput,
+) -> Result<Account, OpsError> {
+    manage(state, database, move |db, actor| {
+        staff::save_account(db, actor, &input)
+    })
+    .await
 }

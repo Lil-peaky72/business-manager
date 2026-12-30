@@ -169,7 +169,7 @@ pub struct Report {
     pub rows: Vec<ReportRow>,
     /// One per column; `None` where adding up means nothing or is not known.
     pub totals: Vec<Option<String>>,
-    /// Things the reader must know, as codes: `estimated_average_cost`,
+    /// Things the reader must know, as codes: `cost_moving_average` or `cost_fifo`,
     /// `cost_incomplete`, `cash_is_not_sales`, `not_full_accounts`,
     /// `excludes_goods_on_the_way`, `accounts_no_due_date_as_not_due`.
     pub notes: Vec<&'static str>,
@@ -587,7 +587,7 @@ fn stock_on_hand(session: &Session<'_>, range: &Range, sees_cost: bool) -> Resul
     let costs = if sees_cost {
         costing::replay(session.connection(), &session.business_id)?
     } else {
-        Costs::default()
+        Costs::hidden()
     };
     let mut statement = session.connection().prepare(
         "SELECT p.id,p.sku,p.name,l.name,b.name,u.symbol,p.qty_scale,k.on_hand_base FROM stock_balance k
@@ -630,7 +630,7 @@ fn stock_on_hand(session: &Session<'_>, range: &Range, sees_cost: bool) -> Resul
     let mut notes = vec!["excludes_goods_on_the_way"];
     if sees_cost {
         columns.push(money("estimatedValue"));
-        notes.push("estimated_average_cost");
+        notes.push(costs.method.note());
     }
     if incomplete {
         notes.push("cost_incomplete");
@@ -942,7 +942,7 @@ fn profit(session: &Session<'_>, range: &Range) -> Result<Table> {
     let gross = cost.map(|c| sold - returned - c);
     let result = gross.zip(losses).map(|(g, l)| g - l - expenses);
     let known = |value: Option<i64>| value.map_or(Cell::Unknown, Cell::Money);
-    let mut notes = vec!["estimated_average_cost", "not_full_accounts"];
+    let mut notes = vec![costs.method.note(), "not_full_accounts"];
     if result.is_none() {
         notes.push("cost_incomplete");
     }
@@ -1188,6 +1188,22 @@ fn csv(report: &Report, table: &Table) -> Result<String> {
 }
 
 /// The same report as a CSV file. Who exported what is audited.
+/// The name an export will have. Also checks that this user may make it.
+pub fn file_name(db: &Database, actor: &Actor, request: &ReportRequest) -> Result<String> {
+    context::read(db, actor, |session| {
+        session.require("report.export", context::Scope::Any)?;
+        Ok(name_of(session, &build(session, request)?.0))
+    })
+}
+
+fn name_of(session: &Session<'_>, report: &Report) -> String {
+    let period = match (&report.date_from, &report.date_to) {
+        (Some(from), Some(to)) => format!("{from}-to-{to}"),
+        _ => session.today.clone(),
+    };
+    format!("{}-{period}.csv", report.kind.name().replace('_', "-"))
+}
+
 pub fn export_report(
     db: &mut Database,
     actor: &Actor,
@@ -1211,7 +1227,7 @@ pub fn export_report(
             Some(json!({"report": report.kind.name(), "period": period, "branches": report.branches, "rows": report.rows.len()})),
         )?;
         Ok(ReportFile {
-            file_name: format!("{}-{period}.csv", report.kind.name().replace('_', "-")),
+            file_name: name_of(session, &report),
             content,
         })
     })

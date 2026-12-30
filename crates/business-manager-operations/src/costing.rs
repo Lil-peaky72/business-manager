@@ -1,20 +1,54 @@
 //! What stock and sold goods cost, worked out from the ledger when asked for.
 //!
-//! The owner has not chosen a costing method (D-27). Until then this applies the
-//! recommended one, a moving weighted average over the whole business, and every
-//! figure from it is an estimate that says so. Nothing here is stored, so
-//! choosing another method later changes no records.
+//! The owner chooses the method: a moving weighted average, or first in, first
+//! out (FIFO). Both look at the whole business, not one branch. Nothing here is
+//! stored, so changing the method changes no records, only the answer.
 //!
 //! Costs come only from what was typed on openings, receipts and deliveries.
-//! Goods that came in without a cost make their product's cost unknown until
-//! its stock next runs out. An unknown cost is reported as unknown, never as zero.
+//! Goods that came in without a cost have an unknown cost: with the average,
+//! until the product's stock next runs out; with FIFO, until those goods are
+//! gone. An unknown cost is reported as unknown, never as zero.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use crate::amounts::{line_amount, share_of};
 use crate::{OpsError, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    MovingAverage,
+    Fifo,
+}
+
+impl Method {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::MovingAverage => "moving_average",
+            Self::Fifo => "fifo",
+        }
+    }
+
+    /// The database allows only the two codes.
+    pub fn from_code(code: &str) -> Self {
+        if code == "fifo" {
+            Self::Fifo
+        } else {
+            Self::MovingAverage
+        }
+    }
+
+    /// The note a report carries, so a printed figure says how it was made.
+    pub fn note(self) -> &'static str {
+        match self {
+            Self::MovingAverage => "cost_moving_average",
+            Self::Fifo => "cost_fifo",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Held {
@@ -35,14 +69,24 @@ pub struct Issue {
     pub cost: Option<i64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Costs {
+    pub method: Method,
     pub held: HashMap<String, Held>,
     pub issues: Vec<Issue>,
 }
 
 impl Costs {
-    /// Value of part of a product's stock at its average cost.
+    /// For someone who may not see costs.
+    pub fn hidden() -> Self {
+        Self {
+            method: Method::MovingAverage,
+            held: HashMap::new(),
+            issues: Vec::new(),
+        }
+    }
+
+    /// Value of part of a product's stock, such as one location's share of it.
     pub fn value_of(&self, product_id: &str, quantity: i64) -> Result<Option<i64>> {
         match self.held.get(product_id) {
             Some(Held {
@@ -92,6 +136,163 @@ impl Pool {
     }
 }
 
+/// Goods that came in together, oldest first.
+struct Layer {
+    /// The movement that brought them.
+    id: String,
+    quantity: i64,
+    cost: Option<i64>,
+}
+
+#[derive(Default)]
+struct Layers {
+    layers: VecDeque<Layer>,
+    /// Below zero when more left than was recorded as coming in.
+    quantity: i64,
+}
+
+impl Layers {
+    /// Leaves out what an earlier shortage already used up.
+    fn arriving(&mut self, id: &str, quantity: i64, cost: Option<i64>) -> Result<Option<Layer>> {
+        let used = quantity.min((-self.quantity).max(0));
+        self.quantity += quantity;
+        let rest = quantity - used;
+        if rest == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Layer {
+            id: id.to_owned(),
+            quantity: rest,
+            cost: cost.map(|c| share_of(c, rest, quantity)).transpose()?,
+        }))
+    }
+
+    fn put(&mut self, id: &str, quantity: i64, cost: Option<i64>) -> Result<()> {
+        let layer = self.arriving(id, quantity, cost)?;
+        self.layers.extend(layer);
+        Ok(())
+    }
+
+    /// Goods that had left come back to where they were: the front.
+    fn put_back(&mut self, id: &str, quantity: i64, cost: Option<i64>) -> Result<()> {
+        if let Some(layer) = self.arriving(id, quantity, cost)? {
+            self.layers.push_front(layer);
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, quantity: i64) -> Result<Option<i64>> {
+        self.quantity -= quantity;
+        let mut wanted = quantity;
+        // Nothing recorded to take from: the cost is not known.
+        let mut cost = (!self.layers.is_empty()).then_some(0);
+        while wanted > 0 {
+            let Some(layer) = self.layers.front_mut() else {
+                break;
+            };
+            let taken = wanted.min(layer.quantity);
+            let part = layer
+                .cost
+                .map(|c| share_of(c, taken, layer.quantity))
+                .transpose()?;
+            layer.quantity -= taken;
+            layer.cost = layer.cost.zip(part).map(|(c, p)| c - p);
+            cost = cost.zip(part).map(|(c, p)| c + p);
+            wanted -= taken;
+            if layer.quantity == 0 {
+                self.layers.pop_front();
+            }
+        }
+        Ok(cost)
+    }
+
+    /// Undoes an arrival: what is left of it goes first, then the oldest.
+    fn undo(&mut self, id: &str, quantity: i64) -> Result<()> {
+        if let Some(at) = self.layers.iter().position(|layer| layer.id == id) {
+            let layer = self.layers.remove(at).expect("found above");
+            self.layers.push_front(layer);
+        }
+        self.take(quantity)?;
+        Ok(())
+    }
+
+    fn value(&self) -> Option<i64> {
+        self.layers
+            .iter()
+            .try_fold(0, |sum, layer| layer.cost.map(|c| sum + c))
+    }
+}
+
+/// One product's stock under the chosen method.
+enum Stock {
+    Average(Pool),
+    Fifo(Layers),
+}
+
+impl Stock {
+    fn new(method: Method) -> Self {
+        match method {
+            Method::MovingAverage => Self::Average(Pool::default()),
+            Method::Fifo => Self::Fifo(Layers::default()),
+        }
+    }
+
+    fn put(&mut self, id: &str, quantity: i64, cost: Option<i64>) -> Result<()> {
+        match self {
+            Self::Average(pool) => pool.put(quantity, cost),
+            Self::Fifo(layers) => layers.put(id, quantity, cost)?,
+        }
+        Ok(())
+    }
+
+    fn put_back(&mut self, id: &str, quantity: i64, cost: Option<i64>) -> Result<()> {
+        match self {
+            Self::Average(pool) => pool.put(quantity, cost),
+            Self::Fifo(layers) => layers.put_back(id, quantity, cost)?,
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, quantity: i64) -> Result<Option<i64>> {
+        match self {
+            Self::Average(pool) => pool.take(quantity),
+            Self::Fifo(layers) => layers.take(quantity),
+        }
+    }
+
+    fn undo(&mut self, id: Option<&str>, quantity: i64, cost: Option<i64>) -> Result<()> {
+        match self {
+            Self::Average(pool) => pool.remove(quantity, cost),
+            Self::Fifo(layers) => layers.undo(id.unwrap_or_default(), quantity)?,
+        }
+        Ok(())
+    }
+
+    fn held(&self) -> Held {
+        match self {
+            Self::Average(pool) => Held {
+                quantity: pool.quantity,
+                value: pool.value,
+            },
+            Self::Fifo(layers) => Held {
+                quantity: layers.quantity,
+                value: layers.value(),
+            },
+        }
+    }
+
+    /// Goods found by a count are taken to cost what the rest cost on average.
+    fn share(&self, quantity: i64) -> Result<Option<i64>> {
+        match self.held() {
+            Held {
+                quantity: held,
+                value: Some(value),
+            } if held > 0 => share_of(value, quantity, held).map(Some),
+            _ => Ok(None),
+        }
+    }
+}
+
 struct Row {
     id: String,
     product_id: String,
@@ -111,6 +312,12 @@ struct Row {
 
 /// Replays the whole ledger in the order it happened.
 pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
+    let method: String = connection.query_row(
+        "SELECT costing_method FROM business WHERE id=?1",
+        [business_id],
+        |row| row.get(0),
+    )?;
+    let method = Method::from_code(&method);
     let mut statement = connection.prepare(
         "SELECT m.id,m.product_id,m.branch_id,m.business_date,m.qty_base,m.movement_type,m.source_line_id,m.reverses_id,
                 COALESCE(d.unit_cost_minor,g.unit_cost_minor),COALESCE(d.factor_num,g.factor_num,1),
@@ -125,14 +332,17 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
          WHERE m.business_id=?1 ORDER BY m.rowid",
     )?;
     let mut rows = statement.query(params![business_id])?;
-    let mut pools: HashMap<String, Pool> = HashMap::new();
+    let mut pools: HashMap<String, Stock> = HashMap::new();
     // What each movement was worth, so a reversal undoes exactly that.
     let mut worth: HashMap<String, Option<i64>> = HashMap::new();
     // Quantity and cost per sale line, for returns.
     let mut sold: HashMap<String, (i64, Option<i64>)> = HashMap::new();
     // Quantity and cost on the way, per transfer line.
     let mut transit: HashMap<String, Pool> = HashMap::new();
-    let mut costs = Costs::default();
+    let mut costs = Costs {
+        method,
+        ..Costs::hidden()
+    };
     while let Some(row) = rows.next()? {
         let row = Row {
             id: row.get(0)?,
@@ -148,7 +358,9 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
             scale: row.get(11)?,
             origin: row.get(12)?,
         };
-        let pool = pools.entry(row.product_id.clone()).or_default();
+        let pool = pools
+            .entry(row.product_id.clone())
+            .or_insert_with(|| Stock::new(method));
         let size = row.quantity.abs();
         let issue = |kind, cost| Issue {
             product_id: row.product_id.clone(),
@@ -163,7 +375,7 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
                     .unit_cost
                     .map(|c| line_amount(c, size, row.factor.0, row.factor.1, row.scale))
                     .transpose()?;
-                pool.put(size, cost);
+                pool.put(&row.id, size, cost)?;
                 cost
             }
             "sale" => {
@@ -177,7 +389,7 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
                     Some((quantity, Some(cost))) => Some(share_of(*cost, size, *quantity)?),
                     _ => None,
                 };
-                pool.put(size, cost);
+                pool.put_back(&row.id, size, cost)?;
                 costs.issues.push(issue("sale_return", cost.map(|c| -c)));
                 cost
             }
@@ -195,7 +407,7 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
                     Some(on_the_way) => on_the_way.take(size)?,
                     None => None,
                 };
-                pool.put(size, cost);
+                pool.put_back(&row.id, size, cost)?;
                 cost
             }
             "reversal" => {
@@ -205,20 +417,16 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
                     .and_then(|id| worth.get(id).copied())
                     .flatten();
                 if row.quantity > 0 {
-                    pool.put(size, cost);
+                    pool.put_back(&row.id, size, cost)?;
                     transit.remove(&row.source_line_id);
                 } else {
-                    pool.remove(size, cost);
+                    pool.undo(row.reverses_id.as_deref(), size, cost)?;
                 }
                 cost
             }
-            // A count or correction. Extra goods are taken to cost the average.
             "adjustment" if row.quantity > 0 => {
-                let cost = match pool.value {
-                    Some(value) if pool.quantity > 0 => Some(share_of(value, size, pool.quantity)?),
-                    _ => None,
-                };
-                pool.put(size, cost);
+                let cost = pool.share(size)?;
+                pool.put(&row.id, size, cost)?;
                 costs.issues.push(issue("adjustment", cost.map(|c| -c)));
                 cost
             }
@@ -257,15 +465,7 @@ pub fn replay(connection: &Connection, business_id: &str) -> Result<Costs> {
     }
     costs.held = pools
         .into_iter()
-        .map(|(product, pool)| {
-            (
-                product,
-                Held {
-                    quantity: pool.quantity,
-                    value: pool.value,
-                },
-            )
-        })
+        .map(|(product, stock)| (product, stock.held()))
         .collect();
     Ok(costs)
 }
@@ -304,5 +504,46 @@ mod tests {
         pool.put(3, Some(100));
         let taken: i64 = (0..3).map(|_| pool.take(1).unwrap().unwrap()).sum();
         assert_eq!(taken, 100);
+    }
+
+    #[test]
+    fn first_in_is_first_out() {
+        let mut layers = Layers::default();
+        layers.put("a", 10, Some(1000)).unwrap();
+        layers.put("b", 10, Some(2000)).unwrap();
+        // Ten at 100, then two at 200.
+        assert_eq!(layers.take(12).unwrap(), Some(1400));
+        assert_eq!((layers.quantity, layers.value()), (8, Some(1600)));
+        // Three of those come back and are the next to go again.
+        layers.put_back("r", 3, Some(350)).unwrap();
+        assert_eq!(layers.take(3).unwrap(), Some(350));
+        assert_eq!(layers.take(8).unwrap(), Some(1600));
+        assert_eq!((layers.quantity, layers.value()), (0, Some(0)));
+    }
+
+    #[test]
+    fn fifo_keeps_an_unknown_cost_to_its_own_goods() {
+        let mut layers = Layers::default();
+        layers.put("a", 2, Some(200)).unwrap();
+        layers.put("b", 1, None).unwrap();
+        layers.put("c", 2, Some(500)).unwrap();
+        assert_eq!(layers.value(), None);
+        assert_eq!(layers.take(2).unwrap(), Some(200));
+        assert_eq!(layers.take(2).unwrap(), None);
+        assert_eq!(layers.take(1).unwrap(), Some(250));
+    }
+
+    #[test]
+    fn fifo_undoes_the_right_delivery_and_survives_a_shortage() {
+        let mut layers = Layers::default();
+        layers.put("a", 5, Some(500)).unwrap();
+        layers.put("b", 5, Some(1000)).unwrap();
+        layers.undo("b", 5).unwrap();
+        assert_eq!((layers.quantity, layers.value()), (5, Some(500)));
+        // Two branches sold the same goods before they heard of each other.
+        assert_eq!(layers.take(7).unwrap(), Some(500));
+        assert_eq!(layers.take(1).unwrap(), None);
+        layers.put("c", 10, Some(1000)).unwrap();
+        assert_eq!((layers.quantity, layers.value()), (7, Some(700)));
     }
 }

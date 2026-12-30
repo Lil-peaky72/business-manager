@@ -15,6 +15,7 @@ pub enum AccessError {
     Unauthorized,
     NotFound,
     Conflict,
+    LicenceEnded,
     Storage(String),
 }
 
@@ -25,6 +26,7 @@ impl fmt::Display for AccessError {
             Self::Unauthorized => write!(f, "permission denied"),
             Self::NotFound => write!(f, "record not found"),
             Self::Conflict => write!(f, "record conflicts with existing business data"),
+            Self::LicenceEnded => write!(f, "The licence has ended."),
             Self::Storage(_) => write!(f, "local data operation failed"),
         }
     }
@@ -63,13 +65,26 @@ impl AccessActor {
     ) -> Result<Self, AccessError> {
         let context = database.read(|connection| {
             connection.query_row(
-                "SELECT b.id, d.id
-                 FROM branch b
-                 JOIN device d ON d.business_id=b.business_id AND d.branch_id=b.id
-                 WHERE b.business_id=?1 AND b.is_active=1 AND d.status='active'
-                 ORDER BY CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id
-                 LIMIT 1",
-                [&actor.business_id],
+                // Someone whose roles are all for other branches acts for one of
+                // those, as long as one computer keeps every branch's records.
+                "WITH here AS (
+                   SELECT b.id AS branch_id, d.id AS device_id FROM branch b
+                   JOIN device d ON d.business_id=b.business_id AND d.branch_id=b.id
+                   WHERE b.business_id=?1 AND b.is_active=1 AND d.status='active'
+                   ORDER BY d.id IS NOT (SELECT device_id FROM sync_connection WHERE id=1),
+                            CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id
+                   LIMIT 1),
+                 held AS (
+                   SELECT ur.scope_branch_id AS branch_id FROM user_role ur
+                   LEFT JOIN branch b ON b.business_id=ur.business_id AND b.id=ur.scope_branch_id
+                   WHERE ur.business_id=?1 AND ur.user_id=?2
+                     AND (ur.scope_branch_id IS NULL OR b.is_active=1))
+                 SELECT CASE WHEN EXISTS(SELECT 1 FROM held)
+                               AND NOT EXISTS(SELECT 1 FROM held WHERE branch_id IS NULL OR branch_id=here.branch_id)
+                               AND NOT EXISTS(SELECT 1 FROM sync_connection)
+                             THEN (SELECT min(branch_id) FROM held) ELSE here.branch_id END,
+                        here.device_id FROM here",
+                params![actor.business_id, actor.user_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
         })?;
@@ -212,9 +227,8 @@ fn ensure_actor(
             SELECT 1 FROM device d JOIN branch b
               ON b.business_id=d.business_id AND b.id=d.branch_id
             WHERE d.business_id=?1 AND d.id=?2 AND d.status='active' AND b.is_active=1
-              AND (?3 IS NULL OR d.branch_id=?3)
         )",
-        params![actor.business_id, actor.device_id, actor.branch_id],
+        params![actor.business_id, actor.device_id],
         |row| row.get(0),
     )?;
     if !device_active {
@@ -422,6 +436,24 @@ impl AccessControl {
                 Some(employee_json(&after)?))?;
             Ok(after)
         })
+    }
+
+    /// The sign-in account of an employee, which an edit must keep.
+    pub fn linked_user(
+        db: &Database,
+        actor: &AccessActor,
+        employee_id: &str,
+    ) -> Result<Option<String>, AccessError> {
+        Ok(db.read(|connection| {
+            connection
+                .query_row(
+                    "SELECT linked_user_id FROM employee WHERE business_id=?1 AND id=?2",
+                    params![actor.business_id, employee_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map(Option::flatten)
+        })?)
     }
 
     pub fn set_employee_active(

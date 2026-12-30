@@ -486,6 +486,15 @@ pub fn write<T>(
     result
 }
 
+/// Work inside a transaction that another trusted service already opened.
+pub fn within<T>(
+    connection: &Connection,
+    actor: &Actor,
+    work: impl FnOnce(&Session<'_>) -> Result<T>,
+) -> Result<T> {
+    work(&Session::open(connection, actor)?)
+}
+
 pub fn my_permissions(db: &Database, actor: &Actor) -> Result<MyPermissions> {
     read(db, actor, |session| session.permissions())
 }

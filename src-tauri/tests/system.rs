@@ -10,6 +10,8 @@ use business_manager_lib::database::{EncryptedDatabase, DATABASE_FILE, KEY_FILE}
 use business_manager_lib::identity::IdentityState;
 use business_manager_lib::key::KeyProtector;
 use business_manager_lib::worker::Worker;
+use business_manager_licensing::{self as licensing, TrustedKeys};
+use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::Manager;
@@ -32,7 +34,10 @@ struct App {
 
 /// Starts the program on a data folder, even one it cannot open.
 fn start(data: &Path) -> App {
-    let database = Arc::new(EncryptedDatabase::new(Box::new(Plain)));
+    start_trusting(data, TrustedKeys::default())
+}
+fn start_trusting(data: &Path, keys: TrustedKeys) -> App {
+    let database = Arc::new(EncryptedDatabase::new(Box::new(Plain)).with_licence_keys(keys));
     let started = database
         .initialize(&DatabaseContext {
             data_dir: data.to_owned(),
@@ -133,7 +138,7 @@ fn a_business_survives_its_computer() {
     );
     let licence = app.call("licence_status", json!({})).unwrap();
     assert_eq!(licence["state"], "none");
-    assert_eq!(licence["limitsWork"], false);
+    assert_eq!(licence["closed"], false);
     assert!(app
         .call("licence_request", json!({}))
         .unwrap()
@@ -218,4 +223,113 @@ fn a_business_survives_its_computer() {
         .is_file());
     drop(app);
     assert!(start(pc.path()).started);
+}
+
+/// The last month is announced; then everyday work closes, and the owner can
+/// still take everything out and open it again with a new licence.
+#[test]
+fn an_ended_licence_closes_work_but_never_the_way_out() {
+    let vendor = SigningKey::from_bytes(&[9; 32]);
+    let public = vendor.verifying_key().to_bytes();
+    let keys = TrustedKeys::from_json(&format!(
+        r#"{{"keys":[{{"id":"{}","publicKey":"{}"}}]}}"#,
+        licensing::key_id(&public),
+        public
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ))
+    .unwrap();
+    let pc = tempfile::tempdir().unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let app = start_trusting(pc.path(), keys);
+    app.call(
+        "register_business",
+        json!({"registration": {"businessName": "Test Traders", "ownerName": "Owner", "login": "owner", "password": PASSWORD}}),
+    )
+    .unwrap();
+    app.sign_in(PASSWORD).unwrap();
+    let quiet = app.call("licence_notice", json!({})).unwrap();
+    assert_eq!(
+        (&quiet["closed"], &quiet["show"]),
+        (&json!(false), &json!(false))
+    );
+
+    let request = app.call("licence_request", json!({})).unwrap();
+    let request = licensing::read_request(request.as_str().unwrap()).unwrap();
+    let licence = |serial, ends: &str| {
+        licensing::sign_licence(
+            &licensing::Licence {
+                licence_id: "L-1".into(),
+                serial,
+                key_id: licensing::key_id(&public),
+                business_id: request.business_id.clone(),
+                business_name: request.business_name.clone(),
+                edition: "standard".into(),
+                modules: vec![],
+                limits: Default::default(),
+                installations: vec![],
+                standing: licensing::Standing::Active,
+                issued_on: "2026-01-01".into(),
+                starts_on: "2026-01-01".into(),
+                ends_on: Some(ends.into()),
+                refresh_by: None,
+                grace_days: 0,
+            },
+            &vendor,
+        )
+    };
+    // Staff and settings made while it was open.
+    app.call(
+        "create_employee",
+        json!({"input": {"employeeNumber": "E1", "fullName": "Amina", "phone": null, "email": null, "jobTitle": null, "homeBranchId": null}}),
+    )
+    .unwrap();
+    let ended = app
+        .call("import_licence", json!({"text": licence(1, "2026-01-31")}))
+        .unwrap();
+    assert_eq!(ended["closed"], true);
+    assert_eq!(
+        app.call("licence_notice", json!({})).unwrap()["closed"],
+        true
+    );
+    for cmd in [
+        "my_permissions",
+        "dashboard",
+        "list_branches",
+        "list_staff_accounts",
+    ] {
+        assert_eq!(app.code(cmd, json!({})), "licence_ended", "{cmd}");
+    }
+    assert_eq!(
+        app.call("list_employees", json!({"includeInactive": true}))
+            .unwrap_err(),
+        json!("The licence has ended.")
+    );
+    let out = app
+        .call("export_all_records", json!({"folder": drive.path()}))
+        .unwrap();
+    let staff = fs::read_to_string(Path::new(out["folder"].as_str().unwrap()).join("employee.csv"))
+        .unwrap();
+    assert!(staff.contains("Amina"));
+    let code = app.call("new_recovery_code", json!({})).unwrap();
+    app.call(
+        "confirm_recovery_code",
+        json!({"id": code["id"], "code": code["code"]}),
+    )
+    .unwrap();
+    app.call(
+        "set_backup_settings",
+        json!({"input": {"folder": drive.path(), "everyDays": null, "keepLast": null}}),
+    )
+    .unwrap();
+    app.call("back_up_now", json!({})).unwrap();
+
+    app.call("import_licence", json!({"text": licence(2, "2099-01-31")}))
+        .unwrap();
+    let staff = app
+        .call("list_employees", json!({"includeInactive": true}))
+        .unwrap();
+    assert_eq!(staff[0]["full_name"], "Amina");
+    app.call("dashboard", json!({})).unwrap();
 }

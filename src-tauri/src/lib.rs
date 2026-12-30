@@ -1,6 +1,7 @@
 pub mod access_control;
 pub mod access_control_commands;
 pub mod database;
+pub mod files;
 pub mod identity;
 pub mod key;
 pub mod operations_commands;
@@ -66,6 +67,15 @@ pub fn configure<R: Runtime>(
             identity::logout,
             identity::current_session,
             identity::business_profile,
+            identity::change_password,
+            identity::list_staff_accounts,
+            identity::save_staff_account,
+            files::choose_folder,
+            files::choose_backup_file,
+            files::save_report,
+            operations_commands::set_costing_method,
+            system_commands::licence_notice,
+            system_commands::licence_notice_seen,
             access_control_commands::list_employees,
             access_control_commands::create_employee,
             access_control_commands::update_employee,
@@ -242,6 +252,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)

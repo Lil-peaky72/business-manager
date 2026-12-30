@@ -13,6 +13,7 @@ use business_manager_operations::catalog::{
     ProductPage, ProductUnitInput, Unit, UnitInput,
 };
 use business_manager_operations::context::{self, MyPermissions};
+use business_manager_operations::costing::Method;
 use business_manager_operations::customers::{
     self, Customer, CustomerFilter, CustomerInput, CustomerPage, Statement,
 };
@@ -66,7 +67,7 @@ async fn run<T: Send + 'static>(
         let actor = identity
             .require_actor()
             .map_err(|_| OpsError::NotAuthenticated)?;
-        database.with_operations(|db| operation(db, &actor))
+        database.with_business(|db| operation(db, &actor))
     })
     .await
     .map_err(|e| OpsError::Storage(e.to_string()))?;
@@ -96,6 +97,8 @@ commands! {
         settings::business_details(db, actor);
     update_business_details(input: BusinessDetailsInput) -> BusinessDetails => |db, actor|
         settings::update_business_details(db, actor, &input);
+    set_costing_method(method: Method) -> BusinessDetails => |db, actor|
+        settings::set_costing_method(db, actor, method);
     dashboard() -> Dashboard => |db, actor|
         insight::dashboard(db, actor);
     system_health() -> Health => |db, actor|

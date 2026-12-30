@@ -25,7 +25,6 @@ pub struct EmployeePayload {
     pub email: Option<String>,
     pub job_title: Option<String>,
     pub home_branch_id: Option<String>,
-    pub linked_user_id: Option<String>,
 }
 
 impl From<EmployeePayload> for EmployeeInput {
@@ -37,7 +36,8 @@ impl From<EmployeePayload> for EmployeeInput {
             email: value.email,
             job_title: value.job_title,
             home_branch_id: value.home_branch_id,
-            linked_user_id: value.linked_user_id,
+            // Only the staff service links an account to an employee.
+            linked_user_id: None,
         }
     }
 }
@@ -125,7 +125,9 @@ pub async fn update_employee(
     let audit_id = new_id()?;
     let now = utc_now();
     run(identity, database, move |db, actor| {
-        AccessControl::update_employee(db, actor, &employee_id, &audit_id, &input.into(), &now, reason.as_deref())
+        let mut input = EmployeeInput::from(input);
+        input.linked_user_id = AccessControl::linked_user(db, actor, &employee_id)?;
+        AccessControl::update_employee(db, actor, &employee_id, &audit_id, &input, &now, reason.as_deref())
     }).await
 }
 

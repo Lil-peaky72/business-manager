@@ -9,6 +9,7 @@ use bm_core::database::{
 };
 use business_manager_db::{Database, DatabaseError as EngineError};
 use business_manager_identity::{IdentityError, Store};
+use business_manager_licensing::{installed, TrustedKeys};
 use business_manager_operations::OpsError;
 use business_manager_recovery::{finish_pending, remove_leftovers, Prepared};
 use rusqlite::ErrorCode;
@@ -19,12 +20,17 @@ pub use business_manager_recovery::{DATABASE_FILE, KEY_FILE};
 pub const DEVICE_KEY_FILE: &str = "device.key";
 /// Copies made before this version changed the structure of the records.
 const UPGRADE_COPIES: &str = "before-upgrade";
+/// Public keys whose licences this build accepts. Empty until the vendor has
+/// made a signing key; nothing depends on a licence meanwhile.
+const LICENCE_KEYS: &str = include_str!("../resources/trust/licence-keys.json");
 
 /// The mutex-guarded handle required by DATABASE_INTERFACE.md.
 pub struct EncryptedDatabase {
     protector: Box<dyn KeyProtector>,
     database: Mutex<Option<Database>>,
     data_dir: OnceLock<PathBuf>,
+    /// Public keys whose licences count.
+    trusted: TrustedKeys,
 }
 
 impl EncryptedDatabase {
@@ -33,7 +39,18 @@ impl EncryptedDatabase {
             protector,
             database: Mutex::new(None),
             data_dir: OnceLock::new(),
+            trusted: TrustedKeys::from_json(LICENCE_KEYS).unwrap_or_default(),
         }
+    }
+
+    /// For tests: accept licences signed by other keys than the built-in ones.
+    pub fn with_licence_keys(mut self, trusted: TrustedKeys) -> Self {
+        self.trusted = trusted;
+        self
+    }
+
+    pub fn licence_keys(&self) -> &TrustedKeys {
+        &self.trusted
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Database>> {
@@ -50,6 +67,8 @@ impl EncryptedDatabase {
         let database = slot.as_mut().ok_or_else(|| {
             crate::access_control::AccessError::Storage("database is not initialized".to_owned())
         })?;
+        self.require_open_licence(database)
+            .map_err(|_| crate::access_control::AccessError::LicenceEnded)?;
         operation(database)
     }
 
@@ -105,17 +124,35 @@ impl EncryptedDatabase {
             })?;
         let mut database = Database::open_keeping_copy(&path, &key, data_dir.join(UPGRADE_COPIES))
             .map_err(translate)?;
-        business_manager_licensing::installed::note_today(&mut database).map_err(|e| {
-            DatabaseError {
-                code: DatabaseErrorCode::Internal,
-                detail: e.to_string(),
-            }
+        installed::note_today(&mut database).map_err(|e| DatabaseError {
+            code: DatabaseErrorCode::Internal,
+            detail: e.to_string(),
         })?;
         Ok(database)
     }
 
-    /// Runs a catalogue, pricing, location or stock operation. The services
-    /// check the actor again inside their own transaction.
+    fn require_open_licence(&self, database: &Database) -> Result<(), OpsError> {
+        if installed::is_closed(database, &self.trusted)? {
+            return Err(OpsError::LicenceEnded);
+        }
+        Ok(())
+    }
+
+    /// Runs everyday work: everything a business records and looks at. Closed
+    /// once the licence has ended.
+    pub fn with_business<T>(
+        &self,
+        operation: impl FnOnce(&mut Database) -> Result<T, OpsError>,
+    ) -> Result<T, OpsError> {
+        let mut slot = self.lock();
+        let database = slot.as_mut().ok_or(OpsError::Unavailable)?;
+        self.require_open_licence(database)?;
+        operation(database)
+    }
+
+    /// Runs what must always work: licence, backup, restore, full download and
+    /// sending recorded work. The services check the actor again inside their
+    /// own transaction.
     pub fn with_operations<T>(
         &self,
         operation: impl FnOnce(&mut Database) -> Result<T, OpsError>,

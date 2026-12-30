@@ -5,9 +5,12 @@ mod common;
 mod firm;
 
 use bm_core::actor::Actor;
+use business_manager_operations::costing::Method;
 use business_manager_operations::reports::{self, ALL_REPORTS, Report, ReportKind, ReportRequest};
 use business_manager_operations::transfers::{self, TransferInput, TransferLineInput};
-use business_manager_operations::{OpsError, customers, insight, locations, money, suppliers};
+use business_manager_operations::{
+    OpsError, customers, insight, locations, money, settings, suppliers,
+};
 use firm::*;
 
 /// One cell by its row's first text cell and the column's key.
@@ -50,11 +53,33 @@ fn profit_uses_the_moving_average_and_agrees_with_stock_value() {
     assert_eq!(line("stockLosses"), yes("-600"));
     assert_eq!(line("expenses"), yes("-250"));
     assert_eq!(line("result"), yes("50"));
-    assert!(profit.notes.contains(&"estimated_average_cost"));
+    assert!(profit.notes.contains(&"cost_moving_average"));
     // Bought 3,000 less 900 sold less 600 lost leaves 1,500 on the shelf.
     let stock = f.run(ReportKind::StockOnHand);
     assert_eq!(cell(&stock, "OIL", "onHand"), yes("10"));
     assert_eq!(total(&stock, "estimatedValue"), yes("1,500"));
+
+    // First in, first out: the same records, another answer, and nothing lost.
+    let staff = f.w.staff("said", "Store Manager", None);
+    refused!(
+        settings::set_costing_method(&mut f.w.db, &staff, Method::Fifo),
+        OpsError::Denied { .. }
+    );
+    let now = settings::set_costing_method(&mut f.w.db, &f.owner, Method::Fifo).unwrap();
+    assert_eq!(now.costing_method, Method::Fifo);
+    let profit = f.run(ReportKind::Profit);
+    // Eight sold at 100, two of them back, then four lost at 100.
+    assert_eq!(cell(&profit, "costOfGoods", "amount"), yes("-600"));
+    assert_eq!(cell(&profit, "stockLosses", "amount"), yes("-400"));
+    assert_eq!(cell(&profit, "result", "amount"), yes("550"));
+    assert!(profit.notes.contains(&"cost_fifo"));
+    // 3,000 less 600 less 400: the ten bought later at 200.
+    let stock = f.run(ReportKind::StockOnHand);
+    assert_eq!(total(&stock, "estimatedValue"), yes("2,000"));
+    settings::set_costing_method(&mut f.w.db, &f.owner, Method::MovingAverage).unwrap();
+    assert_eq!(f.w.audit_count("business.costing_changed"), 2);
+    let profit = f.run(ReportKind::Profit);
+    assert_eq!(cell(&profit, "result", "amount"), yes("50"));
 
     // One delivery without a cost makes later figures unknown, not cheaper.
     f.deliver("receipt-0003", "1", None);
@@ -64,6 +89,10 @@ fn profit_uses_the_moving_average_and_agrees_with_stock_value() {
     assert_eq!(cell(&profit, "costOfGoods", "amount"), None);
     assert_eq!(cell(&profit, "result", "amount"), None);
     assert!(profit.notes.contains(&"cost_incomplete"));
+    // FIFO still knows what the older goods cost.
+    settings::set_costing_method(&mut f.w.db, &f.owner, Method::Fifo).unwrap();
+    let fifo = f.run(ReportKind::Profit);
+    assert_eq!(cell(&fifo, "costOfGoods", "amount"), yes("-800"));
     assert_eq!(
         total(&f.run(ReportKind::StockOnHand), "estimatedValue"),
         None

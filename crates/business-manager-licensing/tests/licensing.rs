@@ -104,7 +104,7 @@ fn a_licence_goes_from_request_to_revocation_without_touching_the_records() {
 
     let now = import_licence(&mut s.db, &s.owner, &trusted, &s.device, &first).unwrap();
     assert_eq!(
-        (now.state, now.over_limit.len(), now.limits_work),
+        (now.state, now.over_limit.len(), now.closed),
         (State::Valid, 0, false)
     );
     let id = now.licence_id.unwrap();
@@ -300,4 +300,117 @@ fn a_clock_set_back_is_noticed_and_gains_nothing() {
     installed::note_today(&mut s.db).unwrap();
     let now = licence_status(&s.db, &s.owner, &trusted, &s.device).unwrap();
     assert_eq!((now.state, now.clock_set_back), (State::Expired, true));
+}
+
+#[test]
+fn the_last_month_is_announced_daily_and_then_only_the_way_out_stays_open() {
+    let vendor = tempfile::tempdir().unwrap();
+    let v = vendor.path();
+    let mut s = shop(4);
+    tool(v, &["keygen", "k"]).unwrap();
+    let trusted = TrustedKeys::from_json(&tool(v, &["public", "k"]).unwrap()).unwrap();
+    let tell = |s: &Shop| installed::notice(&s.db, &s.owner, &trusted).unwrap();
+    let day = |s: &Shop, offset: i64| -> String {
+        s.db.read(|c| c.query_row("SELECT date('now',?1||' days')", [offset], |r| r.get(0)))
+            .unwrap()
+    };
+    // Without a licence nothing closes and nobody is disturbed.
+    assert!(!tell(&s).show && !tell(&s).closed);
+    std::fs::write(
+        v.join("r"),
+        activation_request(&s.db, &s.owner, &s.device, "0.1.0").unwrap(),
+    )
+    .unwrap();
+    let far = day(&s, 40);
+    let text = tool(
+        v,
+        &[
+            "issue",
+            "k",
+            "reg",
+            "r",
+            "--edition",
+            "standard",
+            "--starts",
+            "2020-01-01",
+            "--ends",
+            &far,
+        ],
+    )
+    .unwrap();
+    let id = import_licence(&mut s.db, &s.owner, &trusted, &s.device, &text)
+        .unwrap()
+        .licence_id
+        .unwrap();
+    installed::note_today(&mut s.db).unwrap();
+    assert_eq!((tell(&s).show, tell(&s).days_left), (false, Some(40)));
+
+    // Twenty days and ten allowed after them: the last month has begun.
+    let near = day(&s, 20);
+    let text = tool(
+        v,
+        &[
+            "renew",
+            "k",
+            "reg",
+            &id,
+            "--ends",
+            &near,
+            "--grace-days",
+            "10",
+        ],
+    )
+    .unwrap();
+    let now = import_licence(&mut s.db, &s.owner, &trusted, &s.device, &text).unwrap();
+    assert_eq!(now.closes_on, Some(day(&s, 30)));
+    let notice = tell(&s);
+    assert_eq!(
+        (notice.show, notice.closed, notice.days_left),
+        (true, false, Some(30))
+    );
+    installed::notice_seen(&mut s.db, &s.owner).unwrap();
+    assert!(!tell(&s).show, "once a day is enough");
+    let see = |s: &mut Shop, date: &str| {
+        s.db.transaction(|tx| {
+            tx.execute(
+                "UPDATE app_meta SET value=?1 WHERE key='licence.latest_seen'",
+                [date],
+            )
+        })
+        .unwrap();
+    };
+    let tomorrow = day(&s, 1);
+    see(&mut s, &tomorrow);
+    assert!(tell(&s).show, "and again the next day");
+
+    // The last day is open; the day after is not.
+    let last = day(&s, 30);
+    see(&mut s, &last);
+    assert_eq!(
+        (
+            tell(&s).days_left,
+            installed::is_closed(&s.db, &trusted).unwrap()
+        ),
+        (Some(0), false)
+    );
+    let after = day(&s, 31);
+    see(&mut s, &after);
+    assert!(tell(&s).closed && installed::is_closed(&s.db, &trusted).unwrap());
+    // Setting the clock back does not reopen it, a new licence does.
+    let longer = day(&s, 400);
+    let text = tool(v, &["renew", "k", "reg", &id, "--ends", &longer]).unwrap();
+    import_licence(&mut s.db, &s.owner, &trusted, &s.device, &text).unwrap();
+    assert!(!installed::is_closed(&s.db, &trusted).unwrap());
+
+    // A clock that once ran years ahead is repaired by the vendor's signed date.
+    see(&mut s, "2090-01-01");
+    assert!(installed::is_closed(&s.db, &trusted).unwrap());
+    let text = tool(v, &["renew", "k", "reg", &id]).unwrap();
+    import_licence(&mut s.db, &s.owner, &trusted, &s.device, &text).unwrap();
+    assert!(!installed::is_closed(&s.db, &trusted).unwrap());
+
+    // A replaced computer keeps working on the same licence.
+    let other = SigningKey::from_bytes(&[8; 32]);
+    let status = licence_status(&s.db, &s.owner, &trusted, &other).unwrap();
+    assert_eq!((status.state, status.closed), (State::OtherComputer, false));
 }

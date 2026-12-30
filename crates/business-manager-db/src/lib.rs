@@ -75,6 +75,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "milestone_12_recovery",
         include_str!("../migrations/0011_recovery.sql"),
     ),
+    (
+        12,
+        "staff_sign_in_and_costing",
+        include_str!("../migrations/0012_staff_costing.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
