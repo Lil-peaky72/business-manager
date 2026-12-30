@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { PrintButton } from "../print";
 import type { ScreenProps } from "../access";
 import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Status, optionalOf, textOf, useLoad, useSubmit, type Ask } from "../ui";
 import { listBranches, newRequestId, type Branch } from "../operations/api";
@@ -79,7 +80,7 @@ function CustomerDetails({ id, access, notify, go, onBack }: ScreenProps & { id:
           <div><dt>Buys on credit</dt><dd>{customer.creditAllowed ? customer.creditLimit ? `Up to ${customer.creditLimit}` : "Yes, no limit" : "No"}</dd></div><div><dt>Status</dt><dd><Status value={customer.isActive ? "active" : "inactive"} /></dd></div>
           {customer.note && <div className="detail-wide"><dt>Note</dt><dd>{customer.note}</dd></div>}
         </dl></div>
-        <div className="panel"><div className="table-toolbar"><div><h3>Statement</h3><p>A plus raises what they owe; a minus lowers it</p></div><div className="toolbar-actions"><input className="search-input" type="date" aria-label="From date" value={dates.from} onChange={(event) => setDates({ ...dates, from: event.target.value })} /><input className="search-input" type="date" aria-label="To date" value={dates.to} onChange={(event) => setDates({ ...dates, to: event.target.value })} /></div></div>
+        <div className="panel"><div className="table-toolbar"><div><h3>Statement</h3><p>A plus raises what they owe; a minus lowers it</p></div><div className="toolbar-actions"><PrintButton title={`Statement ${customer.name}`} /><input className="search-input" type="date" aria-label="From date" value={dates.from} onChange={(event) => setDates({ ...dates, from: event.target.value })} /><input className="search-input" type="date" aria-label="To date" value={dates.to} onChange={(event) => setDates({ ...dates, to: event.target.value })} /></div></div>
           {page.entries.length ? <div className="table-wrap"><table><thead><tr><th>Date</th><th>Entry</th><th>Number</th><th>Branch</th><th className="number">Change</th><th className="number">Balance</th></tr></thead><tbody>
             {dates.from && <tr><td colSpan={5}>Balance before {dates.from}</td><td className="number">{page.openingBalance}</td></tr>}
             {page.entries.map((entry, index) => <tr key={index}><td>{entry.businessDate}</td><td>{kinds[entry.kind]}</td><td>{entry.kind === "sale" ? <button className="table-action" onClick={() => go({ page: "sales", tab: "history", id: entry.sourceId })}>{entry.number}</button> : entry.number}</td><td>{entry.branchName}</td><td className="number">{entry.change.startsWith("-") ? entry.change.replace("-", "−") : `+${entry.change}`}</td><td className="number"><strong>{entry.balance}</strong></td></tr>)}

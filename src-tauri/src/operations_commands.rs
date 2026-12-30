@@ -35,14 +35,14 @@ use business_manager_operations::purchasing::{
     self, Order, OrderInput, Page, PurchaseFilter, Receipt, ReceiptInput as GoodsReceiptInput,
     RecordRef,
 };
-use business_manager_operations::reports::{self, Report, ReportFile, ReportKind, ReportRequest};
+use business_manager_operations::reports::{self, Report, ReportFile, ReportChoice, ReportRequest};
 use business_manager_operations::returns::{self, ReturnInput, ReturnPreview, SaleReturn};
 use business_manager_operations::sales::{
     self, DraftRef, PostSaleInput, Quote, Sale, SaleFilter, SaleInput, SalePage,
 };
 use business_manager_operations::settings::{self, BusinessDetails, BusinessDetailsInput};
 use business_manager_operations::stock::{
-    self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, MovementFilter,
+    self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, LowStock, MovementFilter,
     MovementPage, Position,
 };
 use business_manager_operations::suppliers::{
@@ -163,6 +163,8 @@ commands! {
         locations::set_location_active(db, actor, &id, version, active);
     list_balances(filter: BalanceFilter) -> BalancePage => |db, actor|
         stock::list_balances(db, actor, &filter);
+    low_stock() -> Vec<LowStock> => |db, actor|
+        stock::low_stock(db, actor);
     stock_position(location_id: String) -> Position => |db, actor|
         stock::stock_position(db, actor, &location_id);
     list_movements(filter: MovementFilter) -> MovementPage => |db, actor|
@@ -321,7 +323,7 @@ commands! {
         money::list_entries(db, actor, &filter);
     cash_position(date_from: String, date_to: String) -> CashPosition => |db, actor|
         money::cash_position(db, actor, &date_from, &date_to);
-    available_reports() -> Vec<ReportKind> => |db, actor|
+    available_reports() -> Vec<ReportChoice> => |db, actor|
         reports::available_reports(db, actor);
     run_report(request: ReportRequest) -> Report => |db, actor|
         reports::run_report(db, actor, &request);

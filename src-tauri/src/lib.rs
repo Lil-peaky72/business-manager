@@ -121,6 +121,7 @@ pub fn configure<R: Runtime>(
             operations_commands::update_location,
             operations_commands::set_location_active,
             operations_commands::list_balances,
+            operations_commands::low_stock,
             operations_commands::stock_position,
             operations_commands::list_movements,
             operations_commands::list_stock_documents,

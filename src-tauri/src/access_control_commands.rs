@@ -50,7 +50,7 @@ async fn run<T: Send + 'static>(
     let identity = identity.inner().clone();
     let database = database.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let authenticated = identity.require_actor().map_err(|_| AccessError::Unauthorized.to_string())?;
+        let authenticated = identity.require_actor().map_err(|_| OpsError::NotAuthenticated.to_string())?;
         database.with_access(|db| {
             let actor = AccessActor::from_authenticated_actor(db, &authenticated)?;
             operation(db, &actor)

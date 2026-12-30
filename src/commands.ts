@@ -11,7 +11,7 @@ export type StartupReport =
   | { outcome: "started"; appVersion: string; database: DatabaseState; config: { language: "en" } }
   | { outcome: "failed"; step: StartupStep; code: DatabaseErrorCode };
 
-export type SessionInfo = { userId: string; displayName: string; isOwner: boolean };
+export type SessionInfo = { userId: string; displayName: string; isOwner: boolean; mustChangePassword: boolean };
 export type Registration = { businessName: string; ownerName: string; login: string; password: string };
 export type Employee = {
   id: string; employee_number: string; full_name: string; phone: string | null;
@@ -20,7 +20,7 @@ export type Employee = {
 };
 export type EmployeeInput = {
   employeeNumber: string; fullName: string; phone: string | null; email: string | null;
-  jobTitle: string | null; homeBranchId: string | null; linkedUserId: string | null;
+  jobTitle: string | null; homeBranchId: string | null;
 };
 export type Role = { id: string; name: string; isSystem: boolean };
 export type Permission = { code: string; label: string; description: string; sensitive: boolean };

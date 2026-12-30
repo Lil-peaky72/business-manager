@@ -1,13 +1,14 @@
 import { Fragment, useState } from "react";
-import { ConfirmDialog, Empty, Loaded, PageIntro, Pill, useLoad, type Ask, type Tone } from "../ui";
+import { ConfirmDialog, Empty, Loaded, PageIntro, Pager, Pill, useLoad, type Ask, type Tone } from "../ui";
 import {
-  approveStockDocument, cancelTransfer, getStockDocument, listBalances, listLocations, listMovements, listStockDocuments, listTransfers,
+  approveStockDocument, cancelTransfer, getStockDocument, listBalances, listLocations, listMovements, listStockDocuments, listTransfers, lowStock,
   productOptions, rejectStockDocument, reverseStockDocument, type Location, type ProductOption, type StockDocument, type Transfer,
 } from "./api";
 import type { Access, ScreenProps } from "../access";
+import { PrintButton } from "../print";
 import { CountForm, DocumentForm, ReceiveTransferForm, TransferForm } from "./StockForms";
 
-type View = "balances" | "movements" | "entries" | "transfers";
+type View = "balances" | "reorder" | "movements" | "entries" | "transfers";
 type Action = "opening" | "receipt" | "adjustment" | "count" | "transfer";
 
 const actions: { id: Action; label: string; needs: string }[] = [
@@ -25,19 +26,19 @@ const movementNames: Record<string, string> = {
   transfer_out: "Transfer out", transfer_in: "Transfer in", adjustment: "Adjustment", reversal: "Reversal",
 };
 
-export function StockScreen({ access, notify, view: startView }: ScreenProps & { view?: string | undefined }) {
+export function StockScreen({ access, notify, go, view: startView }: ScreenProps & { view?: string | undefined }) {
   const lookups = useLoad(async () => {
     const seesPlaces = access.can("warehouse.view") || access.can("warehouse.manage") || access.can("stock.view");
     const [locations, products] = await Promise.all([seesPlaces ? listLocations() : [], access.can("product.view") ? productOptions() : []]);
     return { locations, products };
   }, []);
-  const [view, setView] = useState<View>(startView === "entries" || startView === "transfers" || startView === "movements" ? startView : "balances");
+  const [view, setView] = useState<View>(startView === "entries" || startView === "transfers" || startView === "movements" || startView === "reorder" ? startView : "balances");
   const [action, setAction] = useState<Action | null>(null);
   // Changing the number re-reads whichever list is open after a posting.
   const [revision, setRevision] = useState(0);
   const changed = (text: string) => { setRevision((old) => old + 1); notify(text); };
   const views: [View, string, boolean][] = [
-    ["balances", "On hand", access.can("stock.view")], ["movements", "Movement history", access.can("stock.view")],
+    ["balances", "On hand", access.can("stock.view")], ["reorder", "To buy again", access.can("stock.view")], ["movements", "Movement history", access.can("stock.view")],
     ["entries", "Entries & approvals", access.can("stock.view") || access.can("stock.adjust.approve")], ["transfers", "Transfers", access.can("stock.view") || access.can("stock.transfer")],
   ];
   const visible = views.filter(([, , allowed]) => allowed);
@@ -59,6 +60,7 @@ export function StockScreen({ access, notify, view: startView }: ScreenProps & {
         {current && <div className="panel">
           <div className="segmented" role="tablist" aria-label="Stock views">{visible.map(([id, label]) => <button key={id} role="tab" aria-selected={id === current} className={id === current ? "selected" : ""} onClick={() => setView(id)}>{label}</button>)}</div>
           {current === "balances" && <Balances key={revision} locations={locations} />}
+          {current === "reorder" && <Reorder key={revision} go={go} canBuy={access.can("purchase.create")} />}
           {current === "movements" && <Movements key={revision} locations={locations} products={products} />}
           {current === "entries" && <Entries key={revision} locations={locations} access={access} changed={changed} />}
           {current === "transfers" && <Transfers key={revision} changed={changed} />}
@@ -86,11 +88,16 @@ function Balances({ locations }: { locations: Location[] }) {
   </>;
 }
 
-const PAGE = 50;
-function Pager({ offset, hasMore, onChange }: { offset: number; hasMore: boolean; onChange: (offset: number) => void }) {
-  if (!offset && !hasMore) return null;
-  return <div className="pager"><button className="button secondary" disabled={!offset} onClick={() => onChange(Math.max(0, offset - PAGE))}>← Newer</button><span>Page {offset / PAGE + 1}</span><button className="button secondary" disabled={!hasMore} onClick={() => onChange(offset + PAGE)}>Older →</button></div>;
+/** Products at or below the level set on each product. */
+function Reorder({ go, canBuy }: { go: ScreenProps["go"]; canBuy: boolean }) {
+  const low = useLoad(lowStock, []);
+  return <Loaded from={low}>{(rows) => rows.length ? <>
+    <div className="filter-row no-print"><p className="empty-inline">All your locations together, emptiest first.</p><PrintButton title="To buy again" />{canBuy && <button className="button primary" onClick={() => go({ page: "purchasing", tab: "orders", id: "new" })}>New purchase order</button>}</div>
+    <div className="table-wrap"><table><thead><tr><th>Product</th><th className="number">On hand</th><th className="number">Buy again at</th><th className="number">Already ordered</th></tr></thead><tbody>{rows.map((row) => <tr key={row.productId}><td><button className="table-action name" onClick={() => go({ page: "sales", tab: "products", id: row.productId })}>{row.productName}</button><small>{row.sku}</small></td><td className="number"><strong>{row.onHand} {row.unit}</strong></td><td className="number">{row.reorderLevel}</td><td className="number">{row.onOrder === "0" ? "—" : row.onOrder}</td></tr>)}</tbody></table></div></>
+    : <Empty title="Nothing to buy again" text="Open a product and fill in “Buy again when stock falls to”. It is listed here when stock reaches that level." />}</Loaded>;
 }
+
+const PAGE = 50;
 
 function Movements({ locations, products }: { locations: Location[]; products: ProductOption[] }) {
   const [filter, setFilter] = useState({ locationId: "", productId: "", offset: 0 });
@@ -100,7 +107,7 @@ function Movements({ locations, products }: { locations: Location[]; products: P
     <Loaded from={movements}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>When</th><th>Movement</th><th>Product</th><th>Location</th><th className="number">Change</th><th>Source</th><th>By</th></tr></thead><tbody>{page.items.map((row) => <tr key={row.id}>
       <td>{row.localTime}</td><td><strong>{movementNames[row.movementType] ?? row.movementType}</strong>{row.isReversed && <small>Later reversed</small>}</td><td>{row.productName}<small>{row.sku}</small></td><td>{row.locationName}</td>
       <td className={`number ${row.quantity.startsWith("-") ? "change-out" : "change-in"}`}><strong>{row.quantity.startsWith("-") ? row.quantity.replace("-", "−") : `+${row.quantity}`} {row.unit}</strong></td><td>{row.sourceNumber}</td><td>{row.actorName}</td>
-    </tr>)}</tbody></table></div><Pager offset={filter.offset} hasMore={page.hasMore} onChange={(offset) => setFilter({ ...filter, offset })} /></> : <Empty title="No movements" text="Posted stock changes appear here." />}</Loaded>
+    </tr>)}</tbody></table></div><Pager offset={filter.offset} size={PAGE} hasMore={page.hasMore} onMove={(offset) => setFilter({ ...filter, offset })} /></> : <Empty title="No movements" text="Posted stock changes appear here." />}</Loaded>
   </>;
 }
 

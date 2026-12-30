@@ -165,6 +165,7 @@ impl World {
                 category_id: None,
                 base_unit_id: piece,
                 qty_scale: 0,
+                reorder_level: None,
             },
         )
         .unwrap();

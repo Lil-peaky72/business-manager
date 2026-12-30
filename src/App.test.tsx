@@ -15,20 +15,22 @@ const started = (): StartupReport => ({
 });
 
 const figure = (value: string, changePercent: string | null) => ({ value, changePercent, trend: Array.from({ length: 30 }, (_, day) => day) });
-const codes = ["sale.view", "product.view", "stock.view", "customer.view", "employee.view", "employee.create", "role.view", "role.manage", "audit.view", "product.create", "warehouse.view"];
+const codes = ["sale.view", "product.view", "stock.view", "customer.view", "employee.view", "employee.create", "role.view", "role.manage", "audit.view", "product.create", "warehouse.view", "supplier.view", "cash.view"];
 let answers: Record<string, unknown>;
 
 beforeEach(() => {
   answers = {
     business_registered: true, logout: null,
-    current_session: { userId: "owner-1", displayName: "Derick Mwesiga", isOwner: true },
+    current_session: { userId: "owner-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false },
+    licence_notice: { closed: false, closesOn: null, daysLeft: null, show: false },
     my_permissions: { isOwner: true, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-07" },
-    business_details: { name: "Test Wholesale", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "Arusha", phone: "", email: "", isActive: true },
+    business_details: { name: "Test Wholesale", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "Arusha", phone: "", email: "", isActive: true, costingMethod: "moving_average" },
     dashboard: { today: "2026-12-07", currency: "TZS", salesThisMonth: figure("8,450,000", "12.5"), productsInStock: figure("2,340", "-3.2"), team: figure("3", null), roles: [{ role: "Owner", count: 1 }, { role: "Driver", count: 1 }, { role: "Seller", count: 1 }], staffRoles: 4, staffRolesWithPermissions: 4 },
     system_health: { percent: "100", checkedAt: "2026-12-07T08:00:00Z", checks: ["database_file", "linked_records", "stock_ledger", "customer_balances", "audit_history"].map((code) => ({ code, ok: true })) },
     list_alerts: [{ kind: "transfers_in_transit", count: 2 }], search_everything: [],
     search_audit: { events: [{ id: "e1", occurredAt: "2026-12-07T06:00:00Z", localTime: "2026-12-07 09:00", action: "employee.created", category: "employees", actorUserId: "owner-1", actorName: "Derick Mwesiga", entityType: "employee", entityId: "x", entityLabel: "Amina Juma", branchName: "Main", reason: null, before: null, after: { job_title: "Seller" }, hashHex: "00" }], hasMore: false },
-    audit_actors: [], list_employees: [], list_permissions: [], role_permissions: [], list_locations: [], product_options: [], list_categories: [], list_units: [], list_branches: [], list_transfers: [],
+    audit_actors: [], list_employees: [], list_permissions: [], role_permissions: [], list_locations: [], product_options: [], list_categories: [], list_units: [], list_branches: [], list_transfers: [], list_money_accounts: [], list_expense_categories: [], available_reports: [],
+    list_purchase_orders: { items: [], hasMore: false }, cash_position: { dateFrom: "2026-12-07", dateTo: "2026-12-07", currency: "TZS", generatedAt: "", opening: "0", closing: "0", pendingExpenses: "0", accounts: [] },
     list_roles: [{ id: "owner-role", name: "Owner", isSystem: true }, { id: "seller-role", name: "Seller", isSystem: false }],
     list_products: { items: [], hasMore: false }, list_balances: { items: [], hasMore: false }, list_customers: { items: [], hasMore: false }, list_sales: { items: [], hasMore: false },
     sales_report: { dateFrom: "2026-12-01", dateTo: "2026-12-07", currency: "TZS", generatedAt: "", sales: 0, sold: "0", discounts: "0", returned: "0", net: "0", received: "0", refunded: "0", stillOwed: "0", days: [], products: [], methods: [] },
@@ -92,7 +94,7 @@ describe("startup", () => {
   });
 });
 
-const names = ["Dashboard", "Sales & Products", "Inventory", "Customers", "Employees", "Roles & Permissions", "Audit History", "Business Settings", "Reports", "Help & Support"];
+const names = ["Dashboard", "Sales & Products", "Inventory", "Purchasing", "Customers", "Cash & Expenses", "Employees", "Roles & Permissions", "Audit History", "Business Settings", "Reports", "Help & Support"];
 
 describe("navigation", () => {
   it("lists the approved pages in order and opens each", async () => {

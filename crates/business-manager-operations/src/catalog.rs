@@ -63,6 +63,8 @@ pub struct Product {
     pub qty_scale: u32,
     pub is_active: bool,
     pub version: i64,
+    /// Buy again when stock falls to this, in the base unit.
+    pub reorder_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -116,6 +118,7 @@ pub struct ProductInput {
     pub category_id: Option<String>,
     pub base_unit_id: String,
     pub qty_scale: u32,
+    pub reorder_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -492,7 +495,7 @@ pub fn update_unit(db: &mut Database, actor: &Actor, id: &str, input: &UnitInput
 
 const PRODUCT_COLUMNS: &str = "
   p.id,p.sku,p.name,p.description,p.category_id,c.name,p.base_unit_id,u.name,u.symbol,
-  p.qty_scale,p.is_active,p.version
+  p.qty_scale,p.is_active,p.version,p.reorder_base
   FROM product p
   JOIN unit u ON u.business_id=p.business_id AND u.id=p.base_unit_id
   LEFT JOIN category c ON c.business_id=p.business_id AND c.id=p.category_id";
@@ -511,6 +514,12 @@ fn product_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Product> {
         qty_scale: row.get(9)?,
         is_active: row.get(10)?,
         version: row.get(11)?,
+        reorder_level: row
+            .get::<_, Option<i64>>(12)?
+            .map(|level| {
+                Ok::<_, rusqlite::Error>(amounts::format_scaled(level, row.get(9)?))
+            })
+            .transpose()?,
     })
 }
 
@@ -585,6 +594,7 @@ struct CleanProduct {
     name: String,
     description: String,
     category_id: Option<String>,
+    reorder_base: Option<i64>,
 }
 
 fn clean_product(input: &ProductInput) -> Result<CleanProduct> {
@@ -615,7 +625,16 @@ fn clean_product(input: &ProductInput) -> Result<CleanProduct> {
             "Quantity precision is 0 to 6 decimal places.",
         ));
     }
+    let reorder_base = input
+        .reorder_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .map(|level| amounts::to_base(level, 1, 1, input.qty_scale, "reorderLevel"))
+        .transpose()?
+        .filter(|level| *level > 0);
     Ok(CleanProduct {
+        reorder_base,
         sku,
         name: text(&input.name, "name", "Product name", 160)?,
         description: description.to_owned(),
@@ -673,7 +692,7 @@ fn insert_base_unit(session: &Session<'_>, product_id: &str, unit_id: &str) -> R
 fn product_json(p: &Product) -> serde_json::Value {
     json!({
         "sku": p.sku, "name": p.name, "description": p.description, "category": p.category_name,
-        "baseUnit": p.base_unit_name, "quantityDecimals": p.qty_scale, "active": p.is_active,
+        "baseUnit": p.base_unit_name, "quantityDecimals": p.qty_scale, "reorderLevel": p.reorder_level, "active": p.is_active,
     })
 }
 
@@ -745,10 +764,10 @@ pub fn create_product(
         check_sku(session, &clean.sku, None)?;
         let id = new_id()?;
         session.connection().execute(
-            "INSERT INTO product(id,business_id,sku,name,description,category_id,base_unit_id,qty_scale,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
+            "INSERT INTO product(id,business_id,sku,name,description,category_id,base_unit_id,qty_scale,created_at,updated_at,reorder_base)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)",
             params![id, session.business_id, clean.sku, clean.name, clean.description,
-                clean.category_id, input.base_unit_id, input.qty_scale, session.now],
+                clean.category_id, input.base_unit_id, input.qty_scale, session.now, clean.reorder_base],
         )?;
         insert_base_unit(session, &id, &input.base_unit_id)?;
         let created = detail(session, &id)?;
@@ -793,9 +812,9 @@ pub fn update_product(
         }
         session.connection().execute(
             "UPDATE product SET sku=?3,name=?4,description=?5,category_id=?6,base_unit_id=?7,qty_scale=?8,
-                 version=version+1,updated_at=?9 WHERE business_id=?1 AND id=?2",
+                 version=version+1,updated_at=?9,reorder_base=?10 WHERE business_id=?1 AND id=?2",
             params![session.business_id, id, clean.sku, clean.name, clean.description,
-                clean.category_id, input.base_unit_id, input.qty_scale, session.now],
+                clean.category_id, input.base_unit_id, input.qty_scale, session.now, clean.reorder_base],
         )?;
         if input.base_unit_id != before.base_unit_id {
             session.connection().execute(

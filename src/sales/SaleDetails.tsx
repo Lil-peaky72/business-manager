@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { ScreenProps } from "../access";
 import { ConfirmDialog, Field, FormError, FormPanel, Loaded, PageIntro, Pill, useLoad, useSubmit, type Ask } from "../ui";
+import { PrintButton } from "../print";
 import { newRequestId } from "../operations/api";
 import { applyCustomerCredit, discardSaleDraft, getCustomer, getSale, postReturn, postSale, previewReturn, recordPayment, reversePayment, type Customer, type ReturnInput, type Sale } from "./api";
 import { PaymentChoice, fullCash, paymentOf } from "./PaymentChoice";
@@ -22,6 +23,7 @@ export function SaleDetails({ id, access, notify, go, onBack, onEdit }: ScreenPr
       const hasCredit = customer !== null && customer.credit !== "0" && sale.outstanding !== "0" && access.can("payment.allocate");
       return <>
         <PageIntro title={sale.number ?? "Draft sale"} subtitle={`${sale.customerName ?? "Walk-in customer"} · ${sale.businessDate} · ${sale.locationName}, ${sale.branchName}`} action={<div className="toolbar-actions">
+          {sale.status === "posted" && <PrintButton title={sale.number ?? "Sale"} />}
           {sale.canEdit && <button className="button secondary" onClick={() => onEdit(sale)}>Edit draft</button>}
           {sale.canEdit && <button className="button secondary" onClick={() => setAsk({ title: "Discard this draft?", text: "It stays in history but can no longer be completed.", confirm: "Discard draft", reason: "none", run: async () => { await discardSaleDraft({ id: sale.id, version: sale.version }); await done("Draft discarded."); } })}>Discard</button>}
           {sale.canReceivePayment && sale.customerId && <button className="button primary" onClick={() => setForm("pay")}>Receive payment</button>}

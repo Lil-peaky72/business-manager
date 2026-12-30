@@ -1,14 +1,17 @@
-/** The pages in the owner's approved layout, in sidebar order. */
+/** The pages in the owner's approved layout, in sidebar order, with Purchasing and
+ *  Cash & Expenses beside the pages they belong with. See docs/product/APP_LAYOUT.md. */
 export const pages = [
   { id: "dashboard", name: "Dashboard", needs: [] },
   { id: "sales", name: "Sales & Products", needs: ["sale.view", "sale.create", "sale.post", "product.view", "price.view"] },
   { id: "inventory", name: "Inventory", needs: ["stock.view", "stock.receive", "stock.transfer", "stock.count", "stock.adjust.create", "stock.adjust.approve", "warehouse.view", "warehouse.manage"] },
+  { id: "purchasing", name: "Purchasing", needs: ["supplier.view"] },
   { id: "customers", name: "Customers", needs: ["customer.view"] },
+  { id: "money", name: "Cash & Expenses", needs: ["cash.view", "cash.open", "cash.close", "cash.reconcile", "cash.adjust.approve", "cash.account.manage", "expense.view", "expense.create", "expense.approve"] },
   { id: "employees", name: "Employees", needs: ["employee.view"] },
   { id: "roles", name: "Roles & Permissions", needs: ["role.view"] },
   { id: "audit", name: "Audit History", needs: ["audit.view"] },
   { id: "settings", name: "Business Settings", needs: [] },
-  { id: "reports", name: "Reports", needs: ["sale.view"] },
+  { id: "reports", name: "Reports", needs: ["sale.view", "supplier.view", "stock.view", "customer.view", "expense.view", "cash.view", "audit.view"] },
   { id: "help", name: "Help & Support", needs: [] },
 ] as const;
 

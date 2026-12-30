@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Method = "cash" | "bank" | "mobile_money";
-export type Tender = { method: Method; reference: string | null; allowRepeatedReference: boolean };
+export type Tender = { method: Method; reference: string | null; allowRepeatedReference: boolean; accountId?: string | null };
 export type SaleLineInput = { productUnitId: string; quantity: string; unitPrice: string | null; discount: string | null };
 export type SaleInput = { locationId: string; customerId: string | null; note: string | null; lines: SaleLineInput[] };
 export type DraftRef = { id: string; version: number };

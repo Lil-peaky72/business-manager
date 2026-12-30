@@ -82,8 +82,7 @@ pub async fn save_report<R: Runtime>(
             return Ok(None);
         };
         let file = database.with_business(|db| reports::export_report(db, &actor, &request))?;
-        // Without the mark, Excel misreads letters outside English.
-        std::fs::write(&path, format!("\u{feff}{}", file.content)).map_err(|e| {
+        std::fs::write(&path, file.content).map_err(|e| {
             log::error!("saving a report: {e}");
             OpsError::conflict("The file could not be saved there. Close it if it is open, or choose another place.")
         })?;

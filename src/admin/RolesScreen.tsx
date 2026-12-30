@@ -50,6 +50,6 @@ function RolePermissions({ role, permissions, notify }: { role: Role; permission
       const rows = permissions.filter((permission) => groupOf(permission.code) === group);
       return rows.length > 0 && <section key={group} className="permission-group"><h4>{group}</h4><div className="permission-list">{rows.map((permission) => <label key={permission.code} className="permission-row"><input type="checkbox" checked={role.isSystem || selected.includes(permission.code)} disabled={role.isSystem} onChange={(event) => setSelected((old) => (event.target.checked ? [...old, permission.code] : old.filter((code) => code !== permission.code)))} /><span><strong>{permission.label}</strong><small>{permission.description}</small></span>{permission.sensitive && <em>Sensitive</em>}</label>)}</div></section>;
     })}</>}</Loaded>
-    <p className="inline-note">These take effect for staff once employee sign-in is available.</p>
+    <p className="inline-note">Changes take effect at once for everyone with this role. Give someone a role under Employees, Sign-in.</p>
   </div>;
 }

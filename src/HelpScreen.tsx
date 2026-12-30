@@ -8,14 +8,23 @@ const steps: [string, string, string, Route][] = [
   ["Set your prices", "Each selling unit has a default price. You can add a lower price from a larger quantity.", "Open prices", { page: "sales", tab: "prices" }],
   ["Add a warehouse or shop", "Stock is always kept at a location.", "Open locations", { page: "inventory", tab: "locations" }],
   ["Record opening stock", "Enter what you have today, once for each product and location.", "Open stock", { page: "inventory" }],
+  ["Set up backups", "Make your recovery code and choose a USB drive. Then a lost computer does not mean lost records.", "Set up backups", { page: "settings", tab: "backup" }],
   ["Make a sale", "Choose products and how the customer pays. Stock goes down by itself.", "New sale", { page: "sales", tab: "new" }],
 ];
 const answers: [string, string][] = [
   ["I made a mistake. Can I edit it?", "Completed sales, payments and stock entries are never edited, so your history can be trusted. Record a return for a sale, reverse a payment from the sale's page, or reverse a stock entry under Inventory, Entries & approvals."],
   ["A customer wants to pay later.", "Add them under Customers, then allow credit in Credit terms. When selling, choose the customer and pick Part payment or On credit."],
   ["Why can I not sell a product?", "It needs a price today, a unit marked as sold in, and enough stock at the location you are selling from. The sale screen says which one is missing."],
-  ["Does it need the internet?", "No. Everything is stored on this computer in an encrypted database."],
-  ["How do I back up?", "There is no backup button yet. Close the app and copy business.db and database.key together from %LOCALAPPDATA%\\com.businessmanager.desktop to a safe place. The key file only works for the same Windows user on the same computer, so this copy does not protect you if the computer is lost."],
+  ["How do I buy stock from a supplier?", "Add the supplier under Purchasing. Make a purchase order and approve it. When the goods arrive, open the order and receive them. Then record the supplier's invoice, and pay it when it is due. Without an order you can receive goods directly under Deliveries."],
+  ["How do my staff sign in?", "Add them under Employees, then choose Let sign in. Give them a username, a temporary password and one or more roles. They choose their own password the first time. What each role may do is set under Roles & Permissions."],
+  ["Someone forgot their password.", "Staff: open Employees, choose Sign-in beside their name, and give them a new temporary password. Owner: on the sign-in page choose Forgot your password and type the recovery code you wrote on paper."],
+  ["How do I count the cash?", "Under Cash & Expenses, Shifts & counts, open a shift with the cash in the drawer. When it ends, count again and close it. A difference needs a reason, and someone else accepts it."],
+  ["How do I know what to buy?", "Open a product and fill in Buy again when stock falls to. Products at that level appear under Inventory, To buy again, and in the bell."],
+  ["Which stock cost method is used?", "The owner chooses moving average or first in, first out (FIFO) under Business Settings, Stock cost. It affects profit and stock value in reports only."],
+  ["Does it need the internet?", "No. Everything is stored on this computer in an encrypted database. The internet is only used to exchange records with your other branches, if you connect them, and to receive a renewed licence."],
+  ["How do I back up?", "Business Settings, Backup & recovery. Make your recovery code and write it on paper, then choose a USB drive or another disk. After that a backup is made by itself every day. The backup and the code together bring everything back on any computer."],
+  ["What happens when the licence ends?", "During the last month a notice appears every day when the program is opened, so the owner can download all information. After the last day the program closes for daily work. Nothing is deleted: the owner can still download everything, make a backup and enter a new licence."],
+  ["Can I print a receipt?", "You can print sales, orders, statements and reports. They are your internal records. They are not fiscal receipts or tax invoices."],
 ];
 
 export function HelpScreen({ go, appVersion }: ScreenProps & { appVersion: string }) {

@@ -44,7 +44,7 @@ function ProductForm({ product, categories, units, onCancel, onSaved }: { produc
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const input = {
-      sku: textOf(data, "sku"), name: textOf(data, "name"), description: optionalOf(data, "description"), categoryId: optionalOf(data, "categoryId"),
+      sku: textOf(data, "sku"), name: textOf(data, "name"), description: optionalOf(data, "description"), categoryId: optionalOf(data, "categoryId"), reorderLevel: optionalOf(data, "reorderLevel"),
       // Disabled controls are not in the form data, so locked values come from the record.
       baseUnitId: locked && product ? product.baseUnitId : textOf(data, "baseUnitId"),
       qtyScale: locked && product ? product.qtyScale : Number(textOf(data, "qtyScale")),
@@ -57,8 +57,9 @@ function ProductForm({ product, categories, units, onCancel, onSaved }: { produc
     <Field label="Category" error={errorFor("categoryId")}><select name="categoryId" defaultValue={product?.categoryId ?? ""}><option value="">No category</option>{categories.filter((row) => row.isActive || row.id === product?.categoryId).map((row) => <option key={row.id} value={row.id}>{row.path}</option>)}</select></Field>
     <Field label="Base unit" error={errorFor("baseUnitId")} hint={locked ? "Fixed: stock, prices or other units depend on it." : "The smallest unit you count this product in."}><select name="baseUnitId" required disabled={locked} defaultValue={product?.baseUnitId ?? ""}><option value="" disabled>Choose unit</option>{units.map((row) => <option key={row.id} value={row.id}>{row.name} ({row.symbol})</option>)}</select></Field>
     <Field label="Quantity decimals" error={errorFor("qtyScale")} hint={locked ? "Fixed with the base unit." : "0 for whole items; 3 for kilograms down to a gram."}><select name="qtyScale" disabled={locked} defaultValue={String(product?.qtyScale ?? 0)}>{[0, 1, 2, 3, 4, 5, 6].map((scale) => <option key={scale} value={scale}>{scale === 0 ? "Whole numbers only" : `${scale} decimal place${scale > 1 ? "s" : ""}`}</option>)}</select></Field>
+    <Field label="Buy again when stock falls to" error={errorFor("reorderLevel")} hint="In the base unit, for all your locations together. Leave empty for no reminder."><input name="reorderLevel" inputMode="decimal" defaultValue={product?.reorderLevel ?? ""} /></Field>
     <Field label="Description" error={errorFor("description")}><textarea name="description" maxLength={1000} rows={2} defaultValue={product?.description ?? ""} /></Field>
-    <FormError failure={failure} shown={["sku", "name", "categoryId", "baseUnitId", "qtyScale", "description"]} />
+    <FormError failure={failure} shown={["sku", "name", "categoryId", "baseUnitId", "qtyScale", "reorderLevel", "description"]} />
     <div className="form-actions"><button type="button" className="button secondary" onClick={onCancel}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Saving…" : product ? "Save changes" : "Save product"}</button></div>
   </form>;
 }
@@ -92,7 +93,7 @@ function ProductDetails({ id, access, notify, categories, units, onBack }: { id:
           <div><dt>Status</dt><dd><Status value={row.isActive ? "active" : "inactive"} /></dd></div>
           <div><dt>Base unit</dt><dd>{row.baseUnitName} ({row.baseUnitSymbol})</dd></div>
           <div><dt>Quantity precision</dt><dd>{row.qtyScale === 0 ? "Whole numbers" : `${row.qtyScale} decimal places`}</dd></div>
-          <div><dt>Below zero stock</dt><dd>Not allowed</dd></div>
+          <div><dt>Buy again at</dt><dd>{row.reorderLevel ? `${row.reorderLevel} ${row.baseUnitSymbol}` : "No reminder"}</dd></div>
           {row.description && <div className="detail-wide"><dt>Description</dt><dd className="multiline">{row.description}</dd></div>}
         </dl></div>
         {mode === "unit" && <UnitConversionForm product={row} units={units} onClose={() => setMode(null)} onSaved={() => done("Unit added to this product.")} />}

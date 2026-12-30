@@ -331,7 +331,7 @@ fn milestone_5_operations_work_over_ipc() {
         assert_eq!((&accounts[0]["kind"], &accounts[0]["balance"]), (&json!("cash"), &json!("0")));
         assert_eq!(call(&w, "cash_position", json!({"dateFrom": today, "dateTo": today})).unwrap()["closing"], "8,000");
         for kind in call(&w, "available_reports", json!({})).unwrap().as_array().unwrap() {
-            let request = json!({"kind": kind, "dateFrom": today, "dateTo": today});
+            let request = json!({"kind": kind["kind"], "dateFrom": today, "dateTo": today});
             assert!(call(&w, "run_report", json!({"request": request})).unwrap()["columns"].is_array(), "{kind}");
         }
         let details = json!({"name": "Test Traders", "timeZone": "Africa/Dar_es_Salaam", "locale": "en-TZ",

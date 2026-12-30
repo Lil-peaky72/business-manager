@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import {
   Activity, ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Box, Building2, CircleAlert, CircleCheck, Clock3, FileText, IdCard, LockKeyhole, Mail, MapPin,
-  Package, PackagePlus, Phone, Receipt, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Tag, Undo2, UserPlus, Users, Wallet, Zap, type LucideIcon,
+  Package, PackagePlus, Phone, Receipt, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Tag, Truck, Undo2, UserPlus, Users, Wallet, Zap, type LucideIcon,
 } from "lucide-react";
 import type { ScreenProps } from "./access";
 import businessCity from "./assets/business-city.jpg";
@@ -9,7 +9,7 @@ import heroCity from "./assets/hero-city.jpg";
 import { Donut, RoleBars, Sparkline, roleColour } from "./Charts";
 import type { SessionInfo } from "./commands";
 import type { Route } from "./navigation";
-import { actionText } from "./operations/AuditPanel";
+import { actionText } from "./operations/auditWords";
 import { loadDashboard, searchAudit, systemHealth, type AuditEvent, type BusinessDetails, type DashboardData, type Figure, type Health } from "./operations/api";
 import { Loaded, longDate, timeAgo, useLoad } from "./ui";
 
@@ -95,7 +95,7 @@ function QuickActions({ can, go }: { can: (code: string) => boolean; go: (route:
     ["Manage Roles", ShieldCheck, "blue", { page: "roles", tab: "create" }, can("role.view")],
     ["Set Permissions", LockKeyhole, "violet", { page: "roles" }, can("role.manage")],
     ["Add Product", Package, "green", { page: "sales", tab: "add-product" }, can("product.create")],
-    ["View Reports", FileText, "blue", { page: "reports" }, can("sale.view")],
+    ["View Reports", FileText, "blue", { page: "reports" }, can("sale.view") || can("stock.view")],
     ["Business Settings", Settings, "gold", { page: "settings" }, true],
   ];
   return <div className="quick-grid">{actions.filter(([, , , , allowed]) => allowed).map(([label, Icon, tone, route]) => <button key={label} className={tone} onClick={() => go(route)}><Icon size={30} strokeWidth={2} aria-hidden="true" /><span>{label}</span></button>)}</div>;
@@ -103,14 +103,9 @@ function QuickActions({ can, go }: { can: (code: string) => boolean; go: (route:
 
 const activityLooks: [string, LucideIcon, string][] = [
   ["employee.", UserPlus, "green"], ["role.", ShieldCheck, "blue"], ["business.", Settings, "gold"], ["access.", CircleAlert, "red"], ["sale.", ShoppingCart, "green"], ["customer.", Users, "blue"],
+  ["supplier_payment.", Wallet, "gold"], ["supplier_return.", Undo2, "gold"], ["supplier", Truck, "blue"], ["purchase", Truck, "blue"], ["goods_receipt.", PackagePlus, "violet"], ["cash", Wallet, "gold"], ["expense", Wallet, "gold"], ["report.", FileText, "blue"], ["licence.", BadgeCheck, "green"], ["backup.", ShieldCheck, "green"], ["recovery.", ShieldCheck, "green"],
   ["payment.", Wallet, "green"], ["return.", Undo2, "gold"], ["price.", Tag, "gold"], ["stock.receipt", PackagePlus, "violet"], ["stock.", SlidersHorizontal, "violet"], ["transfer.", ArrowRight, "violet"], ["", Box, "violet"],
 ];
-const titles: Record<string, string> = {
-  "employee.created": "New employee added", "employee.updated": "Employee details updated", "employee.deactivated": "Employee deactivated", "employee.reactivated": "Employee reactivated",
-  "role.created": "New role created", "role.permissions_changed": "Permissions updated for", "product.created": "New product added", "business.updated": "Business profile updated",
-  "stock.opening_posted": "Opening stock recorded", "stock.receipt_posted": "Stock received", "stock.adjustment_posted": "Stock adjusted", "stock.count_posted": "Stock count posted",
-  "sale.posted": "Sale completed", "payment.received": "Payment received", "payment.refunded": "Refund paid", "return.posted": "Return recorded", "customer.created": "New customer added", "price.created": "New price set", "access.denied": "Refused attempt",
-};
 /** The most useful second line an event carries; otherwise who did it. */
 function detailOf(event: AuditEvent): string {
   const after = typeof event.after === "object" && event.after !== null ? event.after as Record<string, unknown> : {};
@@ -119,7 +114,7 @@ function detailOf(event: AuditEvent): string {
 }
 function ActivityRow({ event }: { event: AuditEvent }) {
   const [, Icon, tone] = activityLooks.find(([prefix]) => event.action.startsWith(prefix)) ?? ["", Receipt, "violet"];
-  const title = titles[event.action] ?? actionText(event.action);
+  const title = actionText(event.action);
   return <li><span className={`activity-icon ${tone}`}><Icon size={18} aria-hidden="true" /></span><span className="activity-copy"><strong>{event.entityLabel && event.action !== "business.updated" ? `${title}: ${event.entityLabel}` : title}</strong><small>{event.action === "business.updated" ? `Updated by: ${event.actorName}` : detailOf(event)}</small></span><time dateTime={event.occurredAt} title={event.localTime}>{timeAgo(event.occurredAt)}</time></li>;
 }
 

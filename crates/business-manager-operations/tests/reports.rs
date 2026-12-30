@@ -25,6 +25,11 @@ fn cell(report: &Report, row: &str, column: &str) -> Option<String> {
         .clone()
 }
 
+fn choices(f: &Firm, actor: &Actor) -> Vec<ReportKind> {
+    let found = reports::available_reports(&f.w.db, actor).unwrap();
+    found.into_iter().map(|choice| choice.kind).collect()
+}
+
 fn total(report: &Report, column: &str) -> Option<String> {
     let index = report.columns.iter().position(|c| c.key == column).unwrap();
     report.totals[index].clone()
@@ -46,13 +51,13 @@ fn profit_uses_the_moving_average_and_agrees_with_stock_value() {
 
     let profit = f.run(ReportKind::Profit);
     let line = |name| cell(&profit, name, "amount");
-    assert_eq!(line("sold"), yes("2,400"));
-    assert_eq!(line("netSales"), yes("1,800"));
-    assert_eq!(line("costOfGoods"), yes("-900"));
-    assert_eq!(line("grossProfit"), yes("900"));
-    assert_eq!(line("stockLosses"), yes("-600"));
-    assert_eq!(line("expenses"), yes("-250"));
-    assert_eq!(line("result"), yes("50"));
+    assert_eq!(line("Sales"), yes("2,400"));
+    assert_eq!(line("Net sales"), yes("1,800"));
+    assert_eq!(line("Cost of goods sold"), yes("-900"));
+    assert_eq!(line("Gross profit"), yes("900"));
+    assert_eq!(line("Stock losses"), yes("-600"));
+    assert_eq!(line("Expenses"), yes("-250"));
+    assert_eq!(line("Estimated profit"), yes("50"));
     assert!(profit.notes.contains(&"cost_moving_average"));
     // Bought 3,000 less 900 sold less 600 lost leaves 1,500 on the shelf.
     let stock = f.run(ReportKind::StockOnHand);
@@ -69,9 +74,9 @@ fn profit_uses_the_moving_average_and_agrees_with_stock_value() {
     assert_eq!(now.costing_method, Method::Fifo);
     let profit = f.run(ReportKind::Profit);
     // Eight sold at 100, two of them back, then four lost at 100.
-    assert_eq!(cell(&profit, "costOfGoods", "amount"), yes("-600"));
-    assert_eq!(cell(&profit, "stockLosses", "amount"), yes("-400"));
-    assert_eq!(cell(&profit, "result", "amount"), yes("550"));
+    assert_eq!(cell(&profit, "Cost of goods sold", "amount"), yes("-600"));
+    assert_eq!(cell(&profit, "Stock losses", "amount"), yes("-400"));
+    assert_eq!(cell(&profit, "Estimated profit", "amount"), yes("550"));
     assert!(profit.notes.contains(&"cost_fifo"));
     // 3,000 less 600 less 400: the ten bought later at 200.
     let stock = f.run(ReportKind::StockOnHand);
@@ -79,20 +84,20 @@ fn profit_uses_the_moving_average_and_agrees_with_stock_value() {
     settings::set_costing_method(&mut f.w.db, &f.owner, Method::MovingAverage).unwrap();
     assert_eq!(f.w.audit_count("business.costing_changed"), 2);
     let profit = f.run(ReportKind::Profit);
-    assert_eq!(cell(&profit, "result", "amount"), yes("50"));
+    assert_eq!(cell(&profit, "Estimated profit", "amount"), yes("50"));
 
     // One delivery without a cost makes later figures unknown, not cheaper.
     f.deliver("receipt-0003", "1", None);
     f.sell("sale-000002", "1", "300", Some("300"));
     let profit = f.run(ReportKind::Profit);
-    assert_eq!(cell(&profit, "netSales", "amount"), yes("2,100"));
-    assert_eq!(cell(&profit, "costOfGoods", "amount"), None);
-    assert_eq!(cell(&profit, "result", "amount"), None);
+    assert_eq!(cell(&profit, "Net sales", "amount"), yes("2,100"));
+    assert_eq!(cell(&profit, "Cost of goods sold", "amount"), None);
+    assert_eq!(cell(&profit, "Estimated profit", "amount"), None);
     assert!(profit.notes.contains(&"cost_incomplete"));
     // FIFO still knows what the older goods cost.
     settings::set_costing_method(&mut f.w.db, &f.owner, Method::Fifo).unwrap();
     let fifo = f.run(ReportKind::Profit);
-    assert_eq!(cell(&fifo, "costOfGoods", "amount"), yes("-800"));
+    assert_eq!(cell(&fifo, "Cost of goods sold", "amount"), yes("-800"));
     assert_eq!(
         total(&f.run(ReportKind::StockOnHand), "estimatedValue"),
         None
@@ -150,7 +155,7 @@ fn transfers_carry_their_cost_and_losses_on_the_way_are_counted() {
         yes("800")
     );
     assert_eq!(
-        cell(&f.run(ReportKind::Profit), "stockLosses", "amount"),
+        cell(&f.run(ReportKind::Profit), "Stock losses", "amount"),
         yes("-200")
     );
     f.w.assert_ledger_sound();
@@ -249,7 +254,7 @@ fn reports_stay_inside_the_users_permissions_and_branches() {
         OpsError::Denied { .. }
     );
     let ours = run(&here, ReportKind::Profit, None).unwrap();
-    assert_eq!(cell(&ours, "result", "amount"), yes("400"));
+    assert_eq!(cell(&ours, "Estimated profit", "amount"), yes("400"));
     refused!(
         run(&clerk, ReportKind::Profit, None),
         OpsError::Denied { .. }
@@ -258,15 +263,14 @@ fn reports_stay_inside_the_users_permissions_and_branches() {
     let stock = run(&clerk, ReportKind::StockOnHand, None).unwrap();
     assert!(!stock.columns.iter().any(|c| c.key == "estimatedValue"));
     assert_eq!(
-        reports::available_reports(&f.w.db, &clerk).unwrap(),
+        choices(&f, &clerk),
         [
             ReportKind::StockOnHand,
             ReportKind::StockMovements,
             ReportKind::SupplierBalances
         ]
     );
-    let everything = reports::available_reports(&f.w.db, &f.owner).unwrap();
-    assert_eq!(everything, ALL_REPORTS);
+    assert_eq!(choices(&f, &f.owner), ALL_REPORTS);
     let mut backwards = f.request(ReportKind::Cash);
     backwards.date_from = Some("2027-01-01".into());
     refused!(
@@ -301,7 +305,14 @@ fn exports_are_plain_safe_numbers_and_audited() {
     assert_eq!(f.w.audit_count("report.exported"), 1);
     for kind in ALL_REPORTS {
         let request = f.request(kind);
-        reports::export_report(&mut f.w.db, &f.owner, &request).unwrap();
+        let file = reports::export_report(&mut f.w.db, &f.owner, &request).unwrap();
+        assert!(file.content.starts_with("\u{feff}Report,"), "{kind:?}");
+        // What the screen receives: words, never codes.
+        let sent = serde_json::to_value(reports::run_report(&f.w.db, &f.owner, &request).unwrap());
+        let notes = sent.unwrap()["notes"].clone();
+        for note in notes.as_array().unwrap() {
+            assert!(note.as_str().unwrap().ends_with('.'), "{note}");
+        }
     }
     f.w.assert_ledger_sound();
 }

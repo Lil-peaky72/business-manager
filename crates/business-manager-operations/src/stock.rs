@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::amounts::{self, MAX_QTY_BASE};
+use crate::amounts::{self, MAX_QTY_BASE, format_scaled};
 use crate::context::{self, Scope, Session, new_id, optional_text, text};
 use crate::{OpsError, Result};
 
@@ -447,6 +447,56 @@ fn largest_unit(session: &Session<'_>, product_id: &str) -> Result<Option<(Strin
         }
     }
     Ok(best)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LowStock {
+    pub product_id: String,
+    pub sku: String,
+    pub product_name: String,
+    pub unit: String,
+    pub on_hand: String,
+    pub reorder_level: String,
+    /// Ordered from suppliers and not delivered yet.
+    pub on_order: String,
+}
+
+/// Active products at or below their reorder level, counting only the
+/// locations this user may see. The emptiest come first.
+pub(crate) const LOW_STOCK: &str = "SELECT * FROM (
+    SELECT p.id,p.sku,p.name,u.symbol,p.qty_scale,p.reorder_base,
+      COALESCE((SELECT sum(s.on_hand_base) FROM stock_balance s JOIN location l ON l.business_id=s.business_id AND l.id=s.location_id
+        WHERE s.business_id=p.business_id AND s.product_id=p.id AND (?2 OR l.branch_id IN (SELECT value FROM json_each(?3)))),0) AS on_hand,
+      COALESCE((SELECT sum(max(n.qty_base-COALESCE((SELECT sum(d.qty_base+d.damaged_base) FROM goods_receipt_line_state d
+          WHERE d.business_id=n.business_id AND d.order_line_id=n.id),0),0)) FROM purchase_order_line n
+        JOIN purchase_order o ON o.business_id=n.business_id AND o.id=n.order_id AND o.status='approved'
+        WHERE n.business_id=p.business_id AND n.product_id=p.id AND (?2 OR o.branch_id IN (SELECT value FROM json_each(?3)))),0) AS on_order
+    FROM product p JOIN unit u ON u.business_id=p.business_id AND u.id=p.base_unit_id
+    WHERE p.business_id=?1 AND p.is_active=1 AND p.reorder_base IS NOT NULL
+  ) WHERE on_hand<=reorder_base";
+
+pub fn low_stock(db: &Database, actor: &Actor) -> Result<Vec<LowStock>> {
+    context::read(db, actor, |session| {
+        session.require("stock.view", Scope::Any)?;
+        let (all, branches) = session.branches_with(&["stock.view"]);
+        let mut statement = session.connection().prepare(&format!(
+            "{LOW_STOCK} ORDER BY on_hand*1.0/reorder_base,lower(name),id LIMIT 500"
+        ))?;
+        let rows = statement.query_map(params![session.business_id, all, branches], |row| {
+            let scale: u32 = row.get(4)?;
+            Ok(LowStock {
+                product_id: row.get(0)?,
+                sku: row.get(1)?,
+                product_name: row.get(2)?,
+                unit: row.get(3)?,
+                reorder_level: format_scaled(row.get(5)?, scale),
+                on_hand: format_scaled(row.get(6)?, scale),
+                on_order: format_scaled(row.get(7)?, scale),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
 }
 
 pub fn list_balances(db: &Database, actor: &Actor, filter: &BalanceFilter) -> Result<BalancePage> {
