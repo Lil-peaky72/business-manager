@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LogoMark } from "../Logo";
+import { UpdateBar } from "../system/updates";
 import { Field } from "../ui";
 import { chooseLanguage, language, languages, t } from "../i18n";
 
@@ -7,7 +8,7 @@ export type Brand = { name: string; line: string; foot: string };
 const ours: Brand = { name: "Business Manager", line: t("Smarter Business. Greater Control."), foot: t("Private local workspace · Offline-first") };
 
 export function AuthLayout({ title, subtitle, brand = ours, children }: { title: string; subtitle: string; brand?: Brand; children: ReactNode }) {
-  return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><LogoMark size={40} /><span>{brand.name}<small>{brand.line}</small></span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}{brand === ours && <LanguageChoice />}<div className="auth-foot"><span className="online-dot" /> {brand.foot}</div></div></main>;
+  return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><LogoMark size={40} /><span>{brand.name}<small>{brand.line}</small></span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}{brand === ours && <><UpdateBar /><LanguageChoice /></>}<div className="auth-foot"><span className="online-dot" /> {brand.foot}</div></div></main>;
 }
 /** On every page before the program opens, in the language's own name. */
 function LanguageChoice() {

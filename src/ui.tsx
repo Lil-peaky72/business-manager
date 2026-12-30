@@ -1,5 +1,5 @@
 /** Small pieces every screen shares, so the workspace reads as one application. */
-import { useCallback, useEffect, useId, useRef, useState, type DependencyList, type FormEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type DependencyList, type FormEvent, type ReactNode } from "react";
 import { dateStyle, say, t } from "./i18n";
 
 export function Field({ label, error, hint, children }: { label: string; error?: string | undefined; hint?: string | undefined; children: ReactNode }) {
@@ -116,13 +116,20 @@ export function FormPanel({ title, text, onClose, children }: { title: string; t
   return <section className="panel" aria-label={title}><div className="panel-heading"><div><h3>{title}</h3><p>{text}</p></div><button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}>×</button></div>{children}</section>;
 }
 
+/** True while the sign-in page covers what someone left open. */
+export const Covered = createContext(false);
 /** A window over the page. `onClose` is left out when it must be answered. */
 export function Dialog({ label, onClose, className = "", children }: { label: string; onClose?: (() => void) | undefined; className?: string; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const covered = useContext(Covered);
+  // An open window keeps every key and click for itself, even one that cannot be
+  // seen, so nobody could sign in again. It steps aside and comes back as it was.
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) { if (element.showModal) element.showModal(); else element.setAttribute("open", ""); }
-  }, []);
+    if (!element || element.open !== covered) return;
+    if (covered) { if (element.close) element.close(); else element.removeAttribute("open"); }
+    else if (element.showModal) element.showModal(); else element.setAttribute("open", "");
+  }, [covered]);
   return <dialog ref={dialog} className={`confirm-dialog ${className}`} aria-label={label} onCancel={(event) => { event.preventDefault(); onClose?.(); }}>{children}</dialog>;
 }
 

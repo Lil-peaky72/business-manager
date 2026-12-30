@@ -659,4 +659,11 @@ export const swMessages: Record<string, string> = {
   "Open": "Imefunguliwa",
   "From": "Kutoka",
   "To": "Kwenda",
+  "The new version is already being installed.": "Toleo jipya tayari linasakinishwa.",
+  "There is no new version to install.": "Hakuna toleo jipya la kusakinisha.",
+  "New versions could not be checked. Connect to the internet and try again.": "Haikuwezekana kutafuta matoleo mapya. Unganisha intaneti kisha ujaribu tena.",
+  "The downloaded file did not come from your vendor. It was not used, and nothing was changed.": "Faili lililopakuliwa halikutoka kwa mtoa programu wako. Halikutumika, na hakuna kilichobadilika.",
+  "The new version could not be downloaded. Check the internet and try again. Nothing was changed.": "Toleo jipya halikuweza kupakuliwa. Angalia intaneti kisha ujaribu tena. Hakuna kilichobadilika.",
+  "A copy of your records could not be made, so the new version was not installed. Free some space on this computer and try again.": "Nakala ya kumbukumbu zako haikuweza kutengenezwa, kwa hiyo toleo jipya halikusakinishwa. Ongeza nafasi kwenye kompyuta hii kisha ujaribu tena.",
+  "The new version could not be installed. The program works as before.": "Toleo jipya halikuweza kusakinishwa. Programu inafanya kazi kama awali.",
 };

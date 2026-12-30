@@ -21,8 +21,9 @@ import { CustomersScreen } from "./sales/CustomersScreen";
 import { SalesModule } from "./sales/SalesModule";
 import { licenceNotice, licenceNoticeSeen, type LicenceNotice } from "./system/api";
 import { ClosedScreen, LicenceNoticeDialog } from "./system/LicenceEnding";
+import { UpdateBar } from "./system/updates";
 import { TopBar } from "./TopBar";
-import { Loaded, messageOf, useLoad } from "./ui";
+import { Covered, Loaded, messageOf, useLoad } from "./ui";
 import { languageOf, t, word } from "./i18n";
 
 type Gate = "loading" | "setup" | "login" | "open";
@@ -76,10 +77,10 @@ export function Shell({ appVersion }: { appVersion: string }) {
   if (gate === "login" || !session) return <LoginScreen message={message} onLogin={signedIn} />;
   return <>
     {locked && <LoginScreen message={null} locked={session} onLogin={signedIn} />}
-    <div className="session" hidden={locked} key={session.userId}>
+    <Covered.Provider value={locked}><div className="session" hidden={locked} key={session.userId}>
       {session.mustChangePassword ? <FirstPasswordScreen session={session} onDone={signedIn} onSignOut={() => void signOut()} />
         : <OpenSession appVersion={appVersion} session={session} onSignOut={signOut} onSignedOut={toLogin} onLock={lock} />}
-    </div>
+    </div></Covered.Provider>
   </>;
 }
 
@@ -152,6 +153,7 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
       </aside>
       <section className="workspace" ref={scroller}>
         <TopBar session={session} role={access.me.isOwner ? word("Business Owner") : roleText} visit={visit} go={go} onSignOut={() => { onSignOut().catch(fail); }} onLock={onLock} onChangePassword={() => setChanging(true)} />
+        <UpdateBar />
         {message && <div className={`notice-bar ${message.kind}`} role="status"><span>{message.text}</span><button onClick={() => setMessage(null)} aria-label={t("Dismiss")}>×</button></div>}
         <main className="page-content"><PrintHeader /><h1 className="visually-hidden">{page.name}</h1>
           <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} onSignedOut={onSignedOut} />

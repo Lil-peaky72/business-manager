@@ -450,3 +450,15 @@ tfoot td { border-top: 2px solid #d5e0d9; border-bottom: 0; background: #f7f9f7;
 .support-contact { display: grid; gap: 12px; }
 .support-contact .form-actions { justify-content: flex-start; }
 .auth-card .support-contact { margin-bottom: 14px; }
+
+/* A new version of the program */
+.update-bar { flex-wrap: wrap; border: 1px solid #ecd9a2; color: #5f4a10; background: #fdf8e8; }
+.update-bar svg { vertical-align: -3px; }.update-actions { display: flex; gap: 8px; }
+.notice-bar.update-bar button { padding: 6px 13px; font-size: 13px; white-space: nowrap; }
+.notice-bar.update-bar button.secondary { border: 1px solid #d8e0db; background: #fff; color: #33413a; }
+.notice-bar.update-bar button.primary { background: #0a8538; color: #fff; }
+.auth-card .update-bar, .notice .update-bar, .closed-screen .update-bar { margin: 14px 0 0; }
+.closed-screen .update-bar { margin: 0; }
+.update-notes { padding: 12px 14px; border: 1px solid #e6ece7; border-radius: 8px; background: #f8faf8; }
+.update-notes p { margin: 6px 0 0; white-space: pre-line; }
+.update-progress { display: grid; gap: 7px; color: #4d5c54; font-size: 13.5px; }.update-progress progress { width: 100%; height: 9px; accent-color: #0a8538; }

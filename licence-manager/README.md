@@ -30,6 +30,16 @@ The app you give to customers can tell your phone when a business starts, when i
 
 When you see *Trial ended*, copy the request at the end of the notice into **Approve a request**.
 
+## Publishing a new version (free)
+
+[How updates work](../docs/architecture/UPDATES.md).
+
+**Once:** on GitHub, under this repository's **Settings, Secrets and variables, Actions**, add two secrets from your update key file: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the file on a USB drive too: without it, installed programs can never update by themselves again.
+
+**For each version:** after the work is merged, wait until the checks are green. Open **Releases** on GitHub, open the draft, read it, and press **Publish release**. Customers are offered it within some hours. Send new customers the file that ends in `setup.exe`.
+
+Do not make the repository private: customers' programs could then find no new versions.
+
 ## Every day
 
 | You want to | Do this |

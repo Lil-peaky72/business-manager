@@ -25,6 +25,9 @@ pub const DEVICE_KEY_FILE: &str = "device.key";
 pub const LICENCE_MEMORY_FILE: &str = "licence.memory";
 /// Copies made before this version changed the structure of the records.
 const UPGRADE_COPIES: &str = "before-upgrade";
+/// Copies made before a new version of the program was installed.
+const UPDATE_COPIES: &str = "before-update";
+const UPDATE_COPIES_KEPT: usize = 2;
 /// Public keys whose licences this build accepts. Empty until the vendor has
 /// made a signing key; nothing depends on a licence meanwhile.
 const LICENCE_KEYS: &str = include_str!("../resources/trust/licence-keys.json");
@@ -131,6 +134,68 @@ impl EncryptedDatabase {
     /// Whether the encrypted database is open.
     pub fn is_open(&self) -> bool {
         self.lock().is_some()
+    }
+
+    /// Keeps a checked copy of the records, under the same key, before a new
+    /// version of the program is installed. Without open records there is
+    /// nothing to copy, and the installer does not touch the files.
+    pub fn copy_before_update(&self) -> Result<(), OpsError> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        let data_dir = self.data_dir()?;
+        let folder = data_dir.join(UPDATE_COPIES);
+        let storage = |error: std::io::Error| OpsError::Storage(error.to_string());
+        std::fs::create_dir_all(&folder).map_err(storage)?;
+        let key = key::load_or_create(
+            &data_dir.join(KEY_FILE),
+            &data_dir.join(DATABASE_FILE),
+            self.protector.as_ref(),
+        )
+        .map_err(OpsError::Storage)?;
+        self.beside(|db| {
+            let now: String = db.read(|c| {
+                c.query_row("SELECT strftime('%Y%m%d-%H%M%f','now')", [], |row| {
+                    row.get(0)
+                })
+            })?;
+            let name = format!("{now} before leaving {}.db", env!("CARGO_PKG_VERSION"));
+            Ok(db.backup_to(folder.join(name), &key)?)
+        })?;
+        // Their names begin with the moment, so the newest come last.
+        let mut copies: Vec<PathBuf> = std::fs::read_dir(&folder)
+            .map_err(storage)?
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        copies.sort();
+        let (unfinished, mut whole): (Vec<_>, Vec<_>) = copies
+            .into_iter()
+            .partition(|path| path.extension().is_none_or(|kind| kind != "db"));
+        whole.truncate(whole.len().saturating_sub(UPDATE_COPIES_KEPT));
+        for old in unfinished.into_iter().chain(whole) {
+            if let Err(error) = std::fs::remove_file(&old) {
+                log::warn!("an old copy stays: {error}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Waits for work in progress and closes the file, before the program ends.
+    pub fn close(&self) {
+        let _beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
+        *self.lock() = None;
+    }
+
+    /// After [`Self::close`], if the program goes on after all.
+    pub fn reopen(&self) -> Result<(), DatabaseError> {
+        let mut slot = self.lock();
+        if slot.is_none() {
+            if let Some(data_dir) = self.data_dir.get() {
+                *slot = Some(self.open(data_dir)?);
+            }
+        }
+        Ok(())
     }
 
     /// Closes the database, puts the prepared files in place and opens them.

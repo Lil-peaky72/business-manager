@@ -39,6 +39,7 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-31 | Staff accounts | Who adds staff and gives roles | The customer: the owner, or a role trusted with *Assign roles* for the whole business. Decided by the owner on 2026-12-30 | Decided |
 | D-32 | Trial before approval | Days a new business may work without a licence | 14 days. Decided by the owner on 2026-12-30 | Decided |
 | D-33 | Notices to the vendor | Whether the app tells the vendor that it is in use | When a business starts, when its trial ends, and once a week. Only the name, computer number and version, and the customer is told. Decided by the owner on 2026-12-30 | Decided |
+| D-34 | Updates | By hand, a notice only, or from inside the program | From inside the program, only when someone there agrees, after a copy of the records. The developer publishes each version himself. Decided by the owner on 2026-12-30 | Decided |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.

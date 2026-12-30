@@ -47,4 +47,6 @@ The optional central service is in [`server/`](server/README.md). The customer r
 
 The developer approves customers with the [Licence Manager](licence-manager/README.md), a separate program in `licence-manager/`.
 
+Customers get new versions inside the app. [How updates work](docs/architecture/UPDATES.md).
+
 The app speaks English and Kiswahili. [How texts are translated](docs/architecture/LANGUAGE.md).

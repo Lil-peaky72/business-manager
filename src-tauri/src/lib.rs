@@ -8,6 +8,7 @@ pub mod licence_fetch;
 pub mod operations_commands;
 pub mod support;
 pub mod system_commands;
+pub mod updates;
 pub mod vendor_notice;
 pub mod worker;
 
@@ -62,6 +63,7 @@ pub fn configure<R: Runtime>(
 ) -> tauri::Builder<R> {
     builder
         .manage(AppState::new(database))
+        .manage(updates::Updates::default())
         .invoke_handler(tauri::generate_handler![
             app_startup,
             identity::business_registered,
@@ -84,6 +86,9 @@ pub fn configure<R: Runtime>(
             system_commands::support_contact,
             system_commands::open_support,
             system_commands::licence_notice_seen,
+            updates::update_state,
+            updates::look_for_update,
+            updates::install_update,
             access_control_commands::list_employees,
             access_control_commands::create_employee,
             access_control_commands::update_employee,
@@ -268,11 +273,18 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
+                // It calls every hour without internet an error; `updates` says it once.
+                .level_for("tauri_plugin_updater", log::LevelFilter::Off)
                 .build(),
-        );
+        )
+        .setup(|app| {
+            updates::start(app.handle().clone());
+            Ok(())
+        });
     if let Err(error) = configure(builder, database).run(tauri::generate_context!()) {
         log::error!("application failed to run: {error}");
         eprintln!("Business Manager failed to start: {error}");

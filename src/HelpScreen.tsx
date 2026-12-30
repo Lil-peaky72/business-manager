@@ -2,6 +2,7 @@ import type { ScreenProps } from "./access";
 import type { Route } from "./navigation";
 import { PageIntro } from "./ui";
 import { Support } from "./system/Support";
+import { UpdatePanel } from "./system/updates";
 import { t } from "./i18n";
 
 const steps: [string, string, string, Route][] = [
@@ -24,7 +25,8 @@ const answers: [string, string][] = [
   [t("How do I count the cash?"), t("Under Cash & Expenses, Shifts & counts, open a shift with the cash in the drawer. When it ends, count again and close it. A difference needs a reason, and someone else accepts it.")],
   [t("How do I know what to buy?"), t("Open a product and fill in Buy again when stock falls to. Products at that level appear under Inventory, To buy again, and in the bell.")],
   [t("Which stock cost method is used?"), t("The owner chooses moving average or first in, first out (FIFO) under Business Settings, Stock cost. It affects profit and stock value in reports only.")],
-  [t("Does it need the internet?"), t("No. Everything is stored on this computer in an encrypted database. The internet is only used to exchange records with your other branches, if you connect them, to receive a renewed licence, and to tell the vendor that your business uses the program. Your records are never sent to the vendor.")],
+  [t("Does it need the internet?"), t("No. Everything is stored on this computer in an encrypted database. The internet is only used to exchange records with your other branches, if you connect them, to receive a renewed licence, to look for new versions, and to tell the vendor that your business uses the program. Your records are never sent to the vendor.")],
+  [t("How do I get a new version?"), t("When one is ready, a line at the top says so. Choose Update now: the program copies your records, closes, installs the new version and opens again. Your records and licence stay. If you are busy, choose Later and it asks again tomorrow.")],
   [t("How do I back up?"), t("Business Settings, Backup & recovery. Make your recovery code and write it on paper, then choose a USB drive or another disk. After that a backup is made by itself every day. The backup and the code together bring everything back on any computer.")],
   [t("What happens when the licence ends?"), t("During the last month a notice appears every day when the program is opened, so the owner can download all information. After the last day the program closes for daily work. Nothing is deleted: the owner can still download everything, make a backup and enter a new licence.")],
   [t("How do I use a barcode scanner?"), t("Open a product and scan its code into the Barcode column, once for the piece and once for the carton. On New sale, scan into the box at the top: each scan adds one.")],
@@ -35,6 +37,7 @@ export function HelpScreen({ go, appVersion }: ScreenProps & { appVersion: strin
   return <section className="page-stack">
     <PageIntro title={t("Help & Support")} subtitle={t("Business Manager version {0}", appVersion)} />
     <div className="panel"><div className="panel-heading"><div><h3>{t("Help and support")}</h3><p>{t("Write or call when something is not clear or does not work.")}</p></div></div><Support /></div>
+    <UpdatePanel appVersion={appVersion} />
     <div className="panel"><div className="panel-heading"><div><h3>{t("Getting started")}</h3><p>{t("In this order, the first time")}</p></div></div><ol className="help-steps">{steps.map(([title, text, label, route]) => <li key={title}><div><strong>{title}</strong><p>{text}</p></div><button className="button secondary" onClick={() => go(route)}>{label}</button></li>)}</ol></div>
     <div className="panel"><div className="panel-heading"><div><h3>{t("Common questions")}</h3></div></div>{answers.map(([question, answer]) => <details key={question} className="help-answer"><summary>{question}</summary><p>{answer}</p></details>)}</div>
   </section>;

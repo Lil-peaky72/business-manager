@@ -3,6 +3,7 @@ import { appStartup, type StartupReport } from "./commands";
 import { Shell } from "./Shell";
 import { errorAdvice, stepNames } from "./startupMessages";
 import { RestoreForm } from "./system/RestoreForm";
+import { UpdateBar } from "./system/updates";
 import { TitleBar } from "./TitleBar";
 import { t } from "./i18n";
 
@@ -80,6 +81,7 @@ function Restore({ retry }: { retry: () => void }) {
 function Failure({ title, retry, children }: { title: string; retry: () => void; children: ReactNode }) {
   return (
     <main className="notice">
+      <UpdateBar />
       <div role="alert">
         <h1>{title}</h1>
         {children}
