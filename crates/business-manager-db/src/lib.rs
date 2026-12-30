@@ -15,7 +15,7 @@ use rusqlite::{
 use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -161,6 +161,7 @@ impl Database {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => {}
         }
+        start_sqlcipher();
         let connection = Connection::open(path)?;
         Self::initialize(connection, key, true, LATEST_VERSION)
     }
@@ -176,6 +177,7 @@ impl Database {
         validate_key(key)?;
         let path = path.as_ref();
         if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            start_sqlcipher();
             // Target 0 opens the database as it is.
             let current = Self::initialize_unchecked(Connection::open(path)?, key, true, 0)?;
             let version = current.schema_version()?;
@@ -201,6 +203,7 @@ impl Database {
     /// Opens an encrypted in-memory database for tests and isolated operations.
     pub fn open_in_memory(key: &[u8]) -> Result<Self, DatabaseError> {
         validate_key(key)?;
+        start_sqlcipher();
         let connection = Connection::open_in_memory()?;
         Self::initialize(connection, key, false, LATEST_VERSION)
     }
@@ -210,6 +213,7 @@ impl Database {
     /// what it reads inside one [`Self::steady`] stays as it was at the start.
     pub fn open_beside(path: impl AsRef<Path>, key: &[u8]) -> Result<Self, DatabaseError> {
         validate_key(key)?;
+        start_sqlcipher();
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -590,6 +594,14 @@ impl Database {
             |row| row.get(0),
         )?)
     }
+}
+
+/// SQLite reports itself ready to a second thread before SQLCipher's own start
+/// has finished, and a key given in that moment is refused. So the first use in
+/// this program happens alone, before any database is opened.
+fn start_sqlcipher() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| drop(Connection::open_in_memory()));
 }
 
 /// Applies the key and every safety setting, and proves that the key fits.

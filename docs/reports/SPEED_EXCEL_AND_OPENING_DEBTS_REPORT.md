@@ -6,7 +6,7 @@
 
 | Change | Detail |
 |---|---|
-| Speed | Measured on a test computer with 5,000 sales: saving a sale took 64 ms on average before and 15 ms after; the full check took 5.4 s before and 0.64 s after |
+| Speed | Measured on a test computer with 5,000 sales: saving a sale took 64 ms on average before and 15 ms after; the full check took 5.4 s before and 0.64 s after. With 50,000 sales: saving a sale 32 ms, sales list 10 ms, dashboard 0.7 s, the slowest report 2.8 s, the full check 16 s beside the work |
 | Backups and checks beside the work | A second, read-only connection; selling goes on meanwhile |
 | Paused licence | An older backup no longer reopens it on the same computer |
 | Opening debts | Customers and suppliers, by hand or from Excel |
@@ -14,6 +14,8 @@
 | Excel import | Products with prices, packs, barcodes and stock; customers and suppliers with debts. Whole file or nothing, after a preview |
 | Barcodes | One code for each pack; scanning on New sale |
 | Receipts | 80 mm and 58 mm. They say they are not fiscal receipts |
+| Icon | BM, on the program, its installer and the Licence Manager |
+| Opening databases | The encryption library now finishes starting before any database is opened. Before, several opened at the very same moment could be refused |
 | Licensing | On: the developer's public key is built in, with a 14-day trial |
 
 ## 2. Upgrade
