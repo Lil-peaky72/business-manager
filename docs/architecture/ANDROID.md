@@ -46,7 +46,7 @@ Android installs a new version over an old one only if the same key signed both.
 
 ## How it is tested
 
-[`android`](../../.github/workflows/android.yml) builds the app for ordinary phones, and a trial build for an emulated phone. [`try-phone.mjs`](../../scripts/try-phone.mjs) then uses it by the same buttons a person presses: registers a business, sells and prints without internet, loses the signal while a page is open, lets Android close the window and opens it again, presses the phone's back button, makes a backup and opens it with its code, closes the app and finds the sale again, looks whether the file is locked, changes to Kiswahili, and opens WhatsApp for help. It keeps pictures of every step.
+[`android`](../../.github/workflows/android.yml) builds the app for ordinary phones, and a trial build for an emulated phone. [`try-phone.mjs`](../../scripts/try-phone.mjs) then uses it by the same buttons a person presses: registers a business, sells and prints without internet, loses the signal while a page is open, lets Android close the window and opens it again, presses the phone's back button, makes a backup and opens it with its code, closes the app and finds the sale again, restores the backup from the phone's files, looks whether the file is locked, changes to Kiswahili, and opens WhatsApp for help. It keeps pictures of every step.
 
 ## Limits
 

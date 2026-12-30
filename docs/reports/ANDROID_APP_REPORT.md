@@ -17,7 +17,7 @@
 | All screens at phone size, in both languages | Browser with practice data | Looked at one by one |
 | Phone behaviour of backups, download, updates, printing, texts and tables | `src/phone.test.tsx` | 6 tests |
 | Finding a published phone app, and refusing one from elsewhere | `src-tauri/src/published.rs` | 1 test |
-| Registering, selling, printing, backup, closing, back button, lost signal, locked file, Kiswahili, WhatsApp | Emulated phone, Android 14, in GitHub Actions | See the check `android` of the pull request |
+| Registering, selling, printing, backup, restoring it from the phone's files, closing, back button, lost signal, locked file, Kiswahili, WhatsApp | Emulated phone, Android 14, in GitHub Actions | See the check `android` of the pull request |
 
 ## Found and repaired by the emulated phone
 

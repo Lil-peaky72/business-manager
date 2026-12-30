@@ -217,6 +217,32 @@ try {
     need(!inside.startsWith("SQLite format") && !inside.includes("Duka la Asha"), `${name} is locked (${inside.length} bytes)`);
   }
 
+  // The backup brings the records back, chosen from the phone's own files.
+  const elsewhere = `duka-${Date.now()}.bmbackup`;
+  shell(`cp '${status.backups[0].folder}/${status.backups[0].fileName}' /sdcard/Download/${elsewhere}`);
+  await page.press("More", "document.querySelector('.phone-tabs')");
+  await page.press("Business Settings", "document.querySelector('.sidebar')");
+  await page.press("Backup & recovery");
+  await page.press("Restore…");
+  await page.press("Choose…");
+  await until("the phone's files", () => !inFront().includes(app), 30);
+  await pause(2000);
+  await picture("choose-the-backup");
+  await pressOnPhone(elsewhere);
+  await until("the app again", () => inFront().includes(app), 20);
+  await until("the chosen file", () => page.run(`[...document.querySelectorAll("input")].some((field) => field.value === ${JSON.stringify(elsewhere)})`));
+  await page.type("Recovery code", code);
+  await page.press("Open backup");
+  await page.sees("Restore this backup");
+  await picture("what-the-backup-holds");
+  await page.press("Restore this backup");
+  await page.sees("Backup restored", 90);
+  await page.type("Username", owner.login);
+  await page.type("Password", owner.password);
+  await page.press("Sign in");
+  await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 90);
+  need(JSON.stringify(await page.call("list_products", { filter: { search: "UNGA-2", categoryId: null, status: "active" } })).includes("Unga 2 kg"), "the restored records are there");
+
   // In Kiswahili.
   shell("cmd connectivity airplane-mode disable");
   await page.run("localStorage.setItem('language', 'sw')");
