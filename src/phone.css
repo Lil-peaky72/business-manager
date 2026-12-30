@@ -34,7 +34,7 @@
 
   /* Big enough to touch, and no zooming in when a field is chosen */
   .button { min-height: 46px; justify-content: center; font-size: 15.5px; }
-  input:not([type="checkbox"]):not([type="radio"]),select,textarea { min-height: 46px; font-size: 16px !important; }
+  input:not([type="checkbox"]):not([type="radio"]),select,textarea { min-height: 46px !important; font-size: 16px !important; }
   .check-row { min-height: 42px; font-size: 15px; }.check-row input,td input[type="checkbox"] { width: 21px; height: 21px; }
   .module-tabs { margin: 0 -12px; padding: 0 12px; }.module-tabs button { min-height: 46px; font-size: 15px; }.segmented button { min-height: 42px; }
   .employee-form,.form-stack,.role-layout,.permission-list,.report-columns,.sale-layout { grid-template-columns: minmax(0,1fr); }
@@ -42,7 +42,7 @@
   .inline-create { flex-direction: column; align-items: stretch; }.audit-filters { grid-template-columns: minmax(0,1fr); }
 
   /* What is sold, bought or counted: one line of fields becomes a small form */
-  .line-editor { justify-items: stretch; }.line-row,.line-row.sale-line { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 11px; }
+  .line-editor { justify-items: stretch; }.line-row,.line-row.sale-line { display: grid; align-items: start; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 11px; }
   .line-row .field:first-of-type { grid-column: 1 / -1; }.line-row .icon-button { position: absolute; top: -4px; right: 2px; margin: 0; min-width: 44px; min-height: 40px; }.line-row { position: relative; padding-top: 20px; }
   .sale-layout .line-total { display: flex; align-items: baseline; justify-content: space-between; grid-column: 1 / -1; flex-wrap: wrap; font-size: 15px; }.sale-layout .line-total strong { padding: 0; font-size: 18px; }.sale-layout .line-total small { flex: 1 1 100%; }
   .scan-box input { flex: 1 1 60%; }

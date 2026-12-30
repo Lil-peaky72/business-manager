@@ -139,6 +139,7 @@ try {
   // The phone's own back button goes to the page before, and does not close the app.
   await page.reload();
   const goesBack = async () => {
+    await page.press("Dashboard", "document.querySelector('.phone-tabs')");
     await page.press("Customers", "document.querySelector('.phone-tabs')");
     await back();
     need(inFront().includes(app) && await page.run("document.querySelector('.phone-tabs .active')?.textContent") === "Dashboard", "the back button returns to the Dashboard");
