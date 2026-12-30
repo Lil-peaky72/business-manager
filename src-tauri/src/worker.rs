@@ -20,6 +20,8 @@ const PAUSE: Duration = Duration::from_secs(15);
 /// How often to look for a renewed, paused or withdrawn licence.
 const LICENCE_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 const RETRY_LICENCE: Duration = Duration::from_secs(15 * 60);
+/// Closed until it is online: someone is waiting in front of it.
+const RETRY_WAITING: Duration = Duration::from_secs(60);
 /// After a failed backup, such as an unplugged drive.
 const RETRY_BACKUP: Duration = Duration::from_secs(60 * 60);
 const NOTE_DAY_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -151,7 +153,14 @@ impl Worker {
             Err(OpsError::NotFound(_)) => RETRY_LICENCE,
             Err(error) => {
                 log::warn!("licence: {error}");
-                RETRY_LICENCE
+                let trusted = self.database.licence_keys();
+                match self
+                    .database
+                    .with_operations(|db| installed::closed_by(db, trusted))
+                {
+                    Ok(Some(OpsError::NeedsInternet)) => RETRY_WAITING,
+                    _ => RETRY_LICENCE,
+                }
             }
         };
         self.licence_after = Some(Instant::now() + pause);

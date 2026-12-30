@@ -55,7 +55,7 @@ const SIGN_IN_AGAIN = "Sign in again to continue.";
 function noteEnded(error: unknown) {
   const text = messageOf(error);
   if (text === SIGN_IN_AGAIN) window.dispatchEvent(new Event("signed-out"));
-  if (text.startsWith("The licence has ended.")) window.dispatchEvent(new Event("licence-changed"));
+  if (text.startsWith("The licence has ended.") || text.startsWith("This computer must connect to the internet.")) window.dispatchEvent(new Event("licence-changed"));
 }
 
 export type Failure = { code: string; message: string; field: string | null };

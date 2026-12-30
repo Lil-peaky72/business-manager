@@ -222,10 +222,7 @@ impl EncryptedDatabase {
     }
 
     fn require_open_licence(&self, database: &Database) -> Result<(), OpsError> {
-        if installed::is_closed(database, &self.trusted)? {
-            return Err(OpsError::LicenceEnded);
-        }
-        Ok(())
+        installed::closed_by(database, &self.trusted)?.map_or(Ok(()), Err)
     }
 
     /// Runs everyday work: everything a business records and looks at. Closed

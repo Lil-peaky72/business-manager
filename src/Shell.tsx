@@ -104,17 +104,19 @@ type OpenProps = { appVersion: string; session: SessionInfo; onSignOut: () => Pr
 function OpenSession(props: OpenProps) {
   const licence = useLoad(licenceNotice, []);
   const reload = licence.reload;
+  const closed = licence.data?.closed ?? false;
   useEffect(() => {
     const look = () => void reload();
-    const timer = setInterval(look, HOUR_MS);
+    // While it is closed, someone is waiting in front of it.
+    const timer = setInterval(look, closed ? 60_000 : HOUR_MS);
     window.addEventListener("licence-changed", look);
     return () => { clearInterval(timer); window.removeEventListener("licence-changed", look); };
-  }, [reload]);
+  }, [reload, closed]);
   // A check that fails, for example while the screen is locked, must not throw away open work.
   const last = useRef<LicenceNotice | null>(null);
   if (licence.data) last.current = licence.data;
   return <Loaded from={last.current ? { ...licence, data: last.current, error: null } : licence}>{(notice) => notice.closed
-    ? <ClosedScreen session={props.session} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
+    ? <ClosedScreen session={props.session} needsInternet={notice.needsInternet} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
     : <Workspace {...props} notice={notice} onNoticeSeen={async () => { await licenceNoticeSeen(); await reload(); }} />}</Loaded>;
 }
 

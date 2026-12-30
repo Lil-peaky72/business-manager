@@ -1,7 +1,7 @@
 /** Typed calls to the licence manager's own commands. */
 import { invoke } from "@tauri-apps/api/core";
 
-export type Terms = { edition: string; startsOn: string; endsOn: string | null; graceDays: number; branches: number | null; computers: number | null; users: number | null; message: string };
+export type Terms = { edition: string; startsOn: string; endsOn: string | null; graceDays: number; branches: number | null; computers: number | null; users: number | null; /** Their program must go online at least this often, so that a pause arrives. */ onlineEveryDays: number | null; message: string };
 export type Contact = { phone: string; email: string; note: string };
 export type State = "active" | "ending" | "grace" | "ended" | "notStarted" | "paused" | "withdrawn";
 export type Customer = {
