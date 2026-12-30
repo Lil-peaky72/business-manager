@@ -18,6 +18,7 @@ import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -57,7 +58,12 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     private fun keepClear(webView: WebView) {
         // The page keeps clear of the clock, the camera, the navigation bar and the keyboard.
         val frame = webView.parent as? ViewGroup ?: return
-        frame.setBackgroundColor(Color.rgb(0, 53, 31))
+        frame.setBackgroundColor(Color.rgb(1, 48, 30))
+        // White signs on the dark green.
+        WindowCompat.getInsetsController(activity.window, frame).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val keys = insets.getInsets(WindowInsetsCompat.Type.ime())

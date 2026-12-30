@@ -33,8 +33,8 @@ export function languageOf(userId: string, reopen?: () => void) {
 
 /** The texts speak of a computer. On a phone these few words change, in both languages. */
 const onThePhone: [RegExp, string][] = [
-  [/\b([Tt])his computer\b/g, "$1his phone"], [/\bthe computer off\b/g, "the phone off"], [/\blost or broken computer\b/g, "lost or broken phone"], [/\bin Windows\b/g, "in the phone's settings"],
-  [/\bKompyuta hii\b/g, "Simu hii"], [/\bkompyuta hii\b/g, "simu hii"], [/\bUsizime kompyuta\b/g, "Usizime simu"], [/\bkompyuta ikipotea\b/g, "simu ikipotea"], [/\bkwenye Windows\b/g, "kwenye mipangilio ya simu"],
+  [/\b([Tt])his computer\b/g, "$1his phone"], [/\bthe computer off\b/g, "the phone off"], [/\blost or broken computer\b/g, "lost or broken phone"], [/\bnew or repaired computer\b/g, "new or repaired phone"], [/\bfirst computer of\b/g, "first phone or computer of"], [/\bin Windows\b/g, "in the phone's settings"],
+  [/\bKompyuta hii\b/g, "Simu hii"], [/\bkompyuta hii\b/g, "simu hii"], [/\bUsizime kompyuta\b/g, "Usizime simu"], [/\bkompyuta ikipotea\b/g, "simu ikipotea"], [/\bkompyuta mpya au iliyotengenezwa\b/g, "simu mpya au iliyotengenezwa"], [/\bkompyuta ya kwanza ya\b/g, "simu au kompyuta ya kwanza ya"], [/\bkwenye Windows\b/g, "kwenye mipangilio ya simu"],
 ];
 const here = (text: string) => onPhone ? onThePhone.reduce((now, [from, to]) => now.replace(from, to), text) : text;
 
