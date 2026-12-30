@@ -11,7 +11,7 @@
 
 ## Commands
 
-`business_registered`, `register_business`, `login`, `logout`, `current_session`, `business_profile`. Business details are changed with `update_business_details` in the operations service, which records the change in the audit history. Errors are `{ code, detail? }` and carry no input values.
+`business_registered`, `register_business`, `login`, `logout`, `current_session`, `business_profile`, `change_password`, `list_staff_accounts`, `save_staff_account`. Business details are changed with `update_business_details` in the operations service, which records the change in the audit history. Errors are `{ code, detail? }` and carry no input values.
 
 ## Bootstrap
 
@@ -25,6 +25,14 @@ One `BEGIN IMMEDIATE` transaction creates the business, the owner, the `Owner` s
 - After 5 failures: 30 s lock, doubling to at most 15 minutes. It survives restarts.
 - No online service is used.
 
+## Staff
+
+- The owner, or someone with `role.assign` for the whole business, gives an employee a username, a temporary password and roles, for all branches or one.
+- Nobody but the owner can give, or take over, a role that can do more than they can.
+- With a temporary password nothing works except choosing a new one, so nobody else knows it. A new temporary password ends open sessions.
+- An inactive employee cannot sign in. Changed permissions count from the next action.
+- Passwords are never sent to another computer: a staff member who also works at another branch gets a temporary password there.
+
 ## Sessions
 
 One per application process, held in Rust memory. Ends on logout, restart, 15 minutes idle, 12 hours total, or any account change. No token or key reaches the webview.
@@ -33,6 +41,6 @@ One per application process, held in Rust memory. Ends on logout, restart, 15 mi
 
 Password length, lockout steps and both timeouts are proposals.
 
-## Not provided
+## Forgotten passwords
 
-Employee sign-in and password change while signed in. The owner can reset a forgotten password with the recovery code; see [Backup and recovery](BACKUP_AND_RECOVERY.md).
+Staff get a new temporary password. The owner can reset a forgotten password with the recovery code; see [Backup and recovery](BACKUP_AND_RECOVERY.md).

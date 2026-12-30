@@ -1,6 +1,6 @@
 # Report Definitions (Milestone 9)
 
-**Status:** Implemented and tested. Cost and profit figures stay estimates until D-27 is decided.
+**Status:** Implemented and tested. Cost and profit figures are estimates, by moving average or FIFO as the customer chooses under Business Settings, Stock cost.
 
 All reports have one shape: `columns`, `rows`, `totals`, `notes`. They are calculated from posted records each time. Nothing is cached.
 
@@ -10,7 +10,7 @@ All reports have one shape: `columns`, `rows`, `totals`, `notes`. They are calcu
 - **Branches:** a report covers only branches where the user holds **every** permission it needs, and lists them. Asking for another branch is refused.
 - **Unknown values** are `null`, and make their total `null`. They are never counted as zero.
 - **Reversals** count on the day of the reversal, so a closed day does not change.
-- **Export** needs `report.export`, is audited, and gives CSV in UTF-8. Text that a spreadsheet would run as a formula is disarmed. The file is not encrypted.
+- **Export** needs `report.export`, is audited, and gives CSV in UTF-8. Text that a spreadsheet would run as a formula is disarmed. The file is not encrypted. Headings and notes are written out for people; `key` stays the stable name.
 
 ## 2. Reports
 

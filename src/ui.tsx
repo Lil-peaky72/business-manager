@@ -51,8 +51,12 @@ const invalidText: Record<string, string> = {
   login: "Use 3 to 64 letters, digits, dots, hyphens or underscores for the username.", businessName: "Enter the business name.", ownerName: "Enter your full name.",
 };
 const SIGN_IN_AGAIN = "Sign in again to continue.";
-/** The sign-in ended behind a screen: the frame asks for the password and keeps the screen open. */
-function noteSignedOut(error: unknown) { if (messageOf(error) === SIGN_IN_AGAIN) window.dispatchEvent(new Event("signed-out")); }
+/** Tells the frame when the sign-in or the licence ended behind a screen. */
+function noteEnded(error: unknown) {
+  const text = messageOf(error);
+  if (text === SIGN_IN_AGAIN) window.dispatchEvent(new Event("signed-out"));
+  if (text.startsWith("The licence has ended.")) window.dispatchEvent(new Event("licence-changed"));
+}
 
 export type Failure = { code: string; message: string; field: string | null };
 export function isFailure(error: unknown): error is Failure {
@@ -71,7 +75,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: DependencyList) {
       const data = await load();
       if (turn === latest.current) setState({ data, error: null, loading: false });
     } catch (error) {
-      noteSignedOut(error);
+      noteEnded(error);
       if (turn === latest.current) setState({ data: null, error: messageOf(error), loading: false });
     }
   }, deps);
@@ -95,7 +99,7 @@ export function useSubmit() {
     setBusy(true);
     setFailure(null);
     try { await operation(); }
-    catch (error) { noteSignedOut(error); setFailure(isFailure(error) ? error : { code: "unknown", message: messageOf(error), field: null }); }
+    catch (error) { noteEnded(error); setFailure(isFailure(error) ? error : { code: "unknown", message: messageOf(error), field: null }); }
     finally { running.current = false; setBusy(false); }
   }, []);
   const errorFor = (field: string) => (failure?.field === field ? failure.message : undefined);

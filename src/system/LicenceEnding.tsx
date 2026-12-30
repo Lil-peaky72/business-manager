@@ -22,12 +22,12 @@ export function LicenceNoticeDialog({ notice, isOwner, onRenew, onClose }: { not
 }
 
 /** What is left when the licence has ended: the owner's own records, and a way back in. */
-export function ClosedScreen({ session, onOpened, onSignedOut, onSignOut }: { session: SessionInfo; onOpened: () => void; onSignedOut: (text: string) => void; onSignOut: () => void }) {
+export function ClosedScreen({ session, onSignedOut, onSignOut }: { session: SessionInfo; onSignedOut: (text: string) => void; onSignOut: () => void }) {
   const [message, setMessage] = useState<string | null>(null);
   if (!session.isOwner) return <AuthLayout title="The licence has ended" subtitle="Ask the owner to sign in here and renew it. All records are kept safely."><button className="button primary" onClick={onSignOut}>Sign out</button></AuthLayout>;
   return <main className="closed-screen"><div className="page-stack">
     <header className="closed-head"><LockKeyhole size={40} aria-hidden="true" /><div><h1>The licence has ended</h1><p>Business Manager is closed for daily work. Nothing was deleted. You can download your information, make or restore a backup, and enter a new licence.</p></div><button className="button secondary" onClick={onSignOut}>Sign out</button></header>
     {message && <div className="notice-bar success" role="status"><span>{message}</span><button aria-label="Dismiss" onClick={() => setMessage(null)}>×</button></div>}
-    <LicencePanel notify={setMessage} onChanged={onOpened} /><BackupPanel notify={setMessage} onSignedOut={onSignedOut} />
+    <LicencePanel notify={setMessage} /><BackupPanel notify={setMessage} onSignedOut={onSignedOut} />
   </div></main>;
 }

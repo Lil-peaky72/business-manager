@@ -218,7 +218,8 @@ impl Pc {
                     description: None,
                     category_id: None,
                     base_unit_id: unit,
-                    qty_scale: 0, reorder_level: None,
+                    qty_scale: 0,
+                    reorder_level: None,
                 },
             )
             .unwrap();
@@ -618,7 +619,8 @@ fn clashing_edits_wait_for_a_person_and_both_computers_end_equal() {
                 description: None,
                 category_id: None,
                 base_unit_id: detail.product.base_unit_id.clone(),
-                qty_scale: 0, reorder_level: None,
+                qty_scale: 0,
+                reorder_level: None,
             },
         )
         .unwrap()

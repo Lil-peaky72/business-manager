@@ -604,7 +604,10 @@ impl Vault {
 
     /// Renews, or changes what the customer may use.
     pub fn renew(&mut self, id: &str, terms: &Terms, reason: &str) -> Result<CustomerView> {
-        self.change(id, "Changed", reason, |customer, licence| {
+        let now = self.customer(id)?.terms.ends_on;
+        let longer = now.is_some() && (terms.ends_on.is_none() || terms.ends_on > now);
+        let action = if longer { "Renewed" } else { "Changed" };
+        self.change(id, action, reason, |customer, licence| {
             apply(licence, terms)?;
             fits(customer, licence)
         })

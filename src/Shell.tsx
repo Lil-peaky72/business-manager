@@ -104,9 +104,14 @@ type OpenProps = { appVersion: string; session: SessionInfo; onSignOut: () => Pr
 function OpenSession(props: OpenProps) {
   const licence = useLoad(licenceNotice, []);
   const reload = licence.reload;
-  useEffect(() => { const timer = setInterval(() => void reload(), HOUR_MS); return () => clearInterval(timer); }, [reload]);
+  useEffect(() => {
+    const look = () => void reload();
+    const timer = setInterval(look, HOUR_MS);
+    window.addEventListener("licence-changed", look);
+    return () => { clearInterval(timer); window.removeEventListener("licence-changed", look); };
+  }, [reload]);
   return <Loaded from={licence}>{(notice) => notice.closed
-    ? <ClosedScreen session={props.session} onOpened={() => void reload()} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
+    ? <ClosedScreen session={props.session} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
     : <Workspace {...props} notice={notice} onNoticeSeen={async () => { await licenceNoticeSeen(); await reload(); }} />}</Loaded>;
 }
 

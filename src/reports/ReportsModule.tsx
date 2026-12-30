@@ -39,7 +39,7 @@ function ReportView({ access, notify, go, reports, branches }: Props & { reports
   const request: ReportRequest = { kind, dateFrom: choice.asAtNow ? null : period.from, dateTo: choice.asAtNow ? null : period.to, branchId: branchId || null };
   const report = useLoad(() => runReport(request), [kind, period, branchId]);
   const save = () => submit(async () => { const path = await saveReport(request); if (path) notify(`Saved to ${path}. The file is not encrypted, so keep it safe.`); });
-  return <section className="page-stack">
+  return <section className="page-stack report-page">
     <PageIntro title="All reports" subtitle="Worked out now from the records on this computer. Nothing is estimated unless it says so." action={<div className="toolbar-actions no-print"><PrintButton title={choice.title} />{access.can("report.export") && <button className="button primary" disabled={busy} onClick={() => void save()}><FileDown size={16} aria-hidden="true" /> {busy ? "Saving…" : "Save for Excel"}</button>}</div>} />
     <FormError failure={failure} />
     <div className="panel"><div className="filter-row no-print">

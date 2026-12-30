@@ -516,9 +516,7 @@ fn product_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Product> {
         version: row.get(11)?,
         reorder_level: row
             .get::<_, Option<i64>>(12)?
-            .map(|level| {
-                Ok::<_, rusqlite::Error>(amounts::format_scaled(level, row.get(9)?))
-            })
+            .map(|level| Ok::<_, rusqlite::Error>(amounts::format_scaled(level, row.get(9)?)))
             .transpose()?,
     })
 }

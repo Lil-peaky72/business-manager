@@ -36,11 +36,13 @@ Windows is the target platform.
 | `npm run test:native` | Rust tests for the shell and startup |
 | `cargo test --manifest-path crates/business-manager-db/Cargo.toml` | Database crate tests |
 | `cargo test --manifest-path crates/business-manager-operations/Cargo.toml` | Catalogue, pricing, stock and audit service tests |
-| `cargo test --manifest-path crates/business-manager-<licensing, recovery, seal or sync>/Cargo.toml` | Licences, backup and restore, sealing, sync |
+| `cargo test --manifest-path crates/business-manager-<licensing, vendor, recovery, seal or sync>/Cargo.toml` | Licences, the developer's register, backup and restore, sealing, sync |
 | `npm run desktop:build` | Release build and unsigned NSIS installer |
 
 On Linux the code builds and tests run (install the Tauri WebKitGTK prerequisites), but the application stops at startup with `key_unavailable`: database key protection is implemented for Windows only.
 
 The database lives in `%LOCALAPPDATA%\com.businessmanager.desktop` as `business.db`, with its DPAPI-protected key in `database.key`. Do not delete either file. Without the key the data can be read only from a backup, with the owner's [recovery code](docs/architecture/BACKUP_AND_RECOVERY.md).
 
-The optional central service is in [`server/`](server/README.md). It is not deployed.
+The optional central service is in [`server/`](server/README.md). The customer runs it; it is not deployed.
+
+The developer approves customers with the [Licence Manager](licence-manager/README.md), a separate program in `licence-manager/`.

@@ -1,11 +1,11 @@
-# Frontend Integration Requirements (Milestones 7 to 12)
+# Frontend Integration (Milestones 7 to 12)
 
-**Status:** The commands below are registered and tested. **None has a screen yet**, except that new permissions, audit categories and health checks already show readable names. Keep the approved green-and-gold interface and [layout](../product/APP_LAYOUT.md).
+**Status:** Every command below has a screen now; this is their reference. Keep the approved green-and-gold interface and [layout](../product/APP_LAYOUT.md).
 
 ## 1. Rules for every screen
 
 - Errors arrive as `{ code, message, field }`. Show `message`; put it beside the input named by `field`.
-- `code`: `not_authenticated`, `permission_denied`, `not_found`, `invalid`, `conflict`, `insufficient_stock`, `unavailable`, `storage`.
+- `code`: `licence_ended`, `not_authenticated`, `permission_denied`, `not_found`, `invalid`, `conflict`, `insufficient_stock`, `unavailable`, `storage`.
 - Money and quantities are text both ways. Never calculate a total, balance or limit in the webview; show what the backend returns.
 - Create `requestId` once when a form opens and keep it for every retry of that form.
 - Send the `version` received with a record. On `conflict`, reload and show the change.
@@ -56,7 +56,7 @@ Show both versions of a conflict side by side, and the time of the last exchange
 
 ## 6. Milestone 11: licence
 
-`licence_status`, `licence_request` (text to copy or save), `import_licence`. Do not lock any screen: `limitsWork` is `false`.
+`licence_status`, `licence_request`, `import_licence`, `fetch_licence`, `licence_notice` (before anything else after sign-in), `licence_notice_seen`. When `closed`, only the [way out](LICENSING_CONTRACT.md) is shown.
 
 ## 7. Milestone 12: backup and recovery
 

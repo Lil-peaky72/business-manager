@@ -15,13 +15,13 @@ const states: Record<LicenceStatus["state"], [Tone, string, string]> = {
 };
 const limitNames: Record<string, string> = { branches: "branches", computers: "computers", users: "people who sign in" };
 
-export function LicencePanel({ notify, onChanged }: { notify: (text: string) => void; onChanged?: () => void }) {
+export function LicencePanel({ notify }: { notify: (text: string) => void }) {
   const status = useLoad(licenceStatus, []);
   const [text, setText] = useState("");
   const [request, setRequest] = useState<string | null>(null);
   const { busy, failure, submit, errorFor } = useSubmit();
-  const save = (event: FormEvent) => { event.preventDefault(); void submit(async () => { const now = await importLicence(text.trim()); setText(""); await status.reload(); notify(`Licence saved: ${states[now.state][1].toLowerCase()}.`); onChanged?.(); }); };
-  const check = () => submit(async () => { const now = await fetchLicence(); await status.reload(); notify(`Checked: ${states[now.state][1].toLowerCase()}.`); onChanged?.(); });
+  const save = (event: FormEvent) => { event.preventDefault(); void submit(async () => { const now = await importLicence(text.trim()); setText(""); await status.reload(); notify(`Licence saved: ${states[now.state][1].toLowerCase()}.`); window.dispatchEvent(new Event("licence-changed")); }); };
+  const check = () => submit(async () => { const now = await fetchLicence(); await status.reload(); notify(`Checked: ${states[now.state][1].toLowerCase()}.`); window.dispatchEvent(new Event("licence-changed")); });
   const show = () => submit(async () => setRequest(await licenceRequest()));
   const copy = () => submit(async () => { await navigator.clipboard.writeText(request ?? ""); notify("Request copied. Send it to your vendor."); });
   return <Loaded from={status}>{(data) => {

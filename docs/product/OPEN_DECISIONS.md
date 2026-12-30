@@ -21,9 +21,9 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-13 | Payment methods/integrations | Manual references or live integrations | Manual cash/bank/mobile-money references first; no paid API without approval | Proposed |
 | D-14 | Language | English or English + Kiswahili | English-first, localization-ready; confirm launch need | Open |
 | D-15 | Printers/hardware | Standard Windows printing or device-specific integration | Standard print/export first; identify pilot hardware before integration | Proposed |
-| D-16 | Backup policy | Manual export, scheduled local, encrypted cloud, combination | Local backup/export for prototype; approve off-device backup before production | Open |
-| D-17 | Licence revalidation/grace | Signed offline validity, grace window, restricted activation | No invented interval; revocation cannot reach disconnected device immediately | Open |
-| D-18 | Licence limits/device transfer | Branch/device/user/module limits and lost-device handling | Business-level licence; exact limits/transfer process owner decision | Open |
+| D-16 | Backup policy | Manual export, scheduled local, encrypted cloud, combination | Encrypted backups to a folder the owner chooses; the screen suggests every day and the last 30. Off-site copies are the owner's own | Proposed |
+| D-17 | Licence revalidation/grace | Signed offline validity, grace window, restricted activation | During the last month a notice appears every day so the customer can download their information; then the app closes for daily work. Decided by the owner on 2026-12-30. The days allowed after the end are set for each licence | Decided |
+| D-18 | Licence limits/device transfer | Branch/device/user/module limits and lost-device handling | The developer sets limits for each customer by hand. Passing one is shown and stops nothing. A replaced computer keeps working and is added on request | Proposed |
 | D-19 | Support access | Time-limited support session, diagnostic bundle, screen share | Customer authorization, least privilege, expiry and audit | Proposed |
 | D-20 | Local authentication/recovery | Local credentials, online identity with offline cache, hybrid | Design offline login and recovery together in architecture | Open |
 | D-21 | Windows support | Windows versions, minimum hardware and display sizes | Verify lifecycle and pilot devices before commitment | Open |
@@ -32,10 +32,12 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-24 | Pilot validation | Owner test, consenting pilot customer, structured interviews | Validate real wholesale workflows with consent | Open |
 | D-25 | Multiple PCs in one location without internet | Independent local databases, local-network host/server, or another coordination model; affects availability, stock visibility and recovery | Do not assume devices share data while disconnected; define the operating model before architecture | Open |
 | D-26 | Existing-business opening balances and migration | Manual entry, spreadsheet import, controlled opening events, or staged migration for customer debts, supplier debts, stock and cash | Preserve source, date, amount/quantity, approval and opening-event traceability; scope and import validation remain owner decisions | Open |
-| D-27 | Inventory costing method | Weighted average, FIFO or another reviewed method; affects stock value, cost of goods sold and gross margin | Do not publish cost-based valuation or margin as reliable until a method is approved. The backend shows a moving weighted average, labelled as an estimate | Open |
+| D-27 | Inventory costing method | Weighted average, FIFO or another reviewed method; affects stock value, cost of goods sold and gross margin | The customer chooses moving average or FIFO. Decided by the owner on 2026-12-30. Figures stay labelled as estimates | Decided |
 | D-28 | Cash below zero | Refuse, warn or allow when a cash account would go below zero | Refused for cash, allowed for bank and mobile money | Open |
-| D-29 | Who hosts and administers the central service | Vendor, customer or a hosting company; whoever administers its database could read customers' records | Not deployed. Decide together with the rule that the vendor has no routine access | Open |
+| D-29 | Who hosts and administers the central service | Vendor, customer or a hosting company; whoever administers its database could read customers' records | The customer hosts and controls it, including customer records; the vendor has no access. Decided by the owner on 2026-12-30 | Decided |
 | D-30 | Advance payments to suppliers | Allow money paid before an invoice, or refuse | Refused | Open |
+| D-31 | Staff accounts | Who adds staff and gives roles | The customer: the owner, or a role trusted with *Assign roles* for the whole business. Decided by the owner on 2026-12-30 | Decided |
+| D-32 | Trial before approval | Days a new business may work without a licence | Set in the Licence Manager before the app is built; it suggests 14 | Open |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.

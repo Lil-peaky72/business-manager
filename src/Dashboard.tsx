@@ -118,6 +118,7 @@ const activityLooks: [string, LucideIcon, string][] = [
 function detailOf(event: AuditEvent): string {
   const after = typeof event.after === "object" && event.after !== null ? event.after as Record<string, unknown> : {};
   const say = (label: string, key: string) => (typeof after[key] === "string" && after[key] ? `${label}: ${String(after[key])}` : "");
+  if (event.action === "licence.received") return "From: your vendor";
   return say("Role", "job_title") || say("Total", "total") || say("Amount", "amount") || say("Location", "location") || say("Price", "unitPrice") || `${event.action === "access.denied" ? "Tried by" : "By"}: ${event.actorName}`;
 }
 function ActivityRow({ event }: { event: AuditEvent }) {
