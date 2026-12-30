@@ -40,6 +40,8 @@ jobs:
       - name: Make the Android project
         run: |
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          # OpenSSL, inside SQLCipher, looks for this one under an old name.
+          echo "TARGET_RANLIB=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" >> "$GITHUB_ENV"
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npx tauri android init --ci --skip-targets-install
           npx tauri icon src-tauri/icons/bm.svg

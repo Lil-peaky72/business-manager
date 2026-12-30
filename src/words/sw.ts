@@ -1921,4 +1921,7 @@ export const sw: Record<string, string> = {
   "You have the newest version.": "Una toleo jipya kabisa.",
   "How do I get a new version?": "Nitapataje toleo jipya?",
   "When one is ready, a line at the top says so. Choose Update now: the program copies your records, closes, installs the new version and opens again. Your records and licence stay. If you are busy, choose Later and it asks again tomorrow.": "Likiwa tayari, mstari ulio juu unakujulisha. Chagua Sasisha sasa: programu inanakili kumbukumbu zako, inafungwa, inasakinisha toleo jipya na kufunguka tena. Kumbukumbu na leseni yako vinabaki. Ukiwa na kazi, chagua Baadaye na itakuuliza tena kesho.",
+  "Close the menu": "Funga menyu",
+  "Main pages": "Kurasa kuu",
+  "More": "Zaidi",
 };

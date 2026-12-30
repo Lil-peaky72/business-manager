@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart3, Boxes, CircleHelp, ClipboardList, House, Settings, ShieldCheck, ShoppingCart, Store, Truck, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
+import { BarChart3, Boxes, CircleHelp, ClipboardList, House, Menu, Settings, ShieldCheck, ShoppingCart, Store, Truck, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
 import { accessOf, type Access, type ScreenProps } from "./access";
 import { EmployeesScreen } from "./admin/EmployeesScreen";
 import { RolesScreen } from "./admin/RolesScreen";
@@ -15,6 +15,7 @@ import { AuditPanel } from "./operations/AuditPanel";
 import { businessDetails, myPermissions, type BusinessDetails } from "./operations/api";
 import { InventoryModule } from "./operations/InventoryModule";
 import { Letterhead, PrintHeader } from "./print";
+import { narrow, onPhone } from "./phone";
 import { PurchasingModule } from "./purchasing/PurchasingModule";
 import { ReportsModule } from "./reports/ReportsModule";
 import { CustomersScreen } from "./sales/CustomersScreen";
@@ -128,8 +129,17 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
   const [place, setPlace] = useState<{ route: Route; visit: number }>({ route: { page: "dashboard" }, visit: 0 });
   const [message, setMessage] = useState<Message | null>(null);
   const [changing, setChanging] = useState(false);
+  const [menu, setMenu] = useState(false);
   const scroller = useRef<HTMLElement>(null);
-  const go = useCallback((route: Route) => { setMessage(null); setPlace((old) => ({ route, visit: old.visit + 1 })); scroller.current?.scrollTo?.(0, 0); }, []);
+  const show = useCallback((route: Route) => { setMessage(null); setMenu(false); setPlace((old) => ({ route, visit: old.visit + 1 })); scroller.current?.scrollTo?.(0, 0); }, []);
+  // A phone has a button to go back; without a history it would close the program.
+  const go = useCallback((route: Route) => { if (onPhone) window.history.pushState(route, ""); show(route); }, [show]);
+  useEffect(() => {
+    if (!onPhone) return;
+    const back = (event: PopStateEvent) => show((event.state as Route | null) ?? { page: "dashboard" });
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [show]);
   const notify = useCallback((text: string) => { setMessage({ kind: "success", text }); scroller.current?.scrollTo?.({ top: 0, behavior: "smooth" }); }, []);
   // A success message has done its job after a while; a problem stays until it is closed.
   useEffect(() => { if (message?.kind !== "success") return; const timer = setTimeout(() => setMessage(null), 12_000); return () => clearTimeout(timer); }, [message]);
@@ -142,7 +152,8 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
     const page = visible.find((item) => item.id === route.page) ?? visible[0] ?? pages[0];
     const roleText = access.me.roles.map(word).join(", ") || t("Staff");
     return <Letterhead.Provider value={{ business, today: access.me.today }}><div className="app-shell">
-      <aside className="sidebar">
+      {menu && <button type="button" className="menu-shade" aria-label={t("Close the menu")} onClick={() => setMenu(false)} />}
+      <aside className={menu ? "sidebar open" : "sidebar"}>
         <div className="brand"><LogoMark size={46} /><div><strong>{t("Business Manager")}</strong><small>{t("Smarter Business. Greater Control.")}</small></div></div>
         <nav className="side-nav" aria-label={t("Main navigation")}>{visible.map((item) => {
           const Icon = icons[item.id];
@@ -159,6 +170,8 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
           <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} onSignedOut={onSignedOut} />
         </main>
       </section>
+      {narrow() && <nav className="phone-tabs" aria-label={t("Main pages")}>{visible.slice(0, 5).filter((item) => item.id !== "purchasing").slice(0, 4).map((item) => { const Icon = icons[item.id]; return <button key={item.id} type="button" className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={22} aria-hidden="true" /><span>{item.name}</span></button>; })}
+        <button type="button" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22} aria-hidden="true" /><span>{t("More")}</span></button></nav>}
       {notice.show && <LicenceNoticeDialog notice={notice} isOwner={access.me.isOwner} onClose={closeNotice} onRenew={() => { closeNotice(); go({ page: "settings", tab: "licence" }); }} />}
       {changing && <ChangePasswordDialog onClose={() => setChanging(false)} onDone={() => { setChanging(false); notify(t("Your password was changed.")); }} />}
     </div></Letterhead.Provider>;

@@ -666,4 +666,5 @@ export const swMessages: Record<string, string> = {
   "The new version could not be downloaded. Check the internet and try again. Nothing was changed.": "Toleo jipya halikuweza kupakuliwa. Angalia intaneti kisha ujaribu tena. Hakuna kilichobadilika.",
   "A copy of your records could not be made, so the new version was not installed. Free some space on this computer and try again.": "Nakala ya kumbukumbu zako haikuweza kutengenezwa, kwa hiyo toleo jipya halikusakinishwa. Ongeza nafasi kwenye kompyuta hii kisha ujaribu tena.",
   "The new version could not be installed. The program works as before.": "Toleo jipya halikuweza kusakinishwa. Programu inafanya kazi kama awali.",
+  "The phone could not do that. Try again.": "Simu haikuweza kufanya hivyo. Jaribu tena.",
 };
