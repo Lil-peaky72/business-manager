@@ -110,7 +110,10 @@ function OpenSession(props: OpenProps) {
     window.addEventListener("licence-changed", look);
     return () => { clearInterval(timer); window.removeEventListener("licence-changed", look); };
   }, [reload]);
-  return <Loaded from={licence}>{(notice) => notice.closed
+  // A check that fails, for example while the screen is locked, must not throw away open work.
+  const last = useRef<LicenceNotice | null>(null);
+  if (licence.data) last.current = licence.data;
+  return <Loaded from={last.current ? { ...licence, data: last.current, error: null } : licence}>{(notice) => notice.closed
     ? <ClosedScreen session={props.session} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
     : <Workspace {...props} notice={notice} onNoticeSeen={async () => { await licenceNoticeSeen(); await reload(); }} />}</Loaded>;
 }

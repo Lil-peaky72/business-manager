@@ -74,6 +74,10 @@ describe("signing in", () => {
     handlers.update_business_details = () => { throw { code: "not_authenticated", message: "Sign in again to continue.", field: null }; };
     press("Save profile");
     expect(await screen.findByText("Signed out for safety")).toBeTruthy();
+    // The hourly look at the licence fails while locked, and must not discard the page behind.
+    handlers.licence_notice = () => { throw { code: "not_authenticated", message: "Sign in again to continue.", field: null }; };
+    window.dispatchEvent(new Event("licence-changed"));
+    await waitFor(() => expect(calls("licence_notice").length).toBeGreaterThan(1));
     type("Username", "owner");
     type("Password", "secret");
     press("Sign in");
