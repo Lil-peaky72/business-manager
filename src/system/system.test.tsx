@@ -10,6 +10,9 @@ import { InvoicesScreen } from "../purchasing/InvoicesScreen";
 import { ReportsModule } from "../reports/ReportsModule";
 import { Shell } from "../Shell";
 import { BackupPanel } from "./BackupPanel";
+import pkg from "../../package.json";
+import notes from "../../release-notes.json";
+import app from "../../src-tauri/tauri.conf.json";
 
 type Handler = (args: Record<string, unknown>) => unknown;
 let handlers: Record<string, Handler>;
@@ -17,6 +20,7 @@ const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name
 const owner = { userId: "u-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false };
 const quiet = { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null, needsInternet: false, connectBy: null, connectDaysLeft: null };
 const me = { isOwner: true, any: [] as string[], businessWide: [] as string[], currency: "TZS", today: "2026-12-30", roles: [] as string[] };
+const upToDate = { current: "0.3.0", found: null as null | { version: string; notes: string; notesSw: string | null }, stage: "idle", percent: null as number | null };
 const allow = (codes: string[], isOwner = false) => ({ access: accessOf({ ...me, isOwner, any: codes, businessWide: codes }), notify: vi.fn(), go: vi.fn() });
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -24,6 +28,7 @@ const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 beforeEach(() => {
   handlers = {
     business_registered: () => true, current_session: () => owner, logout: () => null, licence_notice: () => quiet, licence_notice_seen: () => null, my_permissions: () => me,
+    support_contact: () => ({ email: "vendor@example.com", phone: "+255700000000", vendorIsTold: true }), open_support: () => null, update_state: () => upToDate,
     business_details: () => ({ name: "Test Traders", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "", phone: "", email: "", isActive: true, costingMethod: "fifo" }),
     dashboard: () => ({ today: "2026-12-30", currency: "TZS", salesThisMonth: null, productsInStock: null, team: null, roles: [], staffRoles: 1, staffRolesWithPermissions: 1 }),
     system_health: () => ({ percent: "100", checkedAt: "2026-12-30T00:00:00Z", checks: [] }), list_alerts: () => [],
@@ -85,6 +90,24 @@ describe("signing in", () => {
     expect((screen.getByLabelText("Business name") as HTMLInputElement).value).toBe("Half typed");
   });
 
+  it("puts an open window aside while the screen is locked, and brings it back", async () => {
+    render(<Shell appVersion="1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Your account" }));
+    press("Change password");
+    const open = () => (document.querySelector("dialog.confirm-dialog") as HTMLDialogElement).open;
+    type("Current password", "half typed");
+    expect(open()).toBe(true);
+    window.dispatchEvent(new Event("signed-out"));
+    await screen.findByLabelText("Username");
+    expect(open()).toBe(false);
+    handlers.login = () => owner;
+    type("Username", "owner");
+    type("Password", "correct horse battery");
+    press("Sign in");
+    await waitFor(() => expect(open()).toBe(true));
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("half typed");
+  });
+
   it("offers three ways to start on a new computer", async () => {
     handlers.business_registered = () => false;
     render(<Shell appVersion="1" />);
@@ -92,6 +115,91 @@ describe("signing in", () => {
     expect(screen.getByRole("button", { name: /Join my business/ })).toBeTruthy();
     press(/Restore a backup/);
     expect(screen.getByLabelText("Backup file")).toBeTruthy();
+  });
+
+  it("tells a new customer what the vendor hears, and offers both languages", async () => {
+    handlers.business_registered = () => false;
+    render(<Shell appVersion="1" />);
+    fireEvent.click(await screen.findByRole("button", { name: /Set up a new business/ }));
+    expect(await screen.findByText(/tells its vendor your business name, this computer's number and the version/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "English" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Kiswahili" }).getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("language", () => {
+  it("is changed from the person's own menu", async () => {
+    render(<Shell appVersion="1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Your account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kiswahili" }));
+    expect([localStorage.getItem("language"), localStorage.getItem("language.u-1")]).toEqual(["sw", "sw"]);
+    localStorage.clear();
+  });
+});
+
+describe("a new version", () => {
+  const ready = { ...upToDate, found: { version: "0.4.0", notes: "Faster reports.", notesSw: "Ripoti za haraka." } };
+  afterEach(() => localStorage.clear());
+
+  it("is installed only when someone says so, and shows how far it is", async () => {
+    let state = ready;
+    let finish = (_: unknown) => {};
+    handlers.update_state = () => state;
+    handlers.install_update = () => { state = { ...ready, stage: "downloading", percent: 40 }; return new Promise((_, no) => { finish = no; }); };
+    render(<Shell appVersion="0.3.0" />);
+    expect(await screen.findByText("Version 0.4.0 of Business Manager is ready.")).toBeTruthy();
+    expect(calls("install_update")).toHaveLength(0);
+    press("Update now");
+    const dialog = within(screen.getByRole("dialog", { name: "Version 0.4.0 is ready" }));
+    expect(dialog.getByText("Faster reports.")).toBeTruthy();
+    expect(dialog.getByText(/a copy of your records is kept/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Update now" }));
+    expect(await dialog.findByText("Downloading… 40%")).toBeTruthy();
+    expect((dialog.getByRole("button", { name: "Not now" }) as HTMLButtonElement).disabled).toBe(true);
+    state = ready;
+    finish({ code: "conflict", message: "The new version could not be downloaded. Check the internet and try again. Nothing was changed.", field: null });
+    expect(await dialog.findByText(/could not be downloaded/)).toBeTruthy();
+    expect((dialog.getByRole("button", { name: "Update now" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("waits until tomorrow after Later, and a newer one asks again", async () => {
+    let state = ready;
+    handlers.update_state = () => state;
+    render(<Shell appVersion="0.3.0" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+    expect(screen.queryByText(/is ready/)).toBeNull();
+    cleanup();
+    render(<Shell appVersion="0.3.0" />);
+    await screen.findByText("Welcome back, Derick!");
+    expect(screen.queryByText(/is ready/)).toBeNull();
+    cleanup();
+    state = { ...ready, found: { ...ready.found, version: "0.4.1" } };
+    render(<Shell appVersion="0.3.0" />);
+    expect(await screen.findByText(/Version 0.4.1/)).toBeTruthy();
+  });
+  it("is offered before signing in, and can be asked for under Help", async () => {
+    handlers.update_state = () => ready;
+    handlers.current_session = () => { throw { code: "not_authenticated" }; };
+    render(<Shell appVersion="0.3.0" />);
+    expect(await screen.findByLabelText("Username")).toBeTruthy();
+    expect(await screen.findByText(/Version 0.4.0/)).toBeTruthy();
+    cleanup();
+    handlers.current_session = () => owner;
+    handlers.update_state = () => upToDate;
+    handlers.look_for_update = () => upToDate;
+    render(<Shell appVersion="0.3.0" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help & Support" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("You have the newest version.")).toBeTruthy();
+    handlers.update_state = () => ready;
+    handlers.look_for_update = () => ready;
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByRole("dialog", { name: "Version 0.4.0 is ready" })).toBeTruthy();
+  });
+  it("has notes in both languages for the version that is built", () => {
+    expect(notes.version).toBe(pkg.version);
+    expect(app.version).toBe(pkg.version);
+    expect(notes.en.length).toBeGreaterThan(0);
+    expect(notes.sw).toHaveLength(notes.en.length);
   });
 });
 
@@ -128,6 +236,31 @@ describe("licence", () => {
     expect(await screen.findByRole("button", { name: /Download my information/ })).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(calls("my_permissions")).toHaveLength(0);
+  });
+  it("says from the first day whom to contact when the trial ends", async () => {
+    handlers.licence_notice = () => ({ ...ending, trial: true });
+    render(<Shell appVersion="1" />);
+    const dialog = within(await screen.findByRole("dialog", { name: "Your trial ends in 14 days" }));
+    expect(dialog.getByText(/You can use everything until 13 Jan 2027/)).toBeTruthy();
+    expect(await dialog.findByText("+255700000000")).toBeTruthy();
+    expect(dialog.getByText("vendor@example.com")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Open WhatsApp" }));
+    await waitFor(() => expect(calls("open_support")[0]).toEqual({ by: "whatsApp", message: "Hello. I use Business Manager and I want to continue. Please approve my business." }));
+  });
+  it("sends the owner to help and support after the trial, and staff to the owner", async () => {
+    handlers.licence_notice = () => ({ ...quiet, closed: true, trial: true });
+    handlers.licence_status = () => ({ state: "none", licenceId: null, edition: null, modules: [], limits: { branches: null, computers: null, users: null }, usage: { branches: 1, computers: 1, users: 1 }, overLimit: [], endsOn: null, closesOn: "2026-12-29", closed: true, daysLeft: null, clockSetBack: false, canImport: true, trial: true, message: null, contact: "vendor@example.com", canFetch: true, connectBy: null });
+    handlers.backup_status = () => ({ codeConfirmedAt: null, settings: null, sameDrive: null, overdue: false, backups: [] });
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByRole("heading", { name: "Your trial has ended" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Write an email" }));
+    await waitFor(() => expect(calls("open_support")[0]).toMatchObject({ by: "email" }));
+    expect(screen.getByRole("button", { name: /Download my information/ })).toBeTruthy();
+    cleanup();
+    handlers.current_session = () => ({ ...owner, isOwner: false });
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByText(/Ask the owner to contact help and support/)).toBeTruthy();
+    expect(await screen.findByText("+255700000000")).toBeTruthy();
   });
   it("asks for the internet before it closes, and only when that comes first", async () => {
     handlers.licence_notice = () => ({ ...ending, connectBy: "2027-01-04", connectDaysLeft: 5 });

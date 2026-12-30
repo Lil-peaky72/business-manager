@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "business-manager"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 publish = false
 
@@ -32,7 +32,11 @@ zeroize = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
+# Only opens the vendor's WhatsApp or email address, from Rust.
+tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+# New versions, signed by the vendor. Only Rust uses it.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

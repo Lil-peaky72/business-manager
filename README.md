@@ -46,3 +46,7 @@ The database lives in `%LOCALAPPDATA%\com.businessmanager.desktop` as `business.
 The optional central service is in [`server/`](server/README.md). The customer runs it; it is not deployed.
 
 The developer approves customers with the [Licence Manager](licence-manager/README.md), a separate program in `licence-manager/`.
+
+Customers get new versions inside the app. [How updates work](docs/architecture/UPDATES.md).
+
+The app speaks English and Kiswahili. [How texts are translated](docs/architecture/LANGUAGE.md).

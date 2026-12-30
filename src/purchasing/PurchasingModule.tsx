@@ -6,10 +6,11 @@ import { InvoicesScreen } from "./InvoicesScreen";
 import { OrdersScreen } from "./OrdersScreen";
 import { PaymentsScreen } from "./PaymentsScreen";
 import { SuppliersScreen } from "./SuppliersScreen";
+import { t } from "../i18n";
 
 const tabs = [
-  { id: "orders", label: "Purchase orders" }, { id: "deliveries", label: "Deliveries" }, { id: "invoices", label: "Supplier invoices" },
-  { id: "payments", label: "Payments & credits" }, { id: "suppliers", label: "Suppliers" },
+  { id: "orders", label: t("Purchase orders") }, { id: "deliveries", label: t("Deliveries") }, { id: "invoices", label: t("Supplier invoices") },
+  { id: "payments", label: t("Payments & credits") }, { id: "suppliers", label: t("Suppliers") },
 ];
 
 /** Purchasing. `tab` and `id` open one record, from search, an alert or another screen. */
@@ -18,7 +19,7 @@ export function PurchasingModule({ tab, id, ...props }: ScreenProps & { tab?: st
   const open = (next: string, record: string | null = null) => setPlace((old) => ({ tab: next, id: record, visit: old.visit + 1 }));
   const shared = { ...props, open, startId: place.id };
   return <div className="module">
-    <ModuleTabs label="Purchasing" tabs={tabs} current={place.tab} onSelect={(next) => open(next)} />
+    <ModuleTabs label={t("Purchasing")} tabs={tabs} current={place.tab} onSelect={(next) => open(next)} />
     {place.tab === "orders" && <OrdersScreen key={place.visit} {...shared} />}
     {place.tab === "deliveries" && <DeliveriesScreen key={place.visit} {...shared} />}
     {place.tab === "invoices" && <InvoicesScreen key={place.visit} {...shared} />}

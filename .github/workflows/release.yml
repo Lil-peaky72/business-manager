@@ -1,0 +1,85 @@
+# Prepares a new version for customers. It never publishes: the developer reads
+# the draft under Releases and presses "Publish release". Until then no
+# customer's program can see it.
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  prepare:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there something to prepare?
+        id: plan
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "$KEY" ]; then
+            echo "::warning::The secret TAURI_SIGNING_PRIVATE_KEY is missing, so no version was prepared. See licence-manager/README.md."
+          elif [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "::notice::Version $version is already published. Raise the version to prepare the next one."
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.plan.outputs.go
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.plan.outputs.go
+        run: rustup toolchain install stable --profile minimal
+      - if: steps.plan.outputs.go
+        run: npm ci
+      - name: Full installer, for new customers
+        if: steps.plan.outputs.go
+        run: npm run desktop:build
+        env:
+          BM_NOTICE_CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
+      - name: Small signed update, for customers who have the program
+        if: steps.plan.outputs.go
+        shell: bash
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          built="src-tauri/target/release/bundle/nsis/Business Manager_${VERSION}_x64-setup.exe"
+          mkdir out
+          mv "$built" "out/Business-Manager-$VERSION-setup.exe"
+          npx tauri bundle --bundles nsis --config src-tauri/update.conf.json
+          update="out/Business-Manager-$VERSION-update.exe"
+          mv "$built" "$update"
+          mv "$built.sig" "$update.sig"
+          node scripts/update-file.mjs "$update" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Business-Manager-$VERSION-update.exe" out/latest.json
+          ls -l out
+      - name: Draft release
+        if: steps.plan.outputs.go
+        shell: bash
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          node -e '
+            const n = require("./release-notes.json"), list = (l) => l.map((t) => `- ${t}`).join("\n");
+            require("fs").writeFileSync("notes.md", `**New customers:** download \`Business-Manager-${n.version}-setup.exe\`. Everyone else gets this version inside the program.\n\n${list(n.en)}\n\n${list(n.sw)}\n`);'
+          files=("out/Business-Manager-$VERSION-setup.exe" "out/Business-Manager-$VERSION-update.exe" out/latest.json)
+          # A draft that was not published yet gets the newest files.
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            gh release edit "v$VERSION" --draft --target "$GITHUB_SHA" --notes-file notes.md
+            gh release upload "v$VERSION" "${files[@]}" --clobber
+          else
+            gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Business Manager $VERSION" --notes-file notes.md "${files[@]}"
+          fi

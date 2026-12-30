@@ -15,6 +15,7 @@ use business_manager_sync::{is_due, service_address, sync_once, Client, HttpTran
 use crate::database::EncryptedDatabase;
 use crate::licence_fetch;
 use crate::system_commands::{make_backup, recovery_error, sync_error};
+use crate::vendor_notice::{self, Channel};
 
 const PAUSE: Duration = Duration::from_secs(15);
 /// How often to look for a renewed, paused or withdrawn licence.
@@ -24,6 +25,10 @@ const RETRY_LICENCE: Duration = Duration::from_secs(15 * 60);
 const RETRY_WAITING: Duration = Duration::from_secs(60);
 /// After a failed backup, such as an unplugged drive.
 const RETRY_BACKUP: Duration = Duration::from_secs(60 * 60);
+/// How often to see whether a notice for the vendor is due, so that a business
+/// that was just set up is told within minutes. Nothing is sent for the look.
+const NOTICE_EVERY: Duration = Duration::from_secs(5 * 60);
+const RETRY_NOTICE: Duration = Duration::from_secs(15 * 60);
 const NOTE_DAY_EVERY: Duration = Duration::from_secs(10 * 60);
 
 pub fn start(database: Arc<EncryptedDatabase>) {
@@ -46,6 +51,8 @@ pub struct Worker {
     backup_after: Option<Instant>,
     licence_after: Option<Instant>,
     health_after: Option<Instant>,
+    notice_after: Option<Instant>,
+    channel: Option<Channel>,
     /// Up to here the time that the program was open is noted.
     noted: Instant,
 }
@@ -57,6 +64,8 @@ impl Worker {
             backup_after: None,
             licence_after: None,
             health_after: None,
+            notice_after: None,
+            channel: Channel::built_in(),
             noted: Instant::now(),
         }
     }
@@ -69,6 +78,7 @@ impl Worker {
         self.check_health();
         self.note_day();
         self.look_for_licence();
+        self.tell_vendor();
         if let Err(error) = self.exchange() {
             log::warn!("sync: {}", sync_error(error));
         }
@@ -134,6 +144,25 @@ impl Worker {
             log::warn!("licence: {error}");
         }
         self.noted += open_for;
+    }
+
+    /// That this business uses the program; never what it records.
+    fn tell_vendor(&mut self) {
+        let Some(channel) = &self.channel else {
+            return;
+        };
+        if self.notice_after.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        let pause = match vendor_notice::send(&self.database, channel) {
+            Ok(_) => NOTICE_EVERY,
+            // Offline is ordinary, so this is no warning.
+            Err(error) => {
+                log::info!("notice: {error}");
+                RETRY_NOTICE
+            }
+        };
+        self.notice_after = Some(Instant::now() + pause);
     }
 
     fn look_for_licence(&mut self) {

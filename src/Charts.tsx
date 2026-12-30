@@ -1,4 +1,6 @@
 /** Small charts drawn from backend figures. Each has its numbers beside it in text. */
+import { t } from "./i18n";
+import { word } from "./i18n";
 
 export function Sparkline({ values, tone }: { values: number[]; tone: string }) {
   const [width, height] = [130, 52];
@@ -17,7 +19,7 @@ export function Donut({ parts, total }: { parts: { role: string; count: number }
   const radius = 42;
   const around = 2 * Math.PI * radius;
   let before = 0;
-  return <svg className="donut" viewBox="0 0 120 120" role="img" aria-label={parts.map((part) => `${part.role}: ${part.count}`).join(", ")}>
+  return <svg className="donut" viewBox="0 0 120 120" role="img" aria-label={parts.map((part) => `${word(part.role)}: ${part.count}`).join(", ")}>
     <circle cx="60" cy="60" r={radius} className="donut-track" />
     {parts.map((part) => {
       const share = total ? part.count / total : 0;
@@ -26,11 +28,11 @@ export function Donut({ parts, total }: { parts: { role: string; count: number }
       before += share;
       return <circle key={part.role} cx="60" cy="60" r={radius} stroke={roleColour(part.role)} strokeDasharray={`${Math.max(0, share * around - gap)} ${around}`} strokeDashoffset={offset} transform="rotate(-90 60 60)" />;
     })}
-    <text x="60" y="61" className="donut-total">{total}</text><text x="60" y="77" className="donut-label">Total</text>
+    <text x="60" y="61" className="donut-total">{total}</text><text x="60" y="77" className="donut-label">{t("Total")}</text>
   </svg>;
 }
 
 export function RoleBars({ parts }: { parts: { role: string; count: number }[] }) {
   const top = Math.max(1, ...parts.map((part) => part.count));
-  return <div className="role-chart">{parts.map((part) => <div key={part.role}><span className="role-count">{part.count}</span><span className="role-column" style={{ height: `${(part.count / top) * 74}px`, background: roleColour(part.role) }} /><span className="role-name">{part.role}</span></div>)}</div>;
+  return <div className="role-chart">{parts.map((part) => <div key={part.role}><span className="role-count">{part.count}</span><span className="role-column" style={{ height: `${(part.count / top) * 74}px`, background: roleColour(part.role) }} /><span className="role-name">{word(part.role)}</span></div>)}</div>;
 }

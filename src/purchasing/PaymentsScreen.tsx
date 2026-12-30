@@ -5,6 +5,7 @@ import { isRepeated, methodName } from "../sales/shared";
 import { getInvoice, getSupplier, listSupplierCredits, listSupplierPayments, paySupplier, receiveSupplierRefund, recordSupplierCredit, reverseSupplierPayment, type Invoice, type Supplier } from "./api";
 import type { PurchasingProps } from "./PurchasingModule";
 import { PayingFields, SupplierPicker, usePaying } from "./shared";
+import { t } from "../i18n";
 
 const SIZE = 50;
 type Doing = "pay" | "credit" | "refund";
@@ -28,23 +29,23 @@ export function PaymentsScreen({ startId, access, notify, open }: PurchasingProp
   const done = (text: string, next: "payments" | "credits") => { setDoing(null); setView(next); setRevision((old) => old + 1); notify(text); };
   const can = access.can("supplier_payment.record");
   return <section className="page-stack">
-    <PageIntro title="Payments & credits" subtitle="Money paid to suppliers, and credit they gave you for returned or overcharged goods." action={can && <div className="toolbar-actions"><button className="button secondary" onClick={() => setDoing("refund")}>Money back</button><button className="button secondary" onClick={() => setDoing("credit")}>Record credit</button><button className="button primary" onClick={() => setDoing("pay")}>Pay supplier</button></div>} />
+    <PageIntro title={t("Payments & credits")} subtitle={t("Money paid to suppliers, and credit they gave you for returned or overcharged goods.")} action={can && <div className="toolbar-actions"><button className="button secondary" onClick={() => setDoing("refund")}>{t("Money back")}</button><button className="button secondary" onClick={() => setDoing("credit")}>{t("Record credit")}</button><button className="button primary" onClick={() => setDoing("pay")}>{t("Pay supplier")}</button></div>} />
     {doing && <Loaded from={start}>{(data) => <MoneyForm key={doing} doing={doing} {...data} currency={access.me.currency} onClose={() => setDoing(null)} onDone={done} />}</Loaded>}
-    <div className="panel"><div className="filter-row"><Segmented label="Show" options={[["payments", "Payments"], ["credits", "Credits"]]} value={view} onChange={(next) => { setView(next); setFilter({ ...filter, offset: 0 }); }} /><input className="search-input" type="search" aria-label="Search" placeholder="Number, supplier or reference…" value={filter.search} onChange={(event) => setFilter({ search: event.target.value, offset: 0 })} /></div>
-      {view === "payments" ? <Loaded from={payments}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>Payment</th><th>Supplier</th><th>Method</th><th>For</th><th className="number">Amount</th><th /></tr></thead><tbody>{page.items.map((row) => <tr key={row.id}>
-        <td><strong>{row.number}</strong><small>{longDate(row.businessDate)} · {row.createdByName}</small></td><td>{row.supplierName}<small>{row.branchName}</small></td><td>{methodName(row.method)}{row.reference && <small>{row.reference}</small>}</td><td>{row.direction === "in" ? "Money back" : row.allocations.map((share) => share.invoiceNumber).join(", ") || row.note || "—"}</td><td className={row.direction === "in" ? "number change-in" : "number"}><strong>{row.direction === "in" ? "+" : ""}{row.amount}</strong>{row.isReversed && <Pill tone="plain">Reversed</Pill>}</td>
-        <td className="row-actions">{row.canReverse && <button className="table-action" onClick={() => setAsk({ title: `Reverse ${row.number}?`, text: "Only for a payment recorded by mistake. The money returns to the account, and the invoices are owed again.", confirm: "Reverse payment", reason: "required", run: async (reason) => { await reverseSupplierPayment(row.id, reason); setRevision((old) => old + 1); notify(`${row.number} reversed.`); } })}>Reverse</button>}</td></tr>)}</tbody></table></div><Pager offset={filter.offset} size={SIZE} hasMore={page.hasMore} onMove={(offset) => setFilter({ ...filter, offset })} /></>
-        : <Empty title={filter.search ? "No matching payments" : "No supplier payments yet"} text={filter.search ? "Try another search." : "Payments appear here with the invoices they settled."} />}</Loaded>
-      : <Loaded from={credits}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>Credit</th><th>Supplier</th><th>Reason</th><th className="number">Amount</th><th className="number">Not used yet</th></tr></thead><tbody>{page.items.map((row) => <tr key={row.id}><td><strong>{row.number}</strong><small>{longDate(row.businessDate)}</small></td><td><button className="table-action" onClick={() => open("suppliers", row.supplierId)}>{row.supplierName}</button></td><td className="wrap">{row.returnNumber ? `Goods returned, ${row.returnNumber}` : row.reason}{row.supplierReference && <small>{row.supplierReference}</small>}</td><td className="number">{row.amount}</td><td className="number"><strong>{row.available}</strong></td></tr>)}</tbody></table></div><Pager offset={filter.offset} size={SIZE} hasMore={page.hasMore} onMove={(offset) => setFilter({ ...filter, offset })} /></>
-        : <Empty title={filter.search ? "No matching credits" : "No supplier credits"} text={filter.search ? "Try another search." : "A credit is made when invoiced goods go back, or when you record one."} />}</Loaded>}</div>
+    <div className="panel"><div className="filter-row"><Segmented label={t("Show")} options={[["payments", t("Payments")], ["credits", t("Credits")]]} value={view} onChange={(next) => { setView(next); setFilter({ ...filter, offset: 0 }); }} /><input className="search-input" type="search" aria-label={t("Search")} placeholder={t("Number, supplier or reference…")} value={filter.search} onChange={(event) => setFilter({ search: event.target.value, offset: 0 })} /></div>
+      {view === "payments" ? <Loaded from={payments}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>{t("Payment")}</th><th>{t("Supplier")}</th><th>{t("Method")}</th><th>{t("For")}</th><th className="number">{t("Amount")}</th><th /></tr></thead><tbody>{page.items.map((row) => <tr key={row.id}>
+        <td><strong>{row.number}</strong><small>{longDate(row.businessDate)} · {row.createdByName}</small></td><td>{row.supplierName}<small>{row.branchName}</small></td><td>{methodName(row.method)}{row.reference && <small>{row.reference}</small>}</td><td>{row.direction === "in" ? t("Money back") : row.allocations.map((share) => share.invoiceNumber).join(", ") || row.note || "—"}</td><td className={row.direction === "in" ? "number change-in" : "number"}><strong>{row.direction === "in" ? "+" : ""}{row.amount}</strong>{row.isReversed && <Pill tone="plain">{t("Reversed")}</Pill>}</td>
+        <td className="row-actions">{row.canReverse && <button className="table-action" onClick={() => setAsk({ title: t("Reverse {0}?", row.number), text: t("Only for a payment recorded by mistake. The money returns to the account, and the invoices are owed again."), confirm: t("Reverse payment"), reason: "required", run: async (reason) => { await reverseSupplierPayment(row.id, reason); setRevision((old) => old + 1); notify(t("{0} reversed.", row.number)); } })}>{t("Reverse")}</button>}</td></tr>)}</tbody></table></div><Pager offset={filter.offset} size={SIZE} hasMore={page.hasMore} onMove={(offset) => setFilter({ ...filter, offset })} /></>
+        : <Empty title={filter.search ? t("No matching payments") : t("No supplier payments yet")} text={filter.search ? t("Try another search.") : t("Payments appear here with the invoices they settled.")} />}</Loaded>
+      : <Loaded from={credits}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>{t("Credit")}</th><th>{t("Supplier")}</th><th>{t("Reason")}</th><th className="number">{t("Amount")}</th><th className="number">{t("Not used yet")}</th></tr></thead><tbody>{page.items.map((row) => <tr key={row.id}><td><strong>{row.number}</strong><small>{longDate(row.businessDate)}</small></td><td><button className="table-action" onClick={() => open("suppliers", row.supplierId)}>{row.supplierName}</button></td><td className="wrap">{row.returnNumber ? t("Goods returned, {0}", row.returnNumber) : row.reason}{row.supplierReference && <small>{row.supplierReference}</small>}</td><td className="number">{row.amount}</td><td className="number"><strong>{row.available}</strong></td></tr>)}</tbody></table></div><Pager offset={filter.offset} size={SIZE} hasMore={page.hasMore} onMove={(offset) => setFilter({ ...filter, offset })} /></>
+        : <Empty title={filter.search ? t("No matching credits") : t("No supplier credits")} text={filter.search ? t("Try another search.") : t("A credit is made when invoiced goods go back, or when you record one.")} />}</Loaded>}</div>
     {ask && <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />}
   </section>;
 }
 
 const words: Record<Doing, [string, string, string]> = {
-  pay: ["Pay a supplier", "The oldest unpaid invoices are settled first.", "Record payment"],
-  credit: ["Record a supplier credit", "For a price correction the supplier agreed to. It lowers what you owe when you use it on an invoice.", "Record credit"],
-  refund: ["Money back from a supplier", "The supplier pays out credit that you have not used.", "Record money in"],
+  pay: [t("Pay a supplier"), t("The oldest unpaid invoices are settled first."), t("Record payment")],
+  credit: [t("Record a supplier credit"), t("For a price correction the supplier agreed to. It lowers what you owe when you use it on an invoice."), t("Record credit")],
+  refund: [t("Money back from a supplier"), t("The supplier pays out credit that you have not used."), t("Record money in")],
 };
 function MoneyForm({ doing, branches, invoice, supplier: startSupplier, currency, onClose, onDone }: { doing: Doing; branches: Branch[]; invoice: Invoice | null; supplier: Supplier | null; currency: string; onClose: () => void; onDone: (text: string, view: "payments" | "credits") => void }) {
   const [requestId] = useState(newRequestId);
@@ -60,23 +61,23 @@ function MoneyForm({ doing, branches, invoice, supplier: startSupplier, currency
     const base = { supplierId: supplier!.id, branchId, amount };
     if (doing === "pay") {
       const payment = await paySupplier(requestId, { ...base, tender: paying.tender, note: form.text.trim() || null, allocations: invoice ? [{ invoiceId: invoice.id, amount }] : null });
-      onDone(`${payment.number}: ${payment.currency} ${payment.amount} paid to ${payment.supplierName}.`, "payments");
+      onDone(t("{0}: {1} {2} paid to {3}.", payment.number, payment.currency, payment.amount, payment.supplierName), "payments");
     } else if (doing === "refund") {
       const payment = await receiveSupplierRefund(requestId, { ...base, tender: paying.tender, reason: form.text.trim() });
-      onDone(`${payment.number}: ${payment.currency} ${payment.amount} received from ${payment.supplierName}.`, "payments");
+      onDone(t("{0}: {1} {2} received from {3}.", payment.number, payment.currency, payment.amount, payment.supplierName), "payments");
     } else {
       const credit = await recordSupplierCredit(requestId, { ...base, supplierReference: form.reference.trim() || null, reason: form.text.trim() });
-      onDone(`${credit.number} recorded.`, "credits");
+      onDone(t("{0} recorded.", credit.number), "credits");
     }
   });
-  return <FormPanel title={paid ? `Pay ${invoice.number}` : title} text={paid ? `${invoice.supplierName} is still owed ${invoice.currency} ${invoice.outstanding} on this invoice.` : text} onClose={onClose}><form className="employee-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    {!paid && <Field label="Supplier" error={errorFor("supplierId")} hint={supplier ? `Owed ${currency} ${supplier.owed}. Unused credit ${currency} ${supplier.credit}.` : undefined}><SupplierPicker value={supplier} onChange={setSupplier} /></Field>}
-    {!paid && branches.length > 1 && <Field label="Branch" error={errorFor("branchId")}><select value={branchId} onChange={(event) => setBranchId(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
-    <Field label={`Amount (${currency})`} error={errorFor("amount")}><input inputMode="decimal" required value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} /></Field>
+  return <FormPanel title={paid ? t("Pay {0}", invoice.number) : title} text={paid ? t("{0} is still owed {1} {2} on this invoice.", invoice.supplierName, invoice.currency, invoice.outstanding) : text} onClose={onClose}><form className="employee-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    {!paid && <Field label={t("Supplier")} error={errorFor("supplierId")} hint={supplier ? t("Owed {0} {1}. Unused credit {0} {2}.", currency, supplier.owed, supplier.credit) : undefined}><SupplierPicker value={supplier} onChange={setSupplier} /></Field>}
+    {!paid && branches.length > 1 && <Field label={t("Branch")} error={errorFor("branchId")}><select value={branchId} onChange={(event) => setBranchId(event.target.value)}>{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
+    <Field label={t("Amount ({0})", currency)} error={errorFor("amount")}><input inputMode="decimal" required value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} /></Field>
     {doing !== "credit" && <PayingFields paying={paying} askRepeated={isRepeated(failure)} errorFor={errorFor} />}
-    {doing === "credit" && <Field label="Their credit note number (optional)" error={errorFor("supplierReference")}><input value={form.reference} maxLength={80} onChange={(event) => setForm({ ...form, reference: event.target.value })} /></Field>}
-    <Field label={doing === "pay" ? "Note (optional)" : "Reason"} error={errorFor(doing === "pay" ? "note" : "reason")}><input value={form.text} maxLength={240} required={doing !== "pay"} onChange={(event) => setForm({ ...form, text: event.target.value })} /></Field>
+    {doing === "credit" && <Field label={t("Their credit note number (optional)")} error={errorFor("supplierReference")}><input value={form.reference} maxLength={80} onChange={(event) => setForm({ ...form, reference: event.target.value })} /></Field>}
+    <Field label={doing === "pay" ? t("Note (optional)") : t("Reason")} error={errorFor(doing === "pay" ? "note" : "reason")}><input value={form.text} maxLength={240} required={doing !== "pay"} onChange={(event) => setForm({ ...form, text: event.target.value })} /></Field>
     <FormError failure={failure} shown={["supplierId", "branchId", "amount", "reference", "accountId", "supplierReference", "note", "reason"]} />
-    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={busy || !supplier || !branchId}>{busy ? "Recording…" : button}</button></div>
+    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{t("Cancel")}</button><button className="button primary" disabled={busy || !supplier || !branchId}>{busy ? t("Recording…") : button}</button></div>
   </form></FormPanel>;
 }

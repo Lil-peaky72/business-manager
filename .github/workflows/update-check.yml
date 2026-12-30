@@ -1,0 +1,65 @@
+# Updates a real installation on Windows, from the screen, and looks whether the
+# records are still there. The key and the address are made for this run only.
+name: update check
+on:
+  pull_request:
+    paths: ["src-tauri/**", "src/system/updates.tsx", "scripts/**", ".github/workflows/update-check.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - run: npm ci
+      # In PowerShell, because Git's own Perl cannot build OpenSSL.
+      - name: Build this version and a later one
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: only-for-this-run
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx tauri signer generate --ci -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -w trial.key | Out-Null
+          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content trial.key -Raw).Trim()
+          $plugins = @{ updater = @{ pubkey = (Get-Content trial.key.pub -Raw).Trim(); endpoints = @("http://127.0.0.1:8765/latest.json"); dangerousInsecureTransportProtocol = $true } }
+          # Only these two builds let the check look inside their window.
+          $window = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).app.windows[0]
+          $window | Add-Member additionalBrowserArgs "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222"
+          $app = @{ windows = @($window) }
+          @{ plugins = $plugins; app = $app } | ConvertTo-Json -Depth 9 | Set-Content trial.json
+          @{ plugins = $plugins; app = $app; version = "99.0.0" } | ConvertTo-Json -Depth 9 | Set-Content later.json
+          New-Item -ItemType Directory trial | Out-Null
+          $built = "src-tauri/target/release/bundle/nsis"
+          npx tauri build --config src-tauri/update.conf.json --config trial.json
+          Get-Item "$built/*_x64-setup.exe" | Move-Item -Destination trial/now.exe
+          # In two steps, as `release.yml` does it.
+          npx tauri build --no-bundle --config later.json
+          npx tauri bundle --bundles nsis --config src-tauri/update.conf.json --config later.json
+          Get-Item "$built/*_99.0.0_x64-setup.exe" | Move-Item -Destination trial/later.exe
+          Get-Item "$built/*_99.0.0_x64-setup.exe.sig" | Move-Item -Destination trial/later.exe.sig
+          node scripts/update-file.mjs trial/later.exe http://127.0.0.1:8765/later.exe trial/latest.json 99.0.0
+          Get-ChildItem trial | Format-Table Name, Length
+      - name: Install it, use it, update it
+        shell: pwsh
+        run: |
+          Start-Process trial\now.exe -ArgumentList "/S" -Wait
+          node scripts/try-update.mjs "$env:LOCALAPPDATA\Business Manager\business-manager.exe" trial
+      - name: What the program wrote
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:LOCALAPPDATA\com.businessmanager.desktop\logs\*.log" -ErrorAction SilentlyContinue | Select-Object -Last 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-check-pictures
+          path: trial/*.png
+          if-no-files-found: ignore
+          retention-days: 7

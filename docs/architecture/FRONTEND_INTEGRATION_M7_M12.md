@@ -58,6 +58,8 @@ Show both versions of a conflict side by side, and the time of the last exchange
 
 `licence_status`, `licence_request`, `import_licence`, `fetch_licence`, `licence_notice` (before anything else after sign-in), `licence_notice_seen`. When `closed`, only the [way out](LICENSING_CONTRACT.md) is shown.
 
+`support_contact` gives the developer's email and phone, and needs no sign-in. `open_support` opens WhatsApp or the email program with a message; Rust builds the address.
+
 ## 7. Milestone 12: backup and recovery
 
 | Screen | Commands |

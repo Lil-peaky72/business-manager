@@ -8,6 +8,7 @@
 
 pub mod installed;
 pub mod parcel;
+pub mod usage;
 
 use std::fmt;
 
@@ -31,6 +32,9 @@ pub struct TrustedKeys {
     /// How a customer reaches the vendor, shown beside the licence.
     #[serde(default)]
     pub contact: Option<String>,
+    /// The vendor's phone number, for calls and WhatsApp.
+    #[serde(default)]
+    pub phone: Option<String>,
     /// Days a new business may work before it has a licence. `None` for ever.
     #[serde(default)]
     pub trial_days: Option<u32>,

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { t } from "./i18n";
 
 export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   override state = { failed: false };
@@ -16,12 +17,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     return (
       <main className="notice">
         <div role="alert">
-          <h1>This screen stopped working</h1>
-          <p>Reload the application. If it happens again, contact support.</p>
+          <h1>{t("This screen stopped working")}</h1>
+          <p>{t("Reload the application. If it happens again, contact support.")}</p>
         </div>
-        <button type="button" onClick={() => window.location.reload()}>
-          Reload
-        </button>
+        <button type="button" onClick={() => window.location.reload()}>{t("Reload")}</button>
       </main>
     );
   }

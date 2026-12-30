@@ -23,6 +23,9 @@ jobs:
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
       - run: npm run desktop:build
+        env:
+          # The vendor's notice channel. Without it the program sends no notices.
+          BM_NOTICE_CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
       - name: Launch check (creates the encrypted database, then reopens it)
         shell: pwsh
         run: |

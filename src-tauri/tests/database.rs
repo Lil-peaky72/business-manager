@@ -118,3 +118,38 @@ fn identity_works_through_the_startup_adapter_once_it_is_open() {
         .unwrap();
     identity.logout();
 }
+
+#[test]
+fn a_copy_before_an_update_opens_and_only_the_last_two_stay() {
+    let (dir, context) = context();
+    let database = adapter();
+    // Nothing is open yet, so there is nothing to copy.
+    database.copy_before_update().unwrap();
+    assert!(!dir.path().join("before-update").exists());
+    database.initialize(&context).unwrap();
+    let copies = || {
+        let mut found: Vec<_> = fs::read_dir(dir.path().join("before-update"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        found.sort();
+        found
+    };
+    database.copy_before_update().unwrap();
+    let first = copies();
+    fs::write(dir.path().join("before-update/x.db.partial"), "stopped").unwrap();
+    database.copy_before_update().unwrap();
+    assert_eq!(copies().len(), 2);
+    database.copy_before_update().unwrap();
+    let left = copies();
+    assert_eq!(left.len(), 2);
+    assert!(!left.contains(&first[0]), "the oldest goes");
+
+    // The copy is a whole database under the same key.
+    database.close();
+    assert!(!database.is_open());
+    fs::copy(&left[1], dir.path().join(DATABASE_FILE)).unwrap();
+    database.reopen().unwrap();
+    assert!(database.is_open());
+    assert_eq!(database.verify().unwrap().schema_version, 13);
+}

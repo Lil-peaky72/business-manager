@@ -150,6 +150,7 @@ impl Vault {
                 seed: hex::encode(seed.as_ref()),
                 settings: Settings {
                     contact: username.clone(),
+                    phone: String::new(),
                     trial_days: Some(14),
                     place: Place::Nowhere,
                 },
