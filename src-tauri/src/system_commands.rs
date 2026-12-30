@@ -28,6 +28,7 @@ use zeroize::Zeroizing;
 use crate::database::EncryptedDatabase;
 use crate::identity::{IdentityState, Service};
 use crate::licence_fetch;
+use crate::support::{self, SupportContact};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -239,6 +240,32 @@ commands! {
     licence_notice_seen() -> () => |host| {
         let actor = host.actor()?;
         host.database.with_operations(|db| installed::notice_seen(db, &actor))
+    };
+    /// The vendor's email and phone, also for someone who cannot sign in.
+    support_contact() -> SupportContact => |host| Ok(support::contact(host.database.licence_keys()));
+    /// Opens WhatsApp or the email program with a message to the vendor. While
+    /// the business waits for an approval, the owner's message brings the
+    /// licence request, so nothing has to be copied.
+    open_support(by: support::By, message: String) -> () => |host| {
+        let request = host.actor().and_then(|actor| {
+            let (trusted, key) = (host.database.licence_keys(), host.signing_key()?);
+            host.database.with_operations(|db| {
+                let now = installed::licence_status(db, &actor, trusted, &key)?;
+                if !now.trial && !now.closed { return Ok(None); }
+                installed::activation_request(db, &actor, &key, APP_VERSION).map(Some)
+            })
+        });
+        let message: String = message.chars().take(500).collect();
+        let message = match request {
+            Ok(Some(request)) => format!("{message}\n\n{request}"),
+            // Staff may ask for help too, without the request.
+            Ok(None) | Err(_) => message,
+        };
+        let address = support::address(host.database.licence_keys(), by, &message)?;
+        tauri_plugin_opener::open_url(address, None::<&str>).map_err(|error| {
+            log::warn!("support: {error}");
+            OpsError::conflict("That could not be opened. Use the number or address shown here.")
+        })
     };
     licence_status() -> LicenceStatus => |host| {
         let (actor, key) = (host.actor()?, host.signing_key()?);

@@ -22,6 +22,7 @@ beforeEach(() => {
   answers = {
     business_registered: true, logout: null,
     current_session: { userId: "owner-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false },
+    support_contact: { email: null, phone: null, vendorIsTold: false },
     licence_notice: { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null, needsInternet: false, connectBy: null, connectDaysLeft: null },
     my_permissions: { isOwner: true, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-07", roles: ["Owner"] },
     business_details: { name: "Test Wholesale", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "Arusha", phone: "", email: "", isActive: true, costingMethod: "moving_average" },

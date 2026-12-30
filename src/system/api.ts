@@ -20,6 +20,10 @@ export type LicenceStatus = {
   limits: { branches: number | null; computers: number | null; users: number | null } | null; usage: { branches: number; computers: number; users: number }; overLimit: string[];
   endsOn: string | null; closesOn: string | null; closed: boolean; daysLeft: number | null; clockSetBack: boolean; canImport: boolean; trial: boolean; message: string | null; contact: string | null; canFetch: boolean; connectBy: string | null;
 };
+/** The vendor's email and phone; also without signing in. */
+export type SupportContact = { email: string | null; phone: string | null; /** This build tells the vendor that the program is in use. */ vendorIsTold: boolean };
+export const supportContact = () => invoke<SupportContact>("support_contact");
+export const openSupport = (by: "whatsApp" | "email", message: string) => invoke<void>("open_support", { by, message });
 export const licenceNotice = () => invoke<LicenceNotice>("licence_notice");
 export const licenceNoticeSeen = () => invoke<void>("licence_notice_seen");
 export const licenceStatus = () => invoke<LicenceStatus>("licence_status");

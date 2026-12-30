@@ -10,7 +10,7 @@ use bm_core::actor::{Actor, ActorProvider};
 use business_manager_db::Database;
 use business_manager_identity::{Identity, Registration};
 use business_manager_licensing::installed::{self, activation_request, licence_status};
-use business_manager_licensing::{self as licensing, State, TrustedKeys};
+use business_manager_licensing::{self as licensing, State, TrustedKeys, usage};
 use business_manager_operations::{OpsError, locations, reports};
 use business_manager_vendor::{
     Contact, CustomerView, Decision, Place, SettingsInput, Terms, Vault, VendorError, publish,
@@ -126,6 +126,7 @@ fn terms(starts: &str, ends: Option<&str>) -> Terms {
 fn settings(place: &str, target: &str, address: &str, token: Option<&str>) -> SettingsInput {
     SettingsInput {
         contact: EMAIL.into(),
+        phone: "+255 658 103 799".into(),
         trial_days: Some(14),
         place: place.into(),
         target: target.into(),
@@ -496,6 +497,100 @@ fn a_customer_can_be_asked_to_go_online_so_that_a_pause_arrives() {
 }
 
 #[test]
+fn the_vendor_is_told_of_a_business_and_never_of_its_records() {
+    let mut d = desk();
+    let mut s = Shop::new(8);
+    let trusted = d.vault.trusted().unwrap();
+    let due = |s: &Shop| usage::due(&s.db, &trusted, &s.device, "0.3.0").unwrap();
+    installed::note_today(&mut s.db, &trusted).unwrap();
+    let start = licensing::days(&s.seen()).unwrap();
+    let day = |n: i64| licensing::date(start + n);
+
+    // A new business, with all that is needed to approve it.
+    let first = due(&s).unwrap();
+    assert_eq!(first.kind, usage::Kind::Started);
+    assert_eq!(first.title, "Started: Shop 8");
+    let request = first.text.lines().last().unwrap();
+    let computer = d.vault.read_request(request).unwrap().device_id[..8].to_owned();
+    // The whole text, so that nothing else can slip into it.
+    let known = |state: String| format!("{state}\nVersion 0.3.0, computer {computer}.");
+    assert_eq!(
+        first.text,
+        format!(
+            "{}\n\nTo approve it, paste this under Approve a request in your Licence Manager:\n{request}",
+            known(format!("On trial until {}.", day(14)))
+        )
+    );
+    // More than this would arrive as a file instead of a text.
+    assert!(first.text.len() < 2048);
+    assert_eq!(
+        d.vault.read_request(request).unwrap().device_id,
+        d.vault.read_request(&s.request()).unwrap().device_id
+    );
+    // Until it arrived it stays due; then nothing for a week.
+    assert_eq!(due(&s), Some(first));
+    usage::arrived(&mut s.db, usage::Kind::Started).unwrap();
+    assert_eq!(due(&s), None);
+    s.see(&day(6));
+    assert_eq!(due(&s), None);
+    s.see(&day(7));
+    let weekly = due(&s).unwrap();
+    assert_eq!(weekly.kind, usage::Kind::InUse);
+    assert_eq!(weekly.text, known(format!("On trial until {}.", day(14))));
+    usage::arrived(&mut s.db, usage::Kind::InUse).unwrap();
+
+    // The end of the trial is told once, and a closed program is not "in use".
+    s.see(&day(15));
+    let ended = due(&s).unwrap();
+    assert_eq!(ended.kind, usage::Kind::TrialEnded);
+    assert!(ended.text.contains("BMR1."));
+    usage::arrived(&mut s.db, usage::Kind::TrialEnded).unwrap();
+    s.see(&day(40));
+    assert_eq!(due(&s), None);
+
+    // Approved: weekly again, now with the licence's last day.
+    let id = d
+        .vault
+        .approve(
+            &s.request(),
+            &terms("2026-01-01", Some("2099-12-31")),
+            &Contact::default(),
+        )
+        .unwrap()
+        .id;
+    s.paste(&trusted, &d.vault.licence_text(&id).unwrap())
+        .unwrap();
+    s.see(&day(60));
+    let weekly = due(&s).unwrap();
+    assert_eq!(weekly.kind, usage::Kind::InUse);
+    assert_eq!(weekly.text, known("Licensed until 2099-12-31.".to_owned()));
+}
+
+#[test]
+fn customers_see_a_phone_number_that_works() {
+    let mut d = desk();
+    let saved = d
+        .vault
+        .save_settings(&settings("nowhere", "", "", None))
+        .unwrap();
+    assert_eq!(saved.phone, "+255658103799");
+    assert_eq!(
+        d.vault.trusted().unwrap().phone.as_deref(),
+        Some("+255658103799")
+    );
+    for wrong in ["0658103799", "+255 abc", "+12"] {
+        let input = SettingsInput {
+            phone: wrong.into(),
+            ..settings("nowhere", "", "", None)
+        };
+        assert!(matches!(
+            d.vault.save_settings(&input),
+            Err(VendorError::Invalid { field, .. }) if field == "phone"
+        ));
+    }
+}
+
+#[test]
 fn the_last_month_is_announced_daily_and_then_only_the_way_out_stays_open() {
     let mut d = desk();
     let mut s = Shop::new(4);
@@ -503,12 +598,15 @@ fn the_last_month_is_announced_daily_and_then_only_the_way_out_stays_open() {
     installed::note_today(&mut s.db, &trusted).unwrap();
     let tell = |s: &Shop| installed::notice(&s.db, &s.owner, &trusted).unwrap();
 
-    // A new business works for its trial, is warned in the last week, then waits for approval.
+    // A new business is told about its trial on the first day, works, is warned
+    // in the last week, then waits for approval.
     let notice = tell(&s);
     assert_eq!(
         (notice.trial, notice.show, notice.closed, notice.days_left),
-        (true, false, false, Some(14))
+        (true, true, false, Some(14))
     );
+    s.see(&s.day(1));
+    assert!(!tell(&s).show);
     s.see(&s.day(7));
     assert!(tell(&s).show);
     s.see(&s.day(14));

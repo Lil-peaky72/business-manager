@@ -23,6 +23,7 @@ import { licenceNotice, licenceNoticeSeen, type LicenceNotice } from "./system/a
 import { ClosedScreen, LicenceNoticeDialog } from "./system/LicenceEnding";
 import { TopBar } from "./TopBar";
 import { Loaded, messageOf, useLoad } from "./ui";
+import { languageOf, t, word } from "./i18n";
 
 type Gate = "loading" | "setup" | "login" | "open";
 type Message = { kind: "success" | "error"; text: string };
@@ -50,7 +51,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
         } catch { if (current) setGate("login"); }
       } catch {
         if (!current) return;
-        setMessage("Could not check the business on this computer. Close the app and open it again.");
+        setMessage(t("Could not check the business on this computer. Close the app and open it again."));
         setGate("login");
       }
     })();
@@ -68,9 +69,9 @@ export function Shell({ appVersion }: { appVersion: string }) {
 
   const toLogin = useCallback((text: string | null) => { setSession(null); setLocked(false); setMessage(text); setGate("login"); }, []);
   const signOut = async () => { await logout(); toLogin(null); };
-  const signedIn = (found: SessionInfo) => { setSession(found); setLocked(false); setMessage(null); setGate("open"); };
+  const signedIn = (found: SessionInfo) => { languageOf(found.userId); setSession(found); setLocked(false); setMessage(null); setGate("open"); };
 
-  if (gate === "loading") return <main className="gate"><LogoMark size={52} /><h1>Business Manager</h1><p>Preparing your local workspace…</p></main>;
+  if (gate === "loading") return <main className="gate"><LogoMark size={52} /><h1>{t("Business Manager")}</h1><p>{t("Preparing your local workspace…")}</p></main>;
   if (gate === "setup") return <SetupScreen onReady={toLogin} />;
   if (gate === "login" || !session) return <LoginScreen message={message} onLogin={signedIn} />;
   return <>
@@ -116,7 +117,7 @@ function OpenSession(props: OpenProps) {
   const last = useRef<LicenceNotice | null>(null);
   if (licence.data) last.current = licence.data;
   return <Loaded from={last.current ? { ...licence, data: last.current, error: null } : licence}>{(notice) => notice.closed
-    ? <ClosedScreen session={props.session} needsInternet={notice.needsInternet} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
+    ? <ClosedScreen session={props.session} needsInternet={notice.needsInternet} trial={notice.trial} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
     : <Workspace {...props} notice={notice} onNoticeSeen={async () => { await licenceNoticeSeen(); await reload(); }} />}</Loaded>;
 }
 
@@ -138,26 +139,26 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
     const { route, visit } = place;
     const visible = pages.filter((page) => !page.needs.length || page.needs.some(access.can));
     const page = visible.find((item) => item.id === route.page) ?? visible[0] ?? pages[0];
-    const roleText = access.me.roles.join(", ") || "Staff";
+    const roleText = access.me.roles.map(word).join(", ") || t("Staff");
     return <Letterhead.Provider value={{ business, today: access.me.today }}><div className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><LogoMark size={46} /><div><strong>Business Manager</strong><small>Smarter Business. Greater Control.</small></div></div>
-        <nav className="side-nav" aria-label="Main navigation">{visible.map((item) => {
+        <div className="brand"><LogoMark size={46} /><div><strong>{t("Business Manager")}</strong><small>{t("Smarter Business. Greater Control.")}</small></div></div>
+        <nav className="side-nav" aria-label={t("Main navigation")}>{visible.map((item) => {
           const Icon = icons[item.id];
           return <button key={item.id} title={item.name} className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={24} strokeWidth={1.9} aria-hidden="true" /><span>{item.name}</span></button>;
         })}</nav>
-        <div className="sidebar-business"><span className="shop-tile"><Store size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>{business.name}</strong>{business.address && <small>{business.address}</small>}<em>{access.me.isOwner ? "Owner" : roleText}</em></div></div>
-        <div className="sidebar-foot"><span className="online-dot" /> v{appVersion} • Offline Ready</div>
+        <div className="sidebar-business"><span className="shop-tile"><Store size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>{business.name}</strong>{business.address && <small>{business.address}</small>}<em>{access.me.isOwner ? word("Owner") : roleText}</em></div></div>
+        <div className="sidebar-foot"><span className="online-dot" />{" "}{t("v{0} • Offline Ready", appVersion)}</div>
       </aside>
       <section className="workspace" ref={scroller}>
-        <TopBar session={session} role={access.me.isOwner ? "Business Owner" : roleText} visit={visit} go={go} onSignOut={() => { onSignOut().catch(fail); }} onLock={onLock} onChangePassword={() => setChanging(true)} />
-        {message && <div className={`notice-bar ${message.kind}`} role="status"><span>{message.text}</span><button onClick={() => setMessage(null)} aria-label="Dismiss">×</button></div>}
+        <TopBar session={session} role={access.me.isOwner ? word("Business Owner") : roleText} visit={visit} go={go} onSignOut={() => { onSignOut().catch(fail); }} onLock={onLock} onChangePassword={() => setChanging(true)} />
+        {message && <div className={`notice-bar ${message.kind}`} role="status"><span>{message.text}</span><button onClick={() => setMessage(null)} aria-label={t("Dismiss")}>×</button></div>}
         <main className="page-content"><PrintHeader /><h1 className="visually-hidden">{page.name}</h1>
           <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} onSignedOut={onSignedOut} />
         </main>
       </section>
       {notice.show && <LicenceNoticeDialog notice={notice} isOwner={access.me.isOwner} onClose={closeNotice} onRenew={() => { closeNotice(); go({ page: "settings", tab: "licence" }); }} />}
-      {changing && <ChangePasswordDialog onClose={() => setChanging(false)} onDone={() => { setChanging(false); notify("Your password was changed."); }} />}
+      {changing && <ChangePasswordDialog onClose={() => setChanging(false)} onDone={() => { setChanging(false); notify(t("Your password was changed.")); }} />}
     </div></Letterhead.Provider>;
   }}</Loaded>;
 }

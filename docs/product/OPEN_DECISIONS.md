@@ -19,7 +19,7 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-11 | Accounting depth | Operational controls or full double-entry GL | Source transactions/balances first; GL requires reviewed scope | Open |
 | D-12 | Supplier returns | MVP or defer with workaround | Validate with pilot | Open |
 | D-13 | Payment methods/integrations | Manual references or live integrations | Manual cash/bank/mobile-money references first; no paid API without approval | Proposed |
-| D-14 | Language | English or English + Kiswahili | English-first, localization-ready; confirm launch need | Open |
+| D-14 | Language | English or English + Kiswahili | Both, chosen by each person. Decided by the owner on 2026-12-30. He reads the Kiswahili words before release | Decided |
 | D-15 | Printers/hardware | Standard Windows printing or device-specific integration | Standard print/export first; identify pilot hardware before integration | Proposed |
 | D-16 | Backup policy | Manual export, scheduled local, encrypted cloud, combination | Encrypted backups to a folder the owner chooses; the screen suggests every day and the last 30. Off-site copies are the owner's own | Proposed |
 | D-17 | Licence revalidation/grace | Signed offline validity, grace window, restricted activation | During the last month a notice appears every day so the customer can download their information; then the app closes for daily work. Decided by the owner on 2026-12-30. The days allowed after the end are set for each licence | Decided |
@@ -38,6 +38,7 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-30 | Advance payments to suppliers | Allow money paid before an invoice, or refuse | Refused | Open |
 | D-31 | Staff accounts | Who adds staff and gives roles | The customer: the owner, or a role trusted with *Assign roles* for the whole business. Decided by the owner on 2026-12-30 | Decided |
 | D-32 | Trial before approval | Days a new business may work without a licence | 14 days. Decided by the owner on 2026-12-30 | Decided |
+| D-33 | Notices to the vendor | Whether the app tells the vendor that it is in use | When a business starts, when its trial ends, and once a week. Only the name, computer number and version, and the customer is told. Decided by the owner on 2026-12-30 | Decided |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.

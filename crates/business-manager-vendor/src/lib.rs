@@ -145,6 +145,8 @@ pub enum Place {
 struct Settings {
     /// Shown to customers, so they know whom to ask.
     contact: String,
+    #[serde(default)]
+    phone: String,
     trial_days: Option<u32>,
     place: Place,
 }
@@ -221,6 +223,8 @@ pub struct RequestView {
 pub struct SettingsView {
     pub username: String,
     pub contact: String,
+    /// For calls and WhatsApp, shown to customers.
+    pub phone: String,
     pub trial_days: Option<u32>,
     /// `nowhere`, `folder` or `gitHub`.
     pub place: &'static str,
@@ -239,6 +243,7 @@ pub struct SettingsView {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsInput {
     pub contact: String,
+    pub phone: String,
     pub trial_days: Option<u32>,
     pub place: String,
     pub target: String,
@@ -439,10 +444,12 @@ impl Vault {
         let public = self.key()?.verifying_key().to_bytes();
         let settings = &self.register.settings;
         let contact = Some(&settings.contact).filter(|c| !c.is_empty());
+        let phone = Some(&settings.phone).filter(|p| !p.is_empty());
         Ok(serde_json::json!({
             "keys": [{"id": key_id(&public), "publicKey": hex::encode(public)}],
             "address": publish::address(&settings.place),
             "contact": contact,
+            "phone": phone,
             "trialDays": settings.trial_days,
         })
         .to_string())
@@ -734,6 +741,7 @@ impl Vault {
         Ok(SettingsView {
             username: self.username().to_owned(),
             contact: settings.contact.clone(),
+            phone: settings.phone.clone(),
             trial_days: settings.trial_days,
             place,
             target: target.to_owned(),
@@ -787,6 +795,7 @@ impl Vault {
         let moved = publish::address(&place) != publish::address(&self.register.settings.place);
         self.register.settings = Settings {
             contact: plain("contact", &input.contact, 160)?,
+            phone: whole_number(&input.phone)?,
             trial_days: input.trial_days,
             place,
         };
@@ -855,6 +864,21 @@ fn fits(customer: &Customer, licence: &Licence) -> Result<()> {
         )),
         _ => Ok(()),
     }
+}
+
+/// The number as customers' phones need it, or nothing.
+fn whole_number(phone: &str) -> Result<String> {
+    let number: String = phone.chars().filter(|c| !" -()".contains(*c)).collect();
+    let digits = number.strip_prefix('+').unwrap_or_default();
+    if number.is_empty()
+        || ((8..=15).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Ok(number);
+    }
+    Err(invalid(
+        "phone",
+        "Write the whole number, for example +255712345678.",
+    ))
 }
 
 fn clean_contact(contact: &Contact) -> Result<Contact> {

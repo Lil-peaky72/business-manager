@@ -6,7 +6,9 @@ pub mod identity;
 pub mod key;
 pub mod licence_fetch;
 pub mod operations_commands;
+pub mod support;
 pub mod system_commands;
+pub mod vendor_notice;
 pub mod worker;
 
 use std::sync::{Arc, Mutex};
@@ -79,6 +81,8 @@ pub fn configure<R: Runtime>(
             files::import_list,
             operations_commands::set_costing_method,
             system_commands::licence_notice,
+            system_commands::support_contact,
+            system_commands::open_support,
             system_commands::licence_notice_seen,
             access_control_commands::list_employees,
             access_control_commands::create_employee,

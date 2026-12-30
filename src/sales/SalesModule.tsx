@@ -8,16 +8,17 @@ import type { Sale } from "./api";
 import { NewSale } from "./NewSale";
 import { SaleDetails } from "./SaleDetails";
 import { SalesHistory } from "./SalesHistory";
+import { t } from "../i18n";
 
 /** Sales & Products. `tab` and `id` open a record directly, from search or the dashboard. */
 export function SalesModule({ tab, id, ...props }: ScreenProps & { tab?: string | undefined; id?: string | undefined }) {
   const { can } = props.access;
   const sells = can("sale.create");
   const tabs = [
-    ...(sells && can("product.view") ? [{ id: "new", label: "New sale" }] : []),
-    ...(can("sale.view") || sells || can("sale.post") ? [{ id: "history", label: "Sales history" }] : []),
-    ...(can("product.view") ? [{ id: "products", label: "Products" }, { id: "categories", label: "Categories & units" }] : []),
-    ...(can("price.view") ? [{ id: "prices", label: "Prices" }] : []),
+    ...(sells && can("product.view") ? [{ id: "new", label: t("New sale") }] : []),
+    ...(can("sale.view") || sells || can("sale.post") ? [{ id: "history", label: t("Sales history") }] : []),
+    ...(can("product.view") ? [{ id: "products", label: t("Products") }, { id: "categories", label: t("Categories & units") }] : []),
+    ...(can("price.view") ? [{ id: "prices", label: t("Prices") }] : []),
   ];
   const [chosen, setChosen] = useState(tab === "add-product" ? "products" : tab ?? "new");
   const [saleId, setSaleId] = useState<string | null>(tab === "history" ? id ?? null : null);
@@ -27,7 +28,7 @@ export function SalesModule({ tab, id, ...props }: ScreenProps & { tab?: string 
   const saved = (sale: Sale, text: string) => { setDraft(null); setChosen("history"); setSaleId(sale.id); props.notify(text); };
 
   return <div className="module">
-    <ModuleTabs label="Sales and products" tabs={tabs} current={current} onSelect={select} />
+    <ModuleTabs label={t("Sales and products")} tabs={tabs} current={current} onSelect={select} />
     {current === "new" && <NewSale {...props} onSaved={saved} />}
     {current === "history" && (draft ? <NewSale key={draft.id} {...props} draft={draft} onSaved={saved} />
       : saleId ? <SaleDetails key={saleId} {...props} id={saleId} onBack={() => setSaleId(null)} onEdit={setDraft} />

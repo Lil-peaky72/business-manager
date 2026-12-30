@@ -9,8 +9,8 @@ export type Customer = {
   computers: { deviceId: string; appVersion: string; addedOn: string }[]; history: { on: string; action: string; reason: string; endsOn: string | null }[];
 };
 export type RequestView = { businessName: string; deviceId: string; appVersion: string; customerId: string | null; knownComputer: boolean };
-export type Settings = { username: string; contact: string; trialDays: number | null; place: "nowhere" | "folder" | "gitHub"; target: string; branch: string; hasToken: boolean; address: string | null; buildText: string; waiting: number };
-export type SettingsInput = { contact: string; trialDays: number | null; place: Settings["place"]; target: string; branch: string; address: string; token: string | null };
+export type Settings = { username: string; contact: string; phone: string; trialDays: number | null; place: "nowhere" | "folder" | "gitHub"; target: string; branch: string; hasToken: boolean; address: string | null; buildText: string; waiting: number };
+export type SettingsInput = { contact: string; phone: string; trialDays: number | null; place: Settings["place"]; target: string; branch: string; address: string; token: string | null };
 export type Decision = "pause" | "resume" | "withdraw";
 
 export const owner = () => invoke<string | null>("owner");

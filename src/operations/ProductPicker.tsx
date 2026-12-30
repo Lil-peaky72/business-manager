@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { ProductOption } from "./api";
+import { t } from "../i18n";
 
 const labelOf = (product: ProductOption) => `${product.sku} · ${product.name}`;
 
@@ -14,6 +15,6 @@ export function ProductPicker({ label, options, value, onChange }: { label: stri
       ?? (typed ? options.find((product) => product.units.some((unit) => unit.barcode?.toLowerCase() === typed)) : undefined) ?? null;
     if (match?.id !== value?.id) onChange(match);
   }
-  return <><input aria-label={label} list={list} value={text} placeholder="Type a name or SKU…" autoComplete="off" onChange={(event) => change(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+  return <><input aria-label={label} list={list} value={text} placeholder={t("Type a name or SKU…")} autoComplete="off" onChange={(event) => change(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
     <datalist id={list}>{options.map((product) => <option key={product.id} value={labelOf(product)} />)}</datalist></>;
 }

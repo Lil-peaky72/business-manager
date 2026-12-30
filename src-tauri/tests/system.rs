@@ -9,6 +9,7 @@ use bm_core::database::{DatabaseContext, LocalDatabase};
 use business_manager_lib::database::{EncryptedDatabase, DATABASE_FILE, KEY_FILE};
 use business_manager_lib::identity::IdentityState;
 use business_manager_lib::key::KeyProtector;
+use business_manager_lib::vendor_notice::{self, Channel};
 use business_manager_lib::worker::Worker;
 use business_manager_licensing::{self as licensing, TrustedKeys};
 use ed25519_dalek::SigningKey;
@@ -383,6 +384,7 @@ fn the_developers_decision_arrives_without_anyone_pasting_it() {
     vault
         .save_settings(&SettingsInput {
             contact: "developer@example.com".into(),
+            phone: String::new(),
             trial_days: Some(14),
             place: "folder".into(),
             target: online.path().to_str().unwrap().into(),
@@ -571,4 +573,83 @@ fn an_older_backup_does_not_undo_a_paused_licence() {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Answers every notice with the next status, and keeps what it was told.
+fn phone(answers: Vec<u16>) -> (Channel, Arc<std::sync::Mutex<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        for status in answers {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            kept.lock()
+                .unwrap()
+                .push(serde_json::from_slice(&body).unwrap());
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+            )
+            .unwrap();
+        }
+    });
+    let name = "test-channel".to_owned();
+    (Channel { address, name }, heard)
+}
+
+#[test]
+fn the_vendors_phone_hears_of_a_new_business_once() {
+    let public = SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes();
+    let keys = TrustedKeys::from_json(&format!(
+        r#"{{"keys":[{{"id":"{}","publicKey":"{}"}}],"trialDays":14,"contact":"help@example.com","phone":"+255700000000"}}"#,
+        licensing::key_id(&public),
+        hex(&public)
+    ))
+    .unwrap();
+    let pc = tempfile::tempdir().unwrap();
+    let app = start_trusting(pc.path(), keys);
+    let (channel, heard) = phone(vec![503, 200]);
+    // Before there is a business there is nothing to tell.
+    assert!(!vendor_notice::send(&app.database, &channel).unwrap());
+    app.call(
+        "register_business",
+        json!({"registration": {"businessName": "Duka la Asha", "ownerName": "Asha Private", "login": "asha", "password": PASSWORD}}),
+    )
+    .unwrap();
+    // A busy service is asked again; an answer ends it.
+    assert!(vendor_notice::send(&app.database, &channel).is_err());
+    assert!(vendor_notice::send(&app.database, &channel).unwrap());
+    assert!(!vendor_notice::send(&app.database, &channel).unwrap());
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 2);
+    let told = &heard[1];
+    assert_eq!(told["topic"], "test-channel");
+    assert_eq!(told["title"], "Started: Duka la Asha");
+    // No one's name, and nothing beyond the four fields of a request.
+    assert!(!told.to_string().contains("Private"));
+    let text = told["message"].as_str().unwrap();
+    let request = licensing::read_request(text.lines().last().unwrap()).unwrap();
+    assert_eq!(request.business_name, "Duka la Asha");
+
+    // Help is there for someone who cannot sign in.
+    assert_eq!(
+        app.call("support_contact", json!({})).unwrap(),
+        json!({"email": "help@example.com", "phone": "+255700000000", "vendorIsTold": Channel::built_in().is_some()})
+    );
 }

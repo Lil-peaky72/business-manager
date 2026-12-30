@@ -80,7 +80,8 @@ pub struct Notice {
     pub closes_on: Option<String>,
     /// Counted to the last open day: 0 on that day.
     pub days_left: Option<i64>,
-    /// Show it now: the last month has begun and this person has not seen it today.
+    /// Show it now: the last month has begun, or a trial starts today, and this
+    /// person has not seen it today.
     pub show: bool,
     pub trial: bool,
     pub message: Option<String>,
@@ -180,7 +181,7 @@ fn current(connection: &Connection, business_id: &str) -> rusqlite::Result<Optio
 
 /// The licence in use. Its signature is checked on every read, because the
 /// database could have been edited since it was imported.
-fn genuine(
+pub(crate) fn genuine(
     connection: &Connection,
     business_id: &str,
     trusted: &TrustedKeys,
@@ -205,7 +206,7 @@ fn open_state(licence: &Licence, day: &str) -> State {
 }
 
 /// Today, or the latest day already seen here if the clock was set back.
-fn trusted_day(connection: &Connection) -> rusqlite::Result<String> {
+pub(crate) fn trusted_day(connection: &Connection) -> rusqlite::Result<String> {
     let now = today(connection)?;
     Ok(match latest_seen(connection)? {
         Some(seen) => seen.max(now),
@@ -214,10 +215,10 @@ fn trusted_day(connection: &Connection) -> rusqlite::Result<String> {
 }
 
 /// How long everyday work stays open.
-struct Opening {
-    closed: bool,
-    closes_on: Option<String>,
-    trial: bool,
+pub(crate) struct Opening {
+    pub(crate) closed: bool,
+    pub(crate) closes_on: Option<String>,
+    pub(crate) trial: bool,
     /// The last day without internet, if the vendor asked for one.
     connect_by: Option<String>,
     /// Closed for that reason alone.
@@ -244,7 +245,7 @@ fn connect_by(
     Ok(from.map(|from| crate::date(from + i64::from(every))))
 }
 
-fn opening(
+pub(crate) fn opening(
     connection: &Connection,
     business_id: &str,
     licence: Option<&Licence>,
@@ -345,7 +346,9 @@ pub fn notice(db: &Database, actor: &Actor, trusted: &TrustedKeys) -> Result<Not
         let every = licence.as_ref().and_then(|l| l.online_every_days);
         let connect_days_left = days_between(&day, open.connect_by.as_deref())
             .filter(|left| every.is_some_and(|every| *left <= connect_notice_days(every)));
-        let ending = days_left.is_some_and(|left| left <= from);
+        // On the first day of a trial too, so that nobody is surprised by its end.
+        let begins = open.trial && days_left == trusted.trial_days.map(i64::from);
+        let ending = begins || days_left.is_some_and(|left| left <= from);
         Ok(Notice {
             show: !open.closed && !seen_today && (ending || connect_days_left.is_some()),
             needs_internet: open.needs_internet,
@@ -636,7 +639,7 @@ pub struct Memory {
     last_online: Option<String>,
 }
 
-fn meta(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn meta(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     connection
         .query_row("SELECT value FROM app_meta WHERE key=?1", [key], |row| {
             row.get(0)

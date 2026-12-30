@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { Customer } from "./api";
 
-const settings = { username: "dev@example.com", contact: "dev@example.com", trialDays: 14, place: "gitHub", target: "dev/licences", branch: "main", hasToken: true, address: "https://example.com", buildText: "{}", waiting: 0 };
+const settings = { username: "dev@example.com", contact: "dev@example.com", phone: "+255700000000", trialDays: 14, place: "gitHub", target: "dev/licences", branch: "main", hasToken: true, address: "https://example.com", buildText: "{}", waiting: 0 };
 const customer: Customer = { id: "BM-1", businessName: "Duka Ltd", contact: { phone: "", email: "", note: "" }, state: "active", terms: { edition: "Standard", startsOn: "2027-01-01", endsOn: "2027-12-31", graceDays: 7, branches: 1, computers: 1, users: null, onlineEveryDays: null, message: "" }, closesOn: "2028-01-07", daysLeft: 300, published: true, computers: [{ deviceId: "d-1", appVersion: "0.1.0", addedOn: "2027-01-01" }], history: [{ on: "2027-01-01", action: "Approved", reason: "", endsOn: "2027-12-31" }] };
 let answers: Record<string, unknown>;
 const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name === command).map(([, args]) => args as Record<string, unknown>);

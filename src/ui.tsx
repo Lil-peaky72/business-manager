@@ -1,5 +1,6 @@
 /** Small pieces every screen shares, so the workspace reads as one application. */
 import { useCallback, useEffect, useId, useRef, useState, type DependencyList, type FormEvent, type ReactNode } from "react";
+import { dateStyle, say, t } from "./i18n";
 
 export function Field({ label, error, hint, children }: { label: string; error?: string | undefined; hint?: string | undefined; children: ReactNode }) {
   // Hint and error sit outside the label so the control keeps a short accessible name.
@@ -9,7 +10,7 @@ export function PageIntro({ title, subtitle, action }: { title: string; subtitle
   return <div className="page-intro"><div><h2>{title}</h2><p>{subtitle}</p></div>{action}</div>;
 }
 export function Status({ value }: { value: string }) {
-  return <Pill tone={value === "active" ? "good" : "bad"}>{value === "active" ? "Active" : "Inactive"}</Pill>;
+  return <Pill tone={value === "active" ? "good" : "bad"}>{value === "active" ? t("Active") : t("Inactive")}</Pill>;
 }
 export type Tone = "good" | "bad" | "wait" | "plain";
 const toneClass: Record<Tone, string> = { good: "active-status", bad: "inactive-status", wait: "waiting-status", plain: "plain-status" };
@@ -24,38 +25,39 @@ export function Empty({ title, text, action, onAction }: { title: string; text: 
 export function messageOf(error: unknown): string {
   if (typeof error === "object" && error !== null && !(error instanceof Error) && !isFailure(error)) return signInMessage(error as { code?: unknown; detail?: unknown });
   const raw = typeof error === "string" ? error : (error as { message: string }).message;
-  if (raw.includes("permission denied")) return "Your account does not have permission to perform this action.";
-  if (raw === "record not found") return "That record was not found. It may have been changed elsewhere.";
-  if (raw.startsWith("record conflicts")) return "Another record already uses that number or name.";
-  if (raw === "local data operation failed" || raw === "local operation failed") return "The operation could not be completed. Nothing was changed.";
-  if (raw.startsWith("invalid input: ")) return `Check the ${raw.slice(15)}.`;
+  if (raw.includes("permission denied")) return t("Your account does not have permission to perform this action.");
+  if (raw === "record not found") return t("That record was not found. It may have been changed elsewhere.");
+  if (raw.startsWith("record conflicts")) return t("Another record already uses that number or name.");
+  if (raw === "local data operation failed" || raw === "local operation failed") return t("The operation could not be completed. Nothing was changed.");
+  if (raw.startsWith("invalid input: ")) return t("Check the {0}.", say(raw.slice(15)));
   const text = raw.replace(/^Error: /, "");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return say(text.charAt(0).toUpperCase() + text.slice(1));
 }
 function signInMessage({ code, detail }: { code?: unknown; detail?: unknown }): string {
   switch (code) {
-    case "invalid_credentials": return "Username or password is incorrect.";
+    case "invalid_credentials": return t("Username or password is incorrect.");
     case "locked_out": {
       const seconds = Number((detail as { retry_after_seconds?: number } | undefined)?.retry_after_seconds ?? 60);
-      return `Too many wrong attempts. Try again in ${seconds < 90 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`}.`;
+      return t("Too many wrong attempts. Try again in {0}.", seconds < 90 ? t("{0} seconds", seconds) : t("{0} minutes", Math.ceil(seconds / 60)));
     }
-    case "already_registered": return "A business is already registered on this computer.";
+    case "already_registered": return t("A business is already registered on this computer.");
     case "not_authenticated": return SIGN_IN_AGAIN;
-    case "forbidden": return "Only the owner can do this.";
-    case "invalid": return invalidText[String(detail)] ?? "Check what you entered.";
-    default: return "The operation could not be completed.";
+    case "forbidden": return t("Only the owner can do this.");
+    case "invalid": return invalidText[String(detail)] ?? t("Check what you entered.");
+    default: return t("The operation could not be completed.");
   }
 }
 const invalidText: Record<string, string> = {
-  password: "Use a password of at least 12 characters.", newPassword: "Use at least 12 characters, and not the password you have now.",
-  login: "Use 3 to 64 letters, digits, dots, hyphens or underscores for the username.", businessName: "Enter the business name.", ownerName: "Enter your full name.",
+  password: t("Use a password of at least 12 characters."), newPassword: t("Use at least 12 characters, and not the password you have now."),
+  login: t("Use 3 to 64 letters, digits, dots, hyphens or underscores for the username."), businessName: t("Enter the business name."), ownerName: t("Enter your full name."),
 };
-const SIGN_IN_AGAIN = "Sign in again to continue.";
+const SIGN_IN_AGAIN = t("Sign in again to continue.");
 /** Tells the frame when the sign-in or the licence ended behind a screen. */
 function noteEnded(error: unknown) {
   const text = messageOf(error);
   if (text === SIGN_IN_AGAIN) window.dispatchEvent(new Event("signed-out"));
-  if (text.startsWith("The licence has ended.") || text.startsWith("This computer must connect to the internet.")) window.dispatchEvent(new Event("licence-changed"));
+  const raw = typeof error === "string" ? error : String((error as { message?: unknown } | null)?.message ?? "");
+  if (raw.startsWith("The licence has ended.") || raw.startsWith("This computer must connect to the internet.")) window.dispatchEvent(new Event("licence-changed"));
 }
 
 export type Failure = { code: string; message: string; field: string | null };
@@ -83,8 +85,8 @@ export function useLoad<T>(load: () => Promise<T>, deps: DependencyList) {
   return { ...state, reload };
 }
 export function Loaded<T>({ from, children }: { from: { data: T | null; error: string | null; reload: () => Promise<void> }; children: (data: T) => ReactNode }) {
-  if (from.error !== null) return <div className="load-error" role="alert"><p>{from.error}</p><button className="button secondary" onClick={() => void from.reload()}>Try again</button></div>;
-  if (from.data === null) return <p className="empty-inline" role="status">Loading…</p>;
+  if (from.error !== null) return <div className="load-error" role="alert"><p>{from.error}</p><button className="button secondary" onClick={() => void from.reload()}>{t("Try again")}</button></div>;
+  if (from.data === null) return <p className="empty-inline" role="status">{t("Loading…")}</p>;
   return <>{children(from.data)}</>;
 }
 
@@ -102,16 +104,16 @@ export function useSubmit() {
     catch (error) { noteEnded(error); setFailure(isFailure(error) ? error : { code: "unknown", message: messageOf(error), field: null }); }
     finally { running.current = false; setBusy(false); }
   }, []);
-  const errorFor = (field: string) => (failure?.field === field ? failure.message : undefined);
+  const errorFor = (field: string) => (failure?.field === field ? say(failure.message) : undefined);
   return { busy, failure, submit, errorFor };
 }
 export function FormError({ failure, shown = [] }: { failure: Failure | null; shown?: string[] }) {
-  return failure && !(failure.field && shown.includes(failure.field)) ? <p className="form-error" role="alert">{failure.message}</p> : null;
+  return failure && !(failure.field && shown.includes(failure.field)) ? <p className="form-error" role="alert">{say(failure.message)}</p> : null;
 }
 
 /** A panel that holds one form. */
 export function FormPanel({ title, text, onClose, children }: { title: string; text: string; onClose: () => void; children: ReactNode }) {
-  return <section className="panel" aria-label={title}><div className="panel-heading"><div><h3>{title}</h3><p>{text}</p></div><button type="button" className="icon-button" aria-label="Close" onClick={onClose}>×</button></div>{children}</section>;
+  return <section className="panel" aria-label={title}><div className="panel-heading"><div><h3>{title}</h3><p>{text}</p></div><button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}>×</button></div>{children}</section>;
 }
 
 /** A window over the page. `onClose` is left out when it must be answered. */
@@ -136,9 +138,9 @@ export function ConfirmDialog({ ask, onClose }: { ask: Ask; onClose: () => void 
   return <Dialog label={ask.title} onClose={busy ? undefined : onClose}>
     <form className="form-stack" onSubmit={confirm}>
       <div><h3>{ask.title}</h3><p>{ask.text}</p></div>
-      {ask.reason !== "none" && <Field label={ask.reason === "required" ? "Reason" : "Note (optional)"}><input autoFocus value={reason} maxLength={240} required={ask.reason === "required"} onChange={(event) => setReason(event.target.value)} /></Field>}
+      {ask.reason !== "none" && <Field label={ask.reason === "required" ? t("Reason") : t("Note (optional)")}><input autoFocus value={reason} maxLength={240} required={ask.reason === "required"} onChange={(event) => setReason(event.target.value)} /></Field>}
       <FormError failure={failure} />
-      <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>Go back</button><button className="button primary" disabled={busy}>{busy ? "Working…" : ask.confirm}</button></div>
+      <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>{t("Go back")}</button><button className="button primary" disabled={busy}>{busy ? t("Working…") : ask.confirm}</button></div>
     </form>
   </Dialog>;
 }
@@ -157,7 +159,7 @@ export function BackLink({ onClick, children }: { onClick: () => void; children:
 /** Moves through a long list a page at a time. */
 export function Pager({ offset, size, hasMore, onMove }: { offset: number; size: number; hasMore: boolean; onMove: (offset: number) => void }) {
   if (!offset && !hasMore) return null;
-  return <div className="pager"><button className="button secondary" disabled={!offset} onClick={() => onMove(Math.max(0, offset - size))}>← Newer</button><span>Page {offset / size + 1}</span><button className="button secondary" disabled={!hasMore} onClick={() => onMove(offset + size)}>Older →</button></div>;
+  return <div className="pager"><button className="button secondary" disabled={!offset} onClick={() => onMove(Math.max(0, offset - size))}>{t("← Newer")}</button><span>{t("Page {0}", offset / size + 1)}</span><button className="button secondary" disabled={!hasMore} onClick={() => onMove(offset + size)}>{t("Older →")}</button></div>;
 }
 
 /** Finds a record by typing part of its name; for lists too long for a menu. */
@@ -190,16 +192,16 @@ export function timeAgo(utc: string, now = Date.now()): string {
   const then = Date.parse(utc);
   if (Number.isNaN(then)) return utc;
   const minutes = Math.floor(Math.max(0, now - then) / 60000);
-  const say = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return say(minutes, "minute");
-  if (minutes < 24 * 60) return say(Math.floor(minutes / 60), "hour");
-  if (minutes < 7 * 24 * 60) return say(Math.floor(minutes / (24 * 60)), "day");
-  return new Date(then).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  if (minutes < 1) return t("Just now");
+  if (minutes < 60) return minutes === 1 ? t("1 minute ago") : t("{0} minutes ago", minutes);
+  const [hours, days] = [Math.floor(minutes / 60), Math.floor(minutes / (24 * 60))];
+  if (hours < 24) return hours === 1 ? t("1 hour ago") : t("{0} hours ago", hours);
+  if (days < 7) return days === 1 ? t("1 day ago") : t("{0} days ago", days);
+  return new Date(then).toLocaleDateString(dateStyle, { day: "numeric", month: "short", year: "numeric" });
 }
 /** 2026-12-07 as "7 Dec 2026", without shifting the day between time zones. */
 export function longDate(date: string): string {
   const [year, month, day] = date.split("-").map(Number);
   if (!year || !month || !day) return date;
-  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(dateStyle, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
