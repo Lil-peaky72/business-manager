@@ -43,7 +43,7 @@ async function open() {
   const pages = await until("the app's page", async () => {
     adb("forward", "tcp:9223", `localabstract:webview_devtools_remote_${running()}`);
     const found = await (await fetch("http://127.0.0.1:9223/json")).json();
-    return found.find((page) => page.type === "page" && page.url.includes("tauri.localhost"));
+    return found.find((page) => page.type === "page" && page.url.includes("tauri.localhost") && JSON.parse(page.description || "{}").attached);
   }, 90);
   socket = new WebSocket(pages.webSocketDebuggerUrl);
   await new Promise((done, no) => { socket.onopen = done; socket.onerror = () => no(new Error("no connection to the page")); });
@@ -112,8 +112,11 @@ try {
   await picture("dashboard");
   need(await page.fits(), "the dashboard fits the width of the phone");
 
-  // A sale, by the buttons, without internet.
+  // A sale, by the buttons, without internet. Losing the SIM card's signal must not close the page.
+  await page.run("window.stillHere = true");
   shell("cmd connectivity airplane-mode enable");
+  await pause(4000);
+  need(await page.run("window.stillHere === true && document.visibilityState === 'visible'"), "the page stays open when the signal is lost");
   await page.press("Sales", "document.querySelector('.phone-tabs')");
   await page.type("Product, line 1", "UNGA-2");
   await page.type("Quantity, line 1", "3");
@@ -138,9 +141,16 @@ try {
   await page.press("Customers", "document.querySelector('.phone-tabs')");
   await back();
   need(inFront().includes(app) && await page.run("document.querySelector('.phone-tabs .active')?.textContent") === "Dashboard", "the back button returns to the Dashboard");
-  await back();
+
+  // Android may close the window of an app that is not in front, and make it again.
+  shell("settings put global always_finish_activities 1");
+  const program = running();
+  shell("input keyevent 3");
   await until("the phone's own first page", () => !inFront().includes(app), 20);
+  await pause(3000);
+  shell("settings put global always_finish_activities 0");
   page = await open();
+  need(running() === program, "the program went on while its window was closed");
   await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 60);
   await picture("opened-again");
   // The page starts under the clock, not behind it.
