@@ -16,6 +16,7 @@ import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -46,18 +47,23 @@ private const val TAG_BITS = 128
 
 /** Only Rust calls these. The page has no permission for them. */
 @TauriPlugin
-class PhonePlugin(private val activity: Activity) : Plugin(activity) {
-    private var page: WebView? = null
+class PhonePlugin(first: Activity) : Plugin(first) {
+    // Android may close the window and open it again while the program goes on.
+    private var activity: Activity = first
 
     override fun load(webView: WebView) {
-        page = webView
-        // It is not in the window yet.
-        webView.post { keepClear(webView) }
+        (webView.context as? Activity)?.let { activity = it }
+        activity.runOnUiThread { keepClear() }
     }
 
-    private fun keepClear(webView: WebView) {
-        // The page keeps clear of the clock, the camera, the navigation bar and the keyboard.
-        val frame = webView.parent as? ViewGroup ?: return
+    override fun onResume(activity: AppCompatActivity) {
+        this.activity = activity
+        keepClear()
+    }
+
+    /** The page keeps clear of the clock, the camera, the navigation bar and the keyboard. */
+    private fun keepClear() {
+        val frame = frame()
         frame.setBackgroundColor(Color.rgb(1, 48, 30))
         // White signs on the dark green.
         WindowCompat.getInsetsController(activity.window, frame).apply {
@@ -71,6 +77,18 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(frame)
+    }
+
+    private fun frame(): ViewGroup = activity.findViewById(android.R.id.content)
+
+    private fun page(from: ViewGroup = frame()): WebView? {
+        for (at in 0 until from.childCount) {
+            when (val view = from.getChildAt(at)) {
+                is WebView -> return view
+                is ViewGroup -> page(view)?.let { return it }
+            }
+        }
+        return null
     }
 
     /** Runs one request, and answers with its problem instead of closing the program. */
@@ -181,7 +199,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             answer(invoke) {
                 val printer = activity.getSystemService(Context.PRINT_SERVICE) as PrintManager
-                printer.print(title, page!!.createPrintDocumentAdapter(title), PrintAttributes.Builder().build())
+                printer.print(title, page()!!.createPrintDocumentAdapter(title), PrintAttributes.Builder().build())
                 JSObject()
             }
         }

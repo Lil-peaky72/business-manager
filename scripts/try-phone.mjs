@@ -138,6 +138,13 @@ try {
   await page.press("Customers", "document.querySelector('.phone-tabs')");
   await back();
   need(inFront().includes(app) && await page.run("document.querySelector('.phone-tabs .active')?.textContent") === "Dashboard", "the back button returns to the Dashboard");
+  await back();
+  await until("the phone's own first page", () => !inFront().includes(app), 20);
+  page = await open();
+  await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 60);
+  await picture("opened-again");
+  // The page starts under the clock, not behind it.
+  need(await page.run("window.innerHeight * devicePixelRatio < screen.height * devicePixelRatio - 60"), "the page keeps clear of the clock");
   await page.press("More", "document.querySelector('.phone-tabs')");
   await picture("menu");
 

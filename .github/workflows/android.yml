@@ -91,6 +91,7 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
           export PATH="$PATH:$ANDROID_HOME/platform-tools"
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 30
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
       - name: Use the app as a shop does
