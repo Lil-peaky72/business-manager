@@ -86,7 +86,8 @@ try {
   await page.type("Owner full name", "Asha Ali");
   await page.type("Owner username", owner.login);
   await page.type("Password", owner.password);
-  await page.run("document.querySelector('.auth-card form').requestSubmit()");
+  await page.type("Type it again", owner.password);
+  await page.press("Create business workspace");
   await page.sees("Welcome back", 90);
   await page.type("Username", owner.login);
   await page.type("Password", owner.password);
