@@ -31,7 +31,7 @@ With the service running, a phone joins like a computer: **Business Settings, Co
 - `src-tauri/src/places_phone.rs` and `updates_phone.rs` take the place of the desktop files with the same commands.
 - `src/phone.ts` and `src/phone.css`: what differs in the screens. `t()` says *phone* where the texts say *this computer*.
 - `src-tauri/tauri.android.conf.json`: the name of the app for Android, `com.businessmanager.mobile`. **Never change it:** Android would treat the app as another one, with no records.
-- `scripts/android-project.sh` makes the Android project in `src-tauri/gen`, which is not kept in the repository.
+- `scripts/android-project.sh` makes the Android project in `src-tauri/gen`, which is not kept in the repository. It also tells Android not to close the open page when the SIM card's signal, the text size or the keyboard changes: without that, a sale being typed was lost when the signal went.
 
 ## Signing
 
@@ -46,7 +46,7 @@ Android installs a new version over an old one only if the same key signed both.
 
 ## How it is tested
 
-[`android`](../../.github/workflows/android.yml) builds the app for ordinary phones, and a trial build for an emulated phone. [`try-phone.mjs`](../../scripts/try-phone.mjs) then uses it by the same buttons a person presses: registers a business, sells and prints without internet, presses the phone's back button, makes a backup and opens it with its code, closes the app and finds the sale again, looks whether the file is locked, and changes to Kiswahili. It keeps pictures of every step.
+[`android`](../../.github/workflows/android.yml) builds the app for ordinary phones, and a trial build for an emulated phone. [`try-phone.mjs`](../../scripts/try-phone.mjs) then uses it by the same buttons a person presses: registers a business, sells and prints without internet, loses the signal while a page is open, lets Android close the window and opens it again, presses the phone's back button, makes a backup and opens it with its code, closes the app and finds the sale again, looks whether the file is locked, changes to Kiswahili, and opens WhatsApp for help. It keeps pictures of every step.
 
 ## Limits
 
