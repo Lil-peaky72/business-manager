@@ -19,27 +19,28 @@ jobs:
           cache: npm
       - run: rustup toolchain install stable --profile minimal
       - run: npm ci
+      # In PowerShell, because Git's own Perl cannot build OpenSSL.
       - name: Build this version and a later one
-        shell: bash
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: only-for-this-run
         run: |
-          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=only-for-this-run
-          npx tauri signer generate --ci -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" -w trial.key > /dev/null
-          export TAURI_SIGNING_PRIVATE_KEY="$(cat trial.key)"
-          node -e '
-            const fs = require("fs");
-            const pubkey = fs.readFileSync("trial.key.pub", "utf8").trim();
-            const plugins = { updater: { pubkey, endpoints: ["http://127.0.0.1:8765/latest.json"], dangerousInsecureTransportProtocol: true } };
-            fs.writeFileSync("trial.json", JSON.stringify({ plugins }));
-            fs.writeFileSync("later.json", JSON.stringify({ plugins, version: "99.0.0" }));'
-          mkdir trial
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx tauri signer generate --ci -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -w trial.key | Out-Null
+          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content trial.key -Raw).Trim()
+          $plugins = @{ updater = @{ pubkey = (Get-Content trial.key.pub -Raw).Trim(); endpoints = @("http://127.0.0.1:8765/latest.json"); dangerousInsecureTransportProtocol = $true } }
+          @{ plugins = $plugins } | ConvertTo-Json -Depth 9 | Set-Content trial.json
+          @{ plugins = $plugins; version = "99.0.0" } | ConvertTo-Json -Depth 9 | Set-Content later.json
+          New-Item -ItemType Directory trial | Out-Null
+          $built = "src-tauri/target/release/bundle/nsis"
           npx tauri build --config src-tauri/update.conf.json --config trial.json
-          mv src-tauri/target/release/bundle/nsis trial/first
-          mv trial/first/*_x64-setup.exe trial/now.exe
+          Get-Item "$built/*_x64-setup.exe" | Move-Item -Destination trial/now.exe
           npx tauri build --config src-tauri/update.conf.json --config later.json
-          mv src-tauri/target/release/bundle/nsis/*_99.0.0_x64-setup.exe trial/later.exe
-          mv src-tauri/target/release/bundle/nsis/*_99.0.0_x64-setup.exe.sig trial/later.exe.sig
+          Get-Item "$built/*_99.0.0_x64-setup.exe" | Move-Item -Destination trial/later.exe
+          Get-Item "$built/*_99.0.0_x64-setup.exe.sig" | Move-Item -Destination trial/later.exe.sig
           node scripts/update-file.mjs trial/later.exe http://127.0.0.1:8765/later.exe trial/latest.json 99.0.0
-          ls -l trial
+          Get-ChildItem trial | Format-Table Name, Length
       - name: Install it, use it, update it
         shell: pwsh
         run: |
