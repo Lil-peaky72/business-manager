@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- A copy in the phone's cloud backup could never be opened: its key stays
+         in this phone's key store. The program makes its own backups. -->
+    <application android:allowBackup="false" android:fullBackupContent="false" />
+</manifest>

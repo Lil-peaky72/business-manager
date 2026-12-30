@@ -1,0 +1,58 @@
+# Builds the app for Android phones, and uses it on an emulated phone by the
+# same buttons a person presses. The app file is not signed here.
+name: android
+on:
+  push:
+    branches: ["feat/android*"]
+  pull_request:
+    paths: ["src/**", "src-tauri/**", "crates/**", "scripts/try-phone.mjs", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What customers get: small, for the phones that people have.
+          - { name: phones, targets: "aarch64 armv7", debug: "" }
+          # What the emulated phone below runs, with its page open to the check.
+          - { name: trial, targets: "x86_64", debug: "--debug" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - run: npm ci
+      - name: Make the Android project
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android init --ci --skip-targets-install
+          npx tauri icon src-tauri/icons/bm.svg
+      - name: Build
+        env:
+          BM_NOTICE_CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
+        run: npx tauri android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
+      - run: |
+          mkdir out
+          find src-tauri/gen/android -name "*.apk" -exec ls -l {} \; -exec cp {} out/${{ matrix.name }}.apk \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.name }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 14

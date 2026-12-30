@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/bm-core"]
+members = [".", "crates/bm-core", "crates/phone"]
 resolver = "2"
 
 [package]
@@ -11,6 +11,8 @@ publish = false
 [lib]
 name = "business_manager_lib"
 path = "src/lib.rs"
+# A phone loads the program as a library.
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -30,13 +32,7 @@ rusqlite = { version = "0.44", default-features = false }
 getrandom = "0.4"
 zeroize = "1"
 tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
-# Only opens the vendor's WhatsApp or email address, from Rust.
-tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
-# New versions, signed by the vendor. Only Rust uses it.
-tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -46,6 +42,18 @@ log = "0.4"
 business-manager-vendor = { path = "../crates/business-manager-vendor" }
 tauri = { version = "2", features = ["test"] }
 tempfile = "3"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-dialog = "2"
+# Only opens the vendor's WhatsApp or email address, from Rust.
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+# New versions, signed by the vendor. Only Rust uses it.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+base64 = "0.22"
+tauri-plugin-phone = { path = "crates/phone" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

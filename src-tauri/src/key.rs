@@ -83,21 +83,48 @@ pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn platform_protector() -> Box<dyn KeyProtector> {
     #[cfg(windows)]
     return Box::new(dpapi::Dpapi);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    return Box::new(phone::KeyStore);
+    #[cfg(not(any(windows, target_os = "android")))]
     return Box::new(Unsupported);
 }
 
 /// There is deliberately no plaintext fallback on other platforms.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 struct Unsupported;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 impl KeyProtector for Unsupported {
     fn protect(&self, _: &[u8]) -> Result<Vec<u8>, String> {
         Err("no OS key protection is implemented for this platform".into())
     }
     fn unprotect(&self, _: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         Err("no OS key protection is implemented for this platform".into())
+    }
+}
+
+/// The key store of the phone, scoped to this app on this phone.
+#[cfg(target_os = "android")]
+mod phone {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use zeroize::Zeroizing;
+
+    use super::KeyProtector;
+
+    pub struct KeyStore;
+
+    impl KeyProtector for KeyStore {
+        fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+            let locked = tauri_plugin_phone::protect(STANDARD.encode(plain))?;
+            STANDARD.decode(locked).map_err(|e| e.to_string())
+        }
+        fn unprotect(&self, protected: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+            let plain = Zeroizing::new(tauri_plugin_phone::unprotect(STANDARD.encode(protected))?);
+            STANDARD
+                .decode(plain.as_str())
+                .map(Zeroizing::new)
+                .map_err(|e| e.to_string())
+        }
     }
 }
 

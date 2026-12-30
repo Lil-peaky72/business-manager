@@ -262,7 +262,11 @@ commands! {
             Ok(None) | Err(_) => message,
         };
         let address = support::address(host.database.licence_keys(), by, &message)?;
-        tauri_plugin_opener::open_url(address, None::<&str>).map_err(|error| {
+        #[cfg(target_os = "android")]
+        let opened = tauri_plugin_phone::open(&address);
+        #[cfg(not(target_os = "android"))]
+        let opened = tauri_plugin_opener::open_url(address, None::<&str>);
+        opened.map_err(|error| {
             log::warn!("support: {error}");
             OpsError::conflict("That could not be opened. Use the number or address shown here.")
         })

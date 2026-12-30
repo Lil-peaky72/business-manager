@@ -8,6 +8,10 @@ pub mod licence_fetch;
 pub mod operations_commands;
 pub mod support;
 pub mod system_commands;
+#[cfg(not(target_os = "android"))]
+pub mod updates;
+#[cfg(target_os = "android")]
+#[path = "updates_phone.rs"]
 pub mod updates;
 pub mod vendor_notice;
 pub mod worker;
@@ -81,6 +85,8 @@ pub fn configure<R: Runtime>(
             files::save_import_example,
             files::choose_import_file,
             files::import_list,
+            files::share_file,
+            files::print_page,
             operations_commands::set_costing_method,
             system_commands::licence_notice,
             system_commands::support_contact,
@@ -252,6 +258,7 @@ pub fn configure<R: Runtime>(
         ])
 }
 
+#[cfg_attr(target_os = "android", tauri::mobile_entry_point)]
 pub fn run() {
     let database = Arc::new(database::EncryptedDatabase::new(key::platform_protector()));
     let service = match business_manager_identity::Identity::new(database.clone()) {
@@ -264,7 +271,12 @@ pub fn run() {
     worker::start(database.clone());
     let builder = tauri::Builder::default()
         .manage::<identity::IdentityState>(service)
-        .manage::<Arc<database::EncryptedDatabase>>(database.clone())
+        .manage::<Arc<database::EncryptedDatabase>>(database.clone());
+    // First of all: the database key is locked with the phone's key store.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_phone::init());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         // A second process must never open the same local database.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -273,7 +285,8 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    let builder = builder
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)

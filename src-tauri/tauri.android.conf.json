@@ -1,0 +1,4 @@
+{
+  "identifier": "com.businessmanager.mobile",
+  "bundle": { "android": { "minSdkVersion": 24 } }
+}
