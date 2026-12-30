@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { language, t } from "../i18n";
+import { onPhone } from "../phone";
 import { Dialog, FormError, useSubmit } from "../ui";
 
 export type UpdateState = {
@@ -11,7 +12,7 @@ export type UpdateState = {
 };
 const updateState = () => invoke<UpdateState>("update_state");
 const lookForUpdate = () => invoke<UpdateState>("look_for_update");
-/** Does not come back when it works: the program closes and opens again. */
+/** Does not come back when it works: the program closes and opens again. On a phone it opens the download. */
 const installUpdate = () => invoke<void>("install_update");
 
 const LATER = "update.later";
@@ -49,11 +50,11 @@ function UpdateDialog({ state, onStart, onClose }: { state: UpdateState; onStart
   const { busy: asked, failure, submit } = useSubmit();
   const found = state.found!;
   const busy = asked || state.stage !== "idle";
-  const start = () => submit(async () => { const done = installUpdate(); void onStart(); try { await done; } finally { await onStart(); } });
+  const start = () => submit(async () => { const done = installUpdate(); void onStart(); try { await done; if (onPhone) onClose(); } finally { await onStart(); } });
   const title = t("Version {0} is ready", found.version);
   const notes = (language === "sw" && found.notesSw) || found.notes;
   return <Dialog label={title} className="wide" onClose={busy ? undefined : onClose}><div className="form-stack">
-    <div><h3>{title}</h3><p>{t("The program closes for about a minute and opens again by itself. Finish what you are typing first. Before anything changes, a copy of your records is kept on this computer.")}</p></div>
+    <div><h3>{title}</h3><p>{onPhone ? t("Your phone downloads the new version. When it is done, open the file and press Install. Your records stay, and a copy of them is made first.") : t("The program closes for about a minute and opens again by itself. Finish what you are typing first. Before anything changes, a copy of your records is kept on this computer.")}</p></div>
     {notes && <div className="update-notes"><strong>{t("What is new")}</strong><p>{notes}</p></div>}
     {busy && <div className="update-progress" role="status"><progress max={100} {...(state.stage === "downloading" && state.percent !== null ? { value: state.percent } : {})} aria-label={title} /><span>{stageText(state)}</span></div>}
     <FormError failure={failure} />

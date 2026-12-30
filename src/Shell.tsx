@@ -170,7 +170,7 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
           <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} onSignedOut={onSignedOut} />
         </main>
       </section>
-      {narrow() && <nav className="phone-tabs" aria-label={t("Main pages")}>{visible.slice(0, 5).filter((item) => item.id !== "purchasing").slice(0, 4).map((item) => { const Icon = icons[item.id]; return <button key={item.id} type="button" className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={22} aria-hidden="true" /><span>{item.name}</span></button>; })}
+      {narrow() && <nav className="phone-tabs" aria-label={t("Main pages")}>{visible.slice(0, 5).filter((item) => item.id !== "purchasing").slice(0, 4).map((item) => { const Icon = icons[item.id]; return <button key={item.id} type="button" className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={22} aria-hidden="true" /><span>{item.id === "sales" ? t("Sales") : item.name}</span></button>; })}
         <button type="button" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22} aria-hidden="true" /><span>{t("More")}</span></button></nav>}
       {notice.show && <LicenceNoticeDialog notice={notice} isOwner={access.me.isOwner} onClose={closeNotice} onRenew={() => { closeNotice(); go({ page: "settings", tab: "licence" }); }} />}
       {changing && <ChangePasswordDialog onClose={() => setChanging(false)} onDone={() => { setChanging(false); notify(t("Your password was changed.")); }} />}

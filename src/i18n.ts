@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { createElement, Fragment } from "react";
 import { sw } from "./words/sw";
 import { swMessages } from "./words/messages";
+import { onPhone } from "./phone";
 
 export type Language = "en" | "sw";
 export const languages: [Language, string][] = [["en", "English"], ["sw", "Kiswahili"]];
@@ -30,13 +31,20 @@ export function languageOf(userId: string, reopen?: () => void) {
   if (own && own !== language) chooseLanguage(own, userId, reopen);
 }
 
+/** The texts speak of a computer. On a phone these few words change, in both languages. */
+const onThePhone: [RegExp, string][] = [
+  [/\b([Tt])his computer\b/g, "$1his phone"], [/\bthe computer off\b/g, "the phone off"], [/\blost or broken computer\b/g, "lost or broken phone"], [/\bin Windows\b/g, "in the phone's settings"],
+  [/\bKompyuta hii\b/g, "Simu hii"], [/\bkompyuta hii\b/g, "simu hii"], [/\bUsizime kompyuta\b/g, "Usizime simu"], [/\bkompyuta ikipotea\b/g, "simu ikipotea"], [/\bkwenye Windows\b/g, "kwenye mipangilio ya simu"],
+];
+const here = (text: string) => onPhone ? onThePhone.reduce((now, [from, to]) => now.replace(from, to), text) : text;
+
 type Value = string | number | null | undefined | false;
 const filled = (text: string, values: Value[]) => values.length ? text.replace(/\{(\d)\}/g, (_, at: string) => { const value = values[Number(at)]; return value === null || value === undefined || value === false ? "" : String(value); }) : text;
 /** One text for people. `{0}` stands for the first value. */
-export function t(text: string, ...values: Value[]): string { return filled(words[text] ?? text, values); }
+export function t(text: string, ...values: Value[]): string { return filled(here(words[text] ?? text), values); }
 /** The same with elements inside, for example a bold name. */
 export function tx(text: string, ...values: ReactNode[]): ReactNode {
-  return createElement(Fragment, null, ...(words[text] ?? text).split(/\{(\d)\}/).map((part, at) => at % 2 ? values[Number(part)] : part));
+  return createElement(Fragment, null, ...here(words[text] ?? text).split(/\{(\d)\}/).map((part, at) => at % 2 ? values[Number(part)] : part));
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -46,15 +54,15 @@ const patterns = Object.entries(language === "sw" ? swMessages : {}).filter(([te
   .map(([text, other]) => { const order: number[] = []; const source = text.split(/\{(\d)\}/).map((part, at) => { if (at % 2) { order.push(Number(part)); return "([\\s\\S]*?)"; } return escaped(part); }).join(""); return { test: new RegExp(`^${source}$`), order, other }; });
 /** A sentence that came from the program's own checks, which speak English. */
 export function say(text: string): string {
-  if (language === "en") return text;
+  if (language === "en") return here(text);
   const whole = swMessages[text] ?? sw[text];
-  if (whole) return whole;
+  if (whole) return here(whole);
   for (const { test, order, other } of patterns) {
     const found = test.exec(text);
     if (!found) continue;
     const values: string[] = [];
     order.forEach((at, i) => { values[at] = found[i + 1] ?? ""; });
-    return other.replace(/\{(\d)(!?)\}/g, (_, at: string, known: string) => { const value = values[Number(at)] ?? ""; return known ? word(value) : value; });
+    return here(other).replace(/\{(\d)(!?)\}/g, (_, at: string, known: string) => { const value = values[Number(at)] ?? ""; return known ? word(value) : value; });
   }
   return text;
 }
