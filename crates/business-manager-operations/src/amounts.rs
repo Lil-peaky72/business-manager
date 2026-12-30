@@ -197,6 +197,15 @@ pub fn line_amount(
         .ok_or_else(too_large)
 }
 
+/// Adds amounts, refusing a total too large to store.
+pub fn sum(amounts: impl IntoIterator<Item = i64>) -> Result<i64> {
+    let total: i128 = amounts.into_iter().map(i128::from).sum();
+    i64::try_from(total)
+        .ok()
+        .filter(|v| *v <= MAX_MONEY_MINOR)
+        .ok_or_else(|| OpsError::invalid("amount", "That total is too large."))
+}
+
 /// The part of `total` that `part` of `whole` stands for. Taking the difference
 /// between cumulative shares makes partial returns add up to exactly the total.
 pub fn share_of(total: i64, part: i64, whole: i64) -> Result<i64> {

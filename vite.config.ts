@@ -5,5 +5,6 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
-  test: { environment: "jsdom" },
+  // The central service in server/ has its own tests, run by Node.
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
 });

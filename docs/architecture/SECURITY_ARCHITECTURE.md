@@ -1,6 +1,6 @@
 # Business Manager — Security Architecture
 
-**Status:** Proposed for owner review. No control has been implemented or tested.
+**Status:** Proposed for owner review. Which controls exist, and which are still missing, is in the [Milestones 7 to 12 report](../reports/M7_M12_ENGINEERING_REPORT.md#5-security-review).
 
 ## 1. Threats considered
 

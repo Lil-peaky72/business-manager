@@ -37,6 +37,9 @@ pub struct Session<'c> {
     pub now: String,
     /// This computer's local calendar date.
     pub today: String,
+    /// `active`, `recovering` or `revoked` once connected to a central service.
+    connection_status: Option<String>,
+    writing: bool,
     grants: Vec<(String, Option<String>)>,
 }
 
@@ -69,12 +72,18 @@ impl<'c> Session<'c> {
         let Some((is_owner, currency)) = account else {
             return Err(OpsError::NotAuthenticated);
         };
+        let connection_status: Option<String> = connection
+            .query_row("SELECT status FROM sync_connection WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
         let device: Option<(String, String, String)> = connection
             .query_row(
                 "SELECT d.id, d.branch_id, d.number_prefix FROM device d
                  JOIN branch b ON b.business_id=d.business_id AND b.id=d.branch_id
                  WHERE d.business_id=?1 AND d.status='active' AND b.is_active=1
-                 ORDER BY CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id LIMIT 1",
+                 ORDER BY d.id IS NOT (SELECT device_id FROM sync_connection WHERE id=1),
+                          CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id LIMIT 1",
                 [&actor.business_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
@@ -111,6 +120,8 @@ impl<'c> Session<'c> {
             currency,
             now,
             today,
+            connection_status,
+            writing: false,
             grants,
         })
     }
@@ -131,7 +142,39 @@ impl<'c> Session<'c> {
             })
     }
 
+    /// Whether this computer shares records with others through a central service.
+    pub fn is_connected(&self) -> bool {
+        self.connection_status.is_some()
+    }
+
+    /// Marks the session as changing records, which a computer being restored or
+    /// cut off by the owner may not do.
+    fn for_writing(mut self) -> Result<Self> {
+        match self.connection_status.as_deref() {
+            Some("recovering") => Err(OpsError::conflict(
+                "This computer was restored from a backup. Finish the recovery before recording anything new.",
+            )),
+            Some("revoked") => Err(OpsError::conflict(
+                "This computer was disconnected from the business. Its records can still be read and exported.",
+            )),
+            _ => {
+                self.writing = true;
+                Ok(self)
+            }
+        }
+    }
+
     pub fn require(&self, permission: &str, scope: Scope<'_>) -> Result<()> {
+        // Each branch's stock and cash have one writing computer (ADR-04).
+        if let Scope::Branch(branch) = scope
+            && self.writing
+            && self.is_connected()
+            && branch != self.device_branch_id
+        {
+            return Err(OpsError::conflict(
+                "This computer records only for its own branch. Use the computer of the other branch.",
+            ));
+        }
         if self.allows(permission, scope) {
             Ok(())
         } else {
@@ -155,6 +198,29 @@ impl<'c> Session<'c> {
             all,
             serde_json::to_string(&branches).expect("strings serialise"),
         )
+    }
+
+    /// Like [`Self::branches_with`], but only branches where every permission is held.
+    pub(crate) fn branches_with_all(&self, permissions: &[&str]) -> (bool, String) {
+        let mut common: Option<Vec<String>> = None;
+        for permission in permissions {
+            let (all, branches) = self.branches_with(&[permission]);
+            if all {
+                continue;
+            }
+            let held: Vec<String> = serde_json::from_str(&branches).expect("own list");
+            common = Some(match common {
+                None => held,
+                Some(so_far) => so_far.into_iter().filter(|b| held.contains(b)).collect(),
+            });
+        }
+        match common {
+            None => (true, "[]".to_owned()),
+            Some(list) => (
+                false,
+                serde_json::to_string(&list).expect("strings serialise"),
+            ),
+        }
     }
 
     pub fn permissions(&self) -> Result<MyPermissions> {
@@ -204,6 +270,49 @@ impl<'c> Session<'c> {
         }
     }
 
+    /// Checks that both ends of a period are real dates in order.
+    pub(crate) fn period(&self, from: &str, to: &str) -> Result<()> {
+        self.check_date("dateFrom", from)?;
+        self.check_date("dateTo", to)?;
+        if from > to {
+            return Err(OpsError::invalid(
+                "dateTo",
+                "The end date is before the start date.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Trims an optional date range and checks that it is real and in order.
+    pub(crate) fn optional_period(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let clean = |value: Option<&str>| {
+            value
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(str::to_owned)
+        };
+        let (from, to) = (clean(from), clean(to));
+        if let Some(from) = &from {
+            self.check_date("dateFrom", from)?;
+        }
+        if let Some(to) = &to {
+            self.check_date("dateTo", to)?;
+        }
+        if let (Some(from), Some(to)) = (&from, &to)
+            && from > to
+        {
+            return Err(OpsError::invalid(
+                "dateTo",
+                "The end date is before the start date.",
+            ));
+        }
+        Ok((from, to))
+    }
+
     pub fn day_before(&self, date: &str) -> Result<String> {
         Ok(self
             .connection
@@ -214,6 +323,18 @@ impl<'c> Session<'c> {
         Ok(self
             .connection
             .query_row("SELECT date(?1,'+1 day')", [date], |row| row.get(0))?)
+    }
+
+    /// Records an event of another Rust service, such as sync or backup, in the
+    /// same transaction as its change. No command lets a screen write one.
+    pub fn audit_event(
+        &self,
+        action: &str,
+        entity_type: &str,
+        entity_id: Option<&str>,
+        after: Option<Value>,
+    ) -> Result<()> {
+        self.audit(action, entity_type, entity_id, None, None, None, after)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -344,13 +465,13 @@ pub fn write<T>(
     work: impl FnOnce(&Session<'_>) -> Result<T>,
 ) -> Result<T> {
     let result = db.transaction(|tx| {
-        let session = Session::open(tx, actor)?;
+        let session = Session::open(tx, actor)?.for_writing()?;
         work(&session)
     });
     if let Err(OpsError::Denied { permission, .. }) = &result {
         // Best effort: failing to log must not turn a refusal into anything else.
         let _ = db.transaction(|tx| -> Result<()> {
-            let session = Session::open(tx, actor)?;
+            let session = Session::open(tx, actor)?.for_writing()?;
             session.audit(
                 "access.denied",
                 "permission",
@@ -398,4 +519,23 @@ pub(crate) fn optional_text(
         ));
     }
     Ok(value.to_owned())
+}
+
+/// Guards an edit made from a screen that may be out of date.
+pub(crate) fn check_version(expected: i64, actual: i64) -> Result<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(OpsError::conflict(
+            "This record changed since you opened it. Reload and try again.",
+        ))
+    }
+}
+
+/// A trimmed, lower-case search term, or `None` when there is nothing to search for.
+pub(crate) fn search_term(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
 }

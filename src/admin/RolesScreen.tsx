@@ -3,7 +3,7 @@ import type { ScreenProps } from "../access";
 import { createRole, listPermissions, listRoles, rolePermissions, setRolePermissions, type Permission, type Role } from "../commands";
 import { Field, FormError, Loaded, PageIntro, textOf, useLoad, useSubmit } from "../ui";
 
-const groups = ["Products & categories", "Prices", "Branches & locations", "Stock", "Sales & customers", "Payments & returns", "Administration"] as const;
+const groups = ["Products & categories", "Prices", "Branches & locations", "Stock", "Sales & customers", "Payments & returns", "Suppliers & purchasing", "Cash & expenses", "Reports", "Administration"] as const;
 function groupOf(code: string): (typeof groups)[number] {
   const area = code.split(".")[0] ?? "";
   if (area === "product" || area === "category") return "Products & categories";
@@ -11,6 +11,9 @@ function groupOf(code: string): (typeof groups)[number] {
   if (area === "warehouse" || area === "branch") return "Branches & locations";
   if (area === "stock") return "Stock";
   if (area === "sale" || area === "customer") return "Sales & customers";
+  if (["supplier", "purchase", "goods_receipt", "supplier_invoice", "supplier_payment", "supplier_return", "cost"].includes(area)) return "Suppliers & purchasing";
+  if (area === "cash" || area === "expense") return "Cash & expenses";
+  if (area === "report") return "Reports";
   return area === "payment" || area === "return" || area === "refund" ? "Payments & returns" : "Administration";
 }
 

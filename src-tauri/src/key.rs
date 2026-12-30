@@ -9,10 +9,28 @@ use zeroize::Zeroizing;
 
 pub const KEY_LENGTH: usize = 32;
 
-/// Wraps and unwraps bytes with a secret held by the operating system.
-pub trait KeyProtector: Send + Sync {
-    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String>;
-    fn unprotect(&self, protected: &[u8]) -> Result<Zeroizing<Vec<u8>>, String>;
+pub use business_manager_recovery::KeyProtector;
+
+/// This computer's own signing key, for the central service and the licence.
+///
+/// It names this installation, so it is never part of a backup. If Windows can
+/// no longer open it, a new one would not be recognised; the caller must say so
+/// instead of replacing it.
+pub fn device_key(path: &Path, protector: &dyn KeyProtector) -> Result<[u8; KEY_LENGTH], String> {
+    let stored = match fs::read(path) {
+        Ok(protected) => protector.unprotect(&protected)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut key = Zeroizing::new(vec![0u8; KEY_LENGTH]);
+            getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+            write_durably(path, &protector.protect(&key)?).map_err(|e| e.to_string())?;
+            key
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    stored
+        .as_slice()
+        .try_into()
+        .map_err(|_| "the device key has the wrong length".to_owned())
 }
 
 /// Reads the existing key, or creates one if there is no database yet.

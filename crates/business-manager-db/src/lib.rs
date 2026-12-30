@@ -3,12 +3,17 @@
 //! The host is responsible for obtaining the key from the Windows-protected key
 //! provider. This crate never persists or logs the plaintext database key.
 
+pub mod outbox;
+
+use outbox::Change;
 use rusqlite::backup::Backup;
 use rusqlite::config::DbConfig;
+use rusqlite::hooks::Action;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -44,6 +49,31 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         6,
         "business_details",
         include_str!("../migrations/0006_business_details.sql"),
+    ),
+    (
+        7,
+        "milestone_7_purchasing",
+        include_str!("../migrations/0007_purchasing.sql"),
+    ),
+    (
+        8,
+        "milestone_8_money",
+        include_str!("../migrations/0008_money.sql"),
+    ),
+    (
+        9,
+        "milestone_10_sync",
+        include_str!("../migrations/0009_sync.sql"),
+    ),
+    (
+        10,
+        "milestone_11_licensing",
+        include_str!("../migrations/0010_licensing.sql"),
+    ),
+    (
+        11,
+        "milestone_12_recovery",
+        include_str!("../migrations/0011_recovery.sql"),
     ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -95,6 +125,8 @@ impl IntegrityReport {
 /// connection or arbitrary SQL execution to the React webview.
 pub struct Database {
     connection: Connection,
+    /// Rows touched by the transaction in progress.
+    changes: Arc<Mutex<Vec<Change>>>,
 }
 
 impl Database {
@@ -116,20 +148,49 @@ impl Database {
             Err(_) => {}
         }
         let connection = Connection::open(path)?;
-        Self::initialize(connection, key, true)
+        Self::initialize(connection, key, true, LATEST_VERSION)
+    }
+
+    /// Like [`Self::open`], but if this version must change the schema of an
+    /// existing database, first writes a verified copy of it, unchanged and
+    /// under the same key, into `copies`. Without that copy nothing is changed.
+    pub fn open_keeping_copy(
+        path: impl AsRef<Path>,
+        key: &[u8],
+        copies: impl AsRef<Path>,
+    ) -> Result<Self, DatabaseError> {
+        validate_key(key)?;
+        let path = path.as_ref();
+        if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            // Target 0 opens the database as it is.
+            let current = Self::initialize(Connection::open(path)?, key, true, 0)?;
+            let version = current.schema_version()?;
+            if version > 0 && version < LATEST_VERSION {
+                std::fs::create_dir_all(&copies)?;
+                let stamp: String = current.connection.query_row(
+                    "SELECT strftime('%Y%m%d-%H%M%S','now')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let name = format!("before-upgrade-v{version}-{stamp}.db");
+                current.backup_to(copies.as_ref().join(name), key)?;
+            }
+        }
+        Self::open(path, key)
     }
 
     /// Opens an encrypted in-memory database for tests and isolated operations.
     pub fn open_in_memory(key: &[u8]) -> Result<Self, DatabaseError> {
         validate_key(key)?;
         let connection = Connection::open_in_memory()?;
-        Self::initialize(connection, key, false)
+        Self::initialize(connection, key, false, LATEST_VERSION)
     }
 
     fn initialize(
-        connection: Connection,
+        mut connection: Connection,
         key: &[u8],
         use_wal: bool,
+        target: i64,
     ) -> Result<Self, DatabaseError> {
         // Enable SQLCipher memory sanitization before the key touches SQLite allocations.
         connection.execute_batch("PRAGMA cipher_memory_security = ON;")?;
@@ -170,8 +231,24 @@ impl Database {
             }
         }
 
-        let mut database = Self { connection };
-        database.apply_migrations()?;
+        let changes: Arc<Mutex<Vec<Change>>> = Arc::default();
+        let log = changes.clone();
+        connection.update_hook(Some(
+            move |action: Action, _: &str, table: &str, rowid: i64| {
+                log.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Change {
+                        table: table.to_owned(),
+                        rowid,
+                        deleted: action == Action::SQLITE_DELETE,
+                    });
+            },
+        ))?;
+        let mut database = Self {
+            connection,
+            changes,
+        };
+        database.migrate_to(target)?;
         let report = database.integrity_check()?;
         if !report.is_clean() {
             return Err(DatabaseError::IntegrityCheckFailed {
@@ -200,9 +277,49 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(E::from)?;
+        let changes = || self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        changes().clear();
         let result = operation(&transaction)?;
+        let touched = std::mem::take(&mut *changes());
+        outbox::capture(&transaction, &touched).map_err(E::from)?;
         transaction.commit().map_err(E::from)?;
         Ok(result)
+    }
+
+    /// Writes records that another trusted copy already accepted: events from
+    /// the central service, or this computer's own after a restore.
+    ///
+    /// Triggers guard how people change records, so they are off here; keys,
+    /// uniqueness and checks still apply. Nothing is queued for sending. The
+    /// caller must have verified where the records came from, and must rebuild
+    /// and check derived totals before the business continues.
+    pub fn replicate<T, E>(
+        &mut self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        const TRIGGERS: DbConfig = DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+        self.connection
+            .set_db_config(TRIGGERS, false)
+            .map_err(E::from)?;
+        let result = (|| {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(E::from)?;
+            transaction
+                .execute_batch("PRAGMA defer_foreign_keys = ON;")
+                .map_err(E::from)?;
+            let result = operation(&transaction)?;
+            transaction.commit().map_err(E::from)?;
+            Ok(result)
+        })();
+        self.connection
+            .set_db_config(TRIGGERS, true)
+            .map_err(E::from)?;
+        result
     }
 
     /// Provides read-only access to the connection for Rust domain services.
@@ -216,7 +333,7 @@ impl Database {
     }
 
     /// Applies known migrations once and refuses changed or newer schemas.
-    fn apply_migrations(&mut self) -> Result<(), DatabaseError> {
+    fn migrate_to(&mut self, target: i64) -> Result<(), DatabaseError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -240,6 +357,9 @@ impl Database {
 
         // All pending migrations commit together or not at all.
         for &(version, name, sql) in MIGRATIONS {
+            if version > target {
+                break;
+            }
             if recorded_checksum(&transaction, version)?.is_some() {
                 continue; // verified by ensure_supported_schema above
             }
@@ -358,7 +478,8 @@ impl Database {
             )?;
 
             let backup = Backup::new(&self.connection, &mut target)?;
-            backup.run_to_completion(128, Duration::from_millis(50), None)?;
+            // The caller already holds the only connection, so pausing helps nobody.
+            backup.run_to_completion(1024, Duration::ZERO, None)?;
             drop(backup);
 
             let cipher_version: String =
@@ -616,9 +737,9 @@ mod tests {
     #[test]
     fn opens_encrypted_database_and_applies_migration_once() {
         let mut database = Database::open_in_memory(&KEY).unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
-        database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
+        assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
+        database.migrate_to(LATEST_VERSION).unwrap();
+        assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
 
         let report = database.integrity_check().unwrap();
         assert!(report.is_clean(), "{report:?}");
@@ -976,7 +1097,7 @@ mod tests {
                         checksum TEXT NOT NULL,
                         applied_at TEXT NOT NULL
                      ) STRICT;
-                     INSERT INTO schema_migrations VALUES (7, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
+                     INSERT INTO schema_migrations VALUES (9999, 'future', '0000000000000000000000000000000000000000000000000000000000000000', '2026-12-28T00:00:00Z');",
                 )
                 .unwrap();
         }
@@ -987,7 +1108,7 @@ mod tests {
         };
         assert!(matches!(
             error,
-            DatabaseError::NewerSchemaVersion { version: 7 }
+            DatabaseError::NewerSchemaVersion { version: 9999 }
         ));
 
         let connection = Connection::open(&path).unwrap();
@@ -1330,91 +1451,55 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    /// Returns a database to the Milestone 5 schema so upgrades can be tested.
-    const UNDO_MIGRATION_5: &str = "
-        ALTER TABLE business DROP COLUMN email;
-        ALTER TABLE business DROP COLUMN phone;
-        ALTER TABLE business DROP COLUMN address;
-        ALTER TABLE business DROP COLUMN tax_number;
-        DELETE FROM schema_migrations WHERE version = 6;
-        DROP VIEW customer_credit_balance;
-        DROP VIEW sale_balance;
-        DROP TABLE allocation;
-        DROP TABLE customer_credit;
-        DROP TABLE payment_reversal;
-        DROP TABLE payment;
-        DROP TABLE sale_return_line;
-        DROP TABLE sale_return;
-        DROP TABLE sale_line;
-        DROP TABLE sale;
-        DROP TABLE customer;
-        DELETE FROM schema_migrations WHERE version = 5;
-        DELETE FROM default_role_permission WHERE permission_code LIKE 'customer.%'
-            OR permission_code LIKE 'sale.%' OR permission_code LIKE 'payment.%'
-            OR permission_code IN ('return.create', 'refund.issue');
-        DELETE FROM permission_catalog WHERE code LIKE 'customer.%' OR code LIKE 'sale.%'
-            OR code LIKE 'payment.%' OR code IN ('return.create', 'refund.issue');";
+    /// What an installation that never went past `version` has on disk.
+    fn database_at(version: i64) -> Database {
+        let connection = Connection::open_in_memory().unwrap();
+        let database = Database::initialize(connection, &KEY, false, version).unwrap();
+        assert_eq!(database.schema_version().unwrap(), version);
+        database
+    }
 
-    /// Then to the Milestone 4 schema.
-    const UNDO_MIGRATION_4: &str = "
-        DROP TABLE stock_balance;
-        DROP TABLE stock_movement;
-        DROP TABLE stock_transfer_receipt_line;
-        DROP TABLE stock_transfer_receipt;
-        DROP TABLE stock_transfer_line;
-        DROP TABLE stock_transfer;
-        DROP TABLE stock_document_line;
-        DROP TABLE stock_document;
-        DROP TABLE location;
-        DROP TABLE price;
-        DROP TABLE product_unit;
-        DROP TABLE product;
-        DROP TABLE category;
-        DROP TABLE unit;
-        DROP TABLE default_role_permission;
-        DROP INDEX idx_audit_time;
-        DELETE FROM schema_migrations WHERE version = 4;
-        DELETE FROM permission_catalog WHERE code LIKE 'product.%' OR code LIKE 'price.%'
-            OR code LIKE 'stock.%' OR code LIKE 'warehouse.%'
-            OR code IN ('branch.create', 'category.manage');";
+    #[test]
+    fn an_upgrade_first_keeps_a_copy_of_the_old_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, copies) = (dir.path().join("business.db"), dir.path().join("copies"));
+        drop(Database::initialize(Connection::open(&path).unwrap(), &KEY, true, 6).unwrap());
+        let now = Database::open_keeping_copy(&path, &KEY, &copies).unwrap();
+        assert_eq!(now.schema_version().unwrap(), LATEST_VERSION);
+        drop(now);
+        let copy = std::fs::read_dir(&copies)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let old = Database::initialize(Connection::open(&copy).unwrap(), &KEY, false, 0).unwrap();
+        assert_eq!(old.schema_version().unwrap(), 6);
+        drop(old);
+        // Only an upgrade makes one; a new or current database does not.
+        drop(Database::open_keeping_copy(&path, &KEY, &copies).unwrap());
+        drop(Database::open_keeping_copy(dir.path().join("new.db"), &KEY, &copies).unwrap());
+        assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 1);
+
+        // Without room for the copy, nothing is changed.
+        let blocked = dir.path().join("blocked.db");
+        drop(Database::initialize(Connection::open(&blocked).unwrap(), &KEY, true, 6).unwrap());
+        std::fs::write(dir.path().join("file"), b"x").unwrap();
+        assert!(Database::open_keeping_copy(&blocked, &KEY, dir.path().join("file")).is_err());
+        let same =
+            Database::initialize(Connection::open(&blocked).unwrap(), &KEY, true, 0).unwrap();
+        assert_eq!(same.schema_version().unwrap(), 6);
+    }
 
     #[test]
     fn upgrades_a_foundation_only_database_and_keeps_its_data() {
-        let mut database = Database::open_in_memory(&KEY).unwrap();
-        // Rebuild what a Milestone 3 installation has on disk.
+        let mut database = database_at(1);
         database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(&format!(
-                    "{UNDO_MIGRATION_5}
-                     {UNDO_MIGRATION_4}
-                     DROP TRIGGER system_role_permissions_no_delete;
-                     DROP TRIGGER system_role_permissions_no_update;
-                     DROP TRIGGER system_role_permissions_no_insert;
-                     DROP TRIGGER system_role_no_delete;
-                     DROP TRIGGER system_role_no_update;
-                     DROP TRIGGER role_permission_known_code_update;
-                     DROP TRIGGER role_permission_known_code_insert;
-                     DROP TRIGGER employee_no_delete;
-                     DROP INDEX idx_employee_status_name;
-                     DROP INDEX idx_employee_linked_user;
-                     DROP TABLE employee;
-                     DROP TABLE permission_catalog;
-                     DELETE FROM schema_migrations WHERE version = 3;
-                     DROP TRIGGER app_user_auth_row;
-                     DROP TRIGGER app_user_revokes_sessions;
-                     DROP TABLE user_auth;
-                     DROP TRIGGER owner_bootstrap_no_update;
-                     DROP TRIGGER owner_bootstrap_no_delete;
-                     DROP TABLE owner_bootstrap;
-                     DROP INDEX idx_app_user_login_nocase;
-                     DELETE FROM schema_migrations WHERE version = 2;
-                     INSERT INTO app_meta VALUES ('kept', 'yes', 'x');"
-                ))
-            })
+            .connection
+            .execute_batch("INSERT INTO app_meta VALUES ('kept', 'yes', 'x');")
             .unwrap();
-        assert_eq!(database.schema_version().unwrap(), 1);
-        database.apply_migrations().unwrap();
-        assert_eq!(database.schema_version().unwrap(), 6);
+        database.migrate_to(LATEST_VERSION).unwrap();
+        assert_eq!(database.schema_version().unwrap(), LATEST_VERSION);
         let kept: String = database
             .read(|c| {
                 c.query_row("SELECT value FROM app_meta WHERE key='kept'", [], |r| {
@@ -1428,12 +1513,8 @@ mod tests {
 
     #[test]
     fn upgrades_a_milestone_4_business_with_its_history_and_staff_roles() {
-        let mut database = Database::open_in_memory(&KEY).unwrap();
-        database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(UNDO_MIGRATION_5)?;
-                tx.execute_batch(UNDO_MIGRATION_4)?;
-                tx.execute_batch(
+        let mut database = database_at(3);
+        database.connection.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
                        VALUES ('u', 'b', 'owner', 'Owner', 'x', 'x', 'x');
@@ -1445,12 +1526,8 @@ mod tests {
                        ('o', 'b', 'Owner', 1, 'x'), ('s', 'b', 'Seller', 0, 'x'), ('c', 'b', 'Our own role', 0, 'x');
                      INSERT INTO role_permission VALUES ('b', 's', 'employee.view');
                      INSERT INTO audit_log (id, business_id, branch_id, device_id, actor_user_id, action, entity_type, occurred_at, hash)
-                       VALUES ('a', 'b', 'br', 'd', 'u', 'role.created', 'role', 'x', zeroblob(32));",
-                )
-            })
-            .unwrap();
-        assert_eq!(database.schema_version().unwrap(), 3);
-        database.apply_migrations().unwrap();
+                       VALUES ('a', 'b', 'br', 'd', 'u', 'role.created', 'role', 'x', zeroblob(32));").unwrap();
+        database.migrate_to(LATEST_VERSION).unwrap();
         let permissions = |role: &str| -> Vec<String> {
             database
                 .read(|c| {
@@ -1490,19 +1567,12 @@ mod tests {
 
     #[test]
     fn upgrades_milestone_5_without_restoring_permissions_the_owner_removed() {
-        let mut database = Database::open_in_memory(&KEY).unwrap();
-        database
-            .transaction::<_, rusqlite::Error>(|tx| {
-                tx.execute_batch(UNDO_MIGRATION_5)?;
-                tx.execute_batch(
+        let mut database = database_at(4);
+        database.connection.execute_batch(
                     "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
                      INSERT INTO role (id, business_id, name, is_system, created_at) VALUES ('c', 'b', 'Cashier', 0, 'x');
-                     INSERT INTO role_permission VALUES ('b', 'c', 'product.view');",
-                )
-            })
-            .unwrap();
-        assert_eq!(database.schema_version().unwrap(), 4);
-        database.apply_migrations().unwrap();
+                     INSERT INTO role_permission VALUES ('b', 'c', 'product.view');").unwrap();
+        database.migrate_to(LATEST_VERSION).unwrap();
         let codes: Vec<String> = database
             .read(|c| {
                 c.prepare("SELECT permission_code FROM role_permission ORDER BY 1")?
@@ -1514,7 +1584,10 @@ mod tests {
         assert_eq!(
             codes,
             [
+                "cash.close",
+                "cash.open",
                 "customer.view",
+                "expense.create",
                 "payment.receive",
                 "product.view",
                 "sale.post",
@@ -1522,5 +1595,92 @@ mod tests {
             ]
         );
         assert!(database.integrity_check().unwrap().is_clean());
+    }
+
+    #[test]
+    fn upgrading_puts_earlier_payments_into_the_cash_ledger() {
+        let mut database = database_at(7);
+        database.connection.execute_batch(
+                    "INSERT INTO business (id, name, created_at, updated_at) VALUES ('b', 'Biz', 'x', 'x');
+                     INSERT INTO app_user (id, business_id, login, display_name, password_hash, created_at, updated_at)
+                       VALUES ('u', 'b', 'owner', 'Owner', 'x', 'x', 'x');
+                     INSERT INTO branch (id, business_id, code, name, created_at, updated_at)
+                       VALUES ('br', 'b', 'MAIN', 'Main', 'x', 'x'), ('b2', 'b', 'TWO', 'Two', 'x', 'x');
+                     INSERT INTO device (id, business_id, branch_id, kind, number_prefix, created_at, updated_at)
+                       VALUES ('d', 'b', 'br', 'hub', 'MAIN', 'x', 'x');
+                     INSERT INTO payment (id, business_id, branch_id, device_id, direction, doc_number, method, currency, amount_minor, created_by, created_at, business_date)
+                       VALUES ('p1', 'b', 'br', 'd', 'in', 'P1', 'mobile_money', 'TZS', 900, 'u', '1', '2026-01-01'),
+                              ('p2', 'b', 'br', 'd', 'out', 'P2', 'cash', 'TZS', 300, 'u', '2', '2026-01-02'),
+                              ('p3', 'b', 'b2', 'd', 'in', 'P3', 'cash', 'TZS', 500, 'u', '3', '2026-01-03');
+                     INSERT INTO payment_reversal VALUES ('r', 'b', 'p3', 'Mistake', 'u', '4', '2026-01-04');").unwrap();
+        database.migrate_to(LATEST_VERSION).unwrap();
+        let held: Vec<(String, String, i64)> = database
+            .read(|c| {
+                c.prepare("SELECT branch_id, kind, balance_minor FROM money_account_balance ORDER BY 1, 2")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect()
+            })
+            .unwrap();
+        let expected = [
+            ("b2", "bank", 0),
+            ("b2", "cash", 0),
+            ("b2", "mobile_money", 0),
+            ("br", "bank", 0),
+            // Cash was refunded that nobody had recorded as received.
+            ("br", "cash", -300),
+            ("br", "mobile_money", 900),
+        ]
+        .map(|(b, k, v)| (b.to_owned(), k.to_owned(), v));
+        assert_eq!(held, expected);
+        let entries: i64 = database
+            .read(|c| c.query_row("SELECT count(*) FROM cash_entry", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(entries, 4);
+        // New branches get their accounts too.
+        database
+            .transaction::<_, rusqlite::Error>(|tx| {
+                tx.execute_batch("INSERT INTO branch (id, business_id, code, name, created_at, updated_at) VALUES ('b3', 'b', 'NEW', 'New', 'x', 'x');")?;
+                assert_eq!(tx.query_row("SELECT count(*) FROM money_account WHERE branch_id='b3'", [], |r| r.get::<_, i64>(0))?, 3);
+                assert!(tx.execute("UPDATE cash_entry SET amount_minor=1", []).is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert!(database.integrity_check().unwrap().is_clean());
+    }
+
+    #[test]
+    fn every_table_is_shared_branch_owned_or_local() {
+        let database = Database::open_in_memory(&KEY).unwrap();
+        let mut tables: Vec<String> = database
+            .read(|c| {
+                c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY 1")?
+                    .query_map([], |r| r.get(0))?
+                    .collect()
+            })
+            .unwrap();
+        let mut known: Vec<&str> = [
+            &outbox::SHARED_TABLES[..],
+            &outbox::BRANCH_TABLES[..],
+            &outbox::LOCAL_TABLES[..],
+        ]
+        .concat();
+        known.sort_unstable();
+        tables.sort_unstable();
+        assert_eq!(tables, known, "decide whether a new table is synced");
+    }
+
+    #[test]
+    fn replication_turns_triggers_off_only_for_itself() {
+        let mut database = Database::open_in_memory(&KEY).unwrap();
+        let failed: Result<(), rusqlite::Error> = database.replicate(|tx| {
+            tx.execute("INSERT INTO unit VALUES ('u','nobody','A','a','x','x')", [])?;
+            Ok(())
+        });
+        assert!(failed.is_err(), "keys are still checked at the end");
+        let enabled = database
+            .connection
+            .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
+            .unwrap();
+        assert!(enabled);
     }
 }

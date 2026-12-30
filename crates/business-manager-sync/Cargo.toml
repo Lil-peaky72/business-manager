@@ -1,0 +1,32 @@
+[package]
+name = "business-manager-sync"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Connects a computer to the central service: signed events, retries, conflicts and recovery"
+
+[dependencies]
+bm-core = { path = "../../src-tauri/crates/bm-core" }
+business-manager-db = { path = "../business-manager-db" }
+business-manager-identity = { path = "../business-manager-identity" }
+business-manager-operations = { path = "../business-manager-operations" }
+ed25519-dalek = { version = "2", features = ["zeroize"] }
+getrandom = "0.4"
+hex = "0.4"
+rusqlite = { version = "0.44", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+business-manager-recovery = { path = "../business-manager-recovery" }
+zeroize = "1"
+tempfile = "3"
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

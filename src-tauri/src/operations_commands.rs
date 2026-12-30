@@ -18,10 +18,23 @@ use business_manager_operations::customers::{
 };
 use business_manager_operations::insight::{self, Alert, Dashboard, Health, Hit, SalesReport};
 use business_manager_operations::locations::{self, Branch, Location, LocationInput};
+use business_manager_operations::money::{
+    self, Account, AccountInput, CashEntry, CashPosition, Count, CountInput, ExpenseCategory,
+    MoneyFilter, MoneyRecord, RecordInput, Shift,
+};
+use business_manager_operations::payables::{
+    self, CreditInput, Invoice, InvoiceInput, InvoiceShare, SupplierCredit, SupplierPayment,
+    SupplierPaymentInput, SupplierRefundInput, SupplierReturn, SupplierReturnInput,
+};
 use business_manager_operations::payments::{
     self, ApplyCreditInput, Payment, PaymentInput, RefundCreditInput,
 };
 use business_manager_operations::pricing::{self, AppliedPrice, Price, PriceInput};
+use business_manager_operations::purchasing::{
+    self, Order, OrderInput, Page, PurchaseFilter, Receipt, ReceiptInput as GoodsReceiptInput,
+    RecordRef,
+};
+use business_manager_operations::reports::{self, Report, ReportFile, ReportKind, ReportRequest};
 use business_manager_operations::returns::{self, ReturnInput, ReturnPreview, SaleReturn};
 use business_manager_operations::sales::{
     self, DraftRef, PostSaleInput, Quote, Sale, SaleFilter, SaleInput, SalePage,
@@ -30,6 +43,9 @@ use business_manager_operations::settings::{self, BusinessDetails, BusinessDetai
 use business_manager_operations::stock::{
     self, BalanceFilter, BalancePage, Document, DocumentFilter, DocumentInput, MovementFilter,
     MovementPage, Position,
+};
+use business_manager_operations::suppliers::{
+    self, ContactInput, Supplier, SupplierFilter, SupplierInput, SupplierPage, SupplierStatement,
 };
 use business_manager_operations::transfers::{self, ReceiptInput, Transfer, TransferInput};
 use business_manager_operations::OpsError;
@@ -210,6 +226,104 @@ commands! {
         returns::post_return(db, actor, &request_id, &input);
     get_return(id: String) -> SaleReturn => |db, actor|
         returns::get_return(db, actor, &id);
+    list_suppliers(filter: SupplierFilter) -> SupplierPage => |db, actor|
+        suppliers::list_suppliers(db, actor, &filter);
+    get_supplier(id: String) -> Supplier => |db, actor|
+        suppliers::get_supplier(db, actor, &id);
+    create_supplier(input: SupplierInput) -> Supplier => |db, actor|
+        suppliers::create_supplier(db, actor, &input);
+    update_supplier(id: String, version: i64, input: SupplierInput) -> Supplier => |db, actor|
+        suppliers::update_supplier(db, actor, &id, version, &input);
+    set_supplier_active(id: String, version: i64, active: bool) -> Supplier => |db, actor|
+        suppliers::set_supplier_active(db, actor, &id, version, active);
+    save_supplier_contact(supplier_id: String, contact: Option<RecordRef>, input: ContactInput) -> Supplier => |db, actor|
+        suppliers::save_supplier_contact(db, actor, &supplier_id, contact.as_ref().map(|c| (c.id.as_str(), c.version)), &input);
+    supplier_statement(id: String, date_from: Option<String>, date_to: Option<String>) -> SupplierStatement => |db, actor|
+        suppliers::supplier_statement(db, actor, &id, date_from.as_deref(), date_to.as_deref());
+    list_purchase_orders(filter: PurchaseFilter) -> Page<Order> => |db, actor|
+        purchasing::list_orders(db, actor, &filter);
+    get_purchase_order(id: String) -> Order => |db, actor|
+        purchasing::get_order(db, actor, &id);
+    save_purchase_order(request_id: String, draft: Option<RecordRef>, input: OrderInput) -> Order => |db, actor|
+        purchasing::save_order(db, actor, &request_id, draft.as_ref(), &input);
+    approve_purchase_order(order: RecordRef) -> Order => |db, actor|
+        purchasing::approve_order(db, actor, &order);
+    end_purchase_order(order: RecordRef, reason: String) -> Order => |db, actor|
+        purchasing::end_order(db, actor, &order, &reason);
+    list_goods_receipts(filter: PurchaseFilter) -> Page<Receipt> => |db, actor|
+        purchasing::list_receipts(db, actor, &filter);
+    get_goods_receipt(id: String) -> Receipt => |db, actor|
+        purchasing::get_receipt(db, actor, &id);
+    receive_goods(request_id: String, input: GoodsReceiptInput) -> Receipt => |db, actor|
+        purchasing::receive_goods(db, actor, &request_id, &input);
+    reverse_goods_receipt(id: String, reason: String) -> Receipt => |db, actor|
+        purchasing::reverse_receipt(db, actor, &id, &reason);
+    list_supplier_invoices(filter: PurchaseFilter) -> Page<Invoice> => |db, actor|
+        payables::list_invoices(db, actor, &filter);
+    get_supplier_invoice(id: String) -> Invoice => |db, actor|
+        payables::get_invoice(db, actor, &id);
+    record_supplier_invoice(request_id: String, input: InvoiceInput) -> Invoice => |db, actor|
+        payables::record_invoice(db, actor, &request_id, &input);
+    reverse_supplier_invoice(id: String, reason: String) -> Invoice => |db, actor|
+        payables::reverse_invoice(db, actor, &id, &reason);
+    list_supplier_payments(filter: PurchaseFilter) -> Page<SupplierPayment> => |db, actor|
+        payables::list_supplier_payments(db, actor, &filter);
+    get_supplier_payment(id: String) -> SupplierPayment => |db, actor|
+        payables::get_supplier_payment(db, actor, &id);
+    pay_supplier(request_id: String, input: SupplierPaymentInput) -> SupplierPayment => |db, actor|
+        payables::pay_supplier(db, actor, &request_id, &input);
+    reverse_supplier_payment(id: String, reason: String) -> SupplierPayment => |db, actor|
+        payables::reverse_supplier_payment(db, actor, &id, &reason);
+    list_supplier_credits(filter: PurchaseFilter) -> Page<SupplierCredit> => |db, actor|
+        payables::list_supplier_credits(db, actor, &filter);
+    record_supplier_credit(request_id: String, input: CreditInput) -> SupplierCredit => |db, actor|
+        payables::record_supplier_credit(db, actor, &request_id, &input);
+    apply_supplier_credit(request_id: String, input: InvoiceShare) -> Invoice => |db, actor|
+        payables::apply_supplier_credit(db, actor, &request_id, &input);
+    receive_supplier_refund(request_id: String, input: SupplierRefundInput) -> SupplierPayment => |db, actor|
+        payables::receive_supplier_refund(db, actor, &request_id, &input);
+    list_supplier_returns(filter: PurchaseFilter) -> Page<SupplierReturn> => |db, actor|
+        payables::list_supplier_returns(db, actor, &filter);
+    get_supplier_return(id: String) -> SupplierReturn => |db, actor|
+        payables::get_supplier_return(db, actor, &id);
+    return_to_supplier(request_id: String, input: SupplierReturnInput) -> SupplierReturn => |db, actor|
+        payables::return_to_supplier(db, actor, &request_id, &input);
+    list_money_accounts() -> Vec<Account> => |db, actor|
+        money::list_accounts(db, actor);
+    save_money_account(account: Option<RecordRef>, input: AccountInput) -> Account => |db, actor|
+        money::save_account(db, actor, account.as_ref().map(|a| (a.id.as_str(), a.version)), &input);
+    set_money_account_active(id: String, version: i64, active: bool) -> Account => |db, actor|
+        money::set_account_active(db, actor, &id, version, active);
+    list_expense_categories() -> Vec<ExpenseCategory> => |db, actor|
+        money::list_expense_categories(db, actor);
+    save_expense_category(category: Option<RecordRef>, name: String, active: bool) -> Vec<ExpenseCategory> => |db, actor|
+        money::save_expense_category(db, actor, category.as_ref().map(|c| (c.id.as_str(), c.version)), &name, active);
+    list_money_records(filter: MoneyFilter) -> Page<MoneyRecord> => |db, actor|
+        money::list_records(db, actor, &filter);
+    record_money(request_id: String, input: RecordInput) -> MoneyRecord => |db, actor|
+        money::create_record(db, actor, &request_id, &input);
+    decide_expense(id: String, approve: bool, note: Option<String>) -> MoneyRecord => |db, actor|
+        money::decide_expense(db, actor, &id, approve, note.as_deref());
+    reverse_money_record(id: String, reason: String) -> MoneyRecord => |db, actor|
+        money::reverse_record(db, actor, &id, &reason);
+    open_cash_shift(request_id: String, account_id: String, counted: String) -> Shift => |db, actor|
+        money::open_shift(db, actor, &request_id, &account_id, &counted);
+    submit_money_count(request_id: String, input: CountInput) -> Count => |db, actor|
+        money::submit_count(db, actor, &request_id, &input);
+    decide_money_count(id: String, accept: bool, note: Option<String>) -> Count => |db, actor|
+        money::decide_count(db, actor, &id, accept, note.as_deref());
+    list_money_counts(filter: MoneyFilter) -> Vec<Count> => |db, actor|
+        money::list_counts(db, actor, &filter);
+    list_money_movements(filter: MoneyFilter) -> Page<CashEntry> => |db, actor|
+        money::list_entries(db, actor, &filter);
+    cash_position(date_from: String, date_to: String) -> CashPosition => |db, actor|
+        money::cash_position(db, actor, &date_from, &date_to);
+    available_reports() -> Vec<ReportKind> => |db, actor|
+        reports::available_reports(db, actor);
+    run_report(request: ReportRequest) -> Report => |db, actor|
+        reports::run_report(db, actor, &request);
+    export_report(request: ReportRequest) -> ReportFile => |db, actor|
+        reports::export_report(db, actor, &request);
     search_audit(filter: AuditFilter) -> AuditPage => |db, actor|
         audit::search(db, actor, &filter);
     audit_actors() -> Vec<AuditActor> => |db, actor|

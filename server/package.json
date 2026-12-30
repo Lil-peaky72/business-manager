@@ -1,0 +1,15 @@
+{
+  "name": "business-manager-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "admin": "node src/admin.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 test/*.test.ts"
+  },
+  "dependencies": { "pg": "^8.23.1" },
+  "devDependencies": { "@types/node": "^22.0.0", "@types/pg": "^8.0.0", "typescript": "~5.9.0" }
+}

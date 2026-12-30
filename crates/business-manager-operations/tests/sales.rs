@@ -22,18 +22,6 @@ use business_manager_operations::stock::{self, DocumentType, MovementFilter};
 use business_manager_operations::{OpsError, context};
 use common::*;
 
-macro_rules! refused {
-    ($result:expr, $pattern:pat) => {{
-        let result = $result;
-        assert!(
-            matches!(result, Err($pattern)),
-            "expected {}, got {:?}",
-            stringify!($pattern),
-            result.err()
-        );
-    }};
-}
-
 /// A product at 1,000 a piece and 20,000 a carton of 24 (18,000 from 10 cartons),
 /// with 480 pieces in the store.
 struct Shop {
@@ -105,6 +93,7 @@ fn cash() -> Tender {
     Tender {
         method: Method::Cash,
         reference: None,
+        account_id: None,
         allow_repeated_reference: false,
     }
 }
@@ -513,6 +502,7 @@ fn a_payment_is_never_posted_twice() {
     input.tender = Tender {
         method: Method::MobileMoney,
         reference: Some("QX12".into()),
+        account_id: None,
         allow_repeated_reference: false,
     };
     let first = payments::record_payment(&mut s.w.db, &owner, "pay-000001", &input).unwrap();

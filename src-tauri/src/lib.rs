@@ -4,6 +4,8 @@ pub mod database;
 pub mod identity;
 pub mod key;
 pub mod operations_commands;
+pub mod system_commands;
+pub mod worker;
 
 use std::sync::{Arc, Mutex};
 
@@ -142,6 +144,79 @@ pub fn configure<R: Runtime>(
             operations_commands::preview_return,
             operations_commands::post_return,
             operations_commands::get_return,
+            operations_commands::list_suppliers,
+            operations_commands::get_supplier,
+            operations_commands::create_supplier,
+            operations_commands::update_supplier,
+            operations_commands::set_supplier_active,
+            operations_commands::save_supplier_contact,
+            operations_commands::supplier_statement,
+            operations_commands::list_purchase_orders,
+            operations_commands::get_purchase_order,
+            operations_commands::save_purchase_order,
+            operations_commands::approve_purchase_order,
+            operations_commands::end_purchase_order,
+            operations_commands::list_goods_receipts,
+            operations_commands::get_goods_receipt,
+            operations_commands::receive_goods,
+            operations_commands::reverse_goods_receipt,
+            operations_commands::list_supplier_invoices,
+            operations_commands::get_supplier_invoice,
+            operations_commands::record_supplier_invoice,
+            operations_commands::reverse_supplier_invoice,
+            operations_commands::list_supplier_payments,
+            operations_commands::get_supplier_payment,
+            operations_commands::pay_supplier,
+            operations_commands::reverse_supplier_payment,
+            operations_commands::list_supplier_credits,
+            operations_commands::record_supplier_credit,
+            operations_commands::apply_supplier_credit,
+            operations_commands::receive_supplier_refund,
+            operations_commands::list_supplier_returns,
+            operations_commands::get_supplier_return,
+            operations_commands::return_to_supplier,
+            operations_commands::list_money_accounts,
+            operations_commands::save_money_account,
+            operations_commands::set_money_account_active,
+            operations_commands::list_expense_categories,
+            operations_commands::save_expense_category,
+            operations_commands::list_money_records,
+            operations_commands::record_money,
+            operations_commands::decide_expense,
+            operations_commands::reverse_money_record,
+            operations_commands::open_cash_shift,
+            operations_commands::submit_money_count,
+            operations_commands::decide_money_count,
+            operations_commands::list_money_counts,
+            operations_commands::list_money_movements,
+            operations_commands::cash_position,
+            operations_commands::available_reports,
+            operations_commands::run_report,
+            operations_commands::export_report,
+            system_commands::sync_status,
+            system_commands::connect_service,
+            system_commands::join_service,
+            system_commands::sync_now,
+            system_commands::invite_computer,
+            system_commands::list_computers,
+            system_commands::disconnect_computer,
+            system_commands::list_sync_conflicts,
+            system_commands::resolve_sync_conflict,
+            system_commands::catch_up_after_restore,
+            system_commands::finish_restore,
+            system_commands::licence_status,
+            system_commands::licence_request,
+            system_commands::import_licence,
+            system_commands::backup_status,
+            system_commands::new_recovery_code,
+            system_commands::confirm_recovery_code,
+            system_commands::set_backup_settings,
+            system_commands::back_up_now,
+            system_commands::inspect_backup,
+            system_commands::restore_backup,
+            system_commands::change_database_key,
+            system_commands::export_all_records,
+            system_commands::reset_owner_password,
             operations_commands::search_audit,
             operations_commands::audit_actors
         ])
@@ -156,6 +231,7 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    worker::start(database.clone());
     let builder = tauri::Builder::default()
         .manage::<identity::IdentityState>(service)
         .manage::<Arc<database::EncryptedDatabase>>(database.clone())

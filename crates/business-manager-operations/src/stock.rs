@@ -234,6 +234,89 @@ pub fn post_sale_return(
     )
 }
 
+/// Puts a supplier's delivery into stock inside the delivery's own transaction.
+pub(crate) fn post_goods_receipt(
+    session: &Session<'_>,
+    location_id: &str,
+    product_id: &str,
+    qty_base: i64,
+    receipt_id: &str,
+    receipt_line_id: &str,
+) -> Result<String> {
+    external(
+        session,
+        location_id,
+        product_id,
+        qty_base,
+        1,
+        "receipt",
+        "goods_receipt",
+        receipt_id,
+        receipt_line_id,
+    )
+}
+
+/// Takes goods sent back to a supplier out of stock.
+pub(crate) fn post_supplier_return(
+    session: &Session<'_>,
+    location_id: &str,
+    product_id: &str,
+    qty_base: i64,
+    return_id: &str,
+    return_line_id: &str,
+) -> Result<String> {
+    external(
+        session,
+        location_id,
+        product_id,
+        qty_base,
+        -1,
+        "supplier_return",
+        "supplier_return",
+        return_id,
+        return_line_id,
+    )
+}
+
+/// Posts the opposite of every movement a source made. The originals stay.
+pub(crate) fn reverse_movements(
+    session: &Session<'_>,
+    location: &LocationRef,
+    source_type: &str,
+    source_id: &str,
+) -> Result<()> {
+    let mut movements: Vec<(String, String, i64, String)> = {
+        let mut statement = session.connection().prepare(
+            "SELECT id,product_id,qty_base,source_line_id FROM stock_movement
+             WHERE business_id=?1 AND source_type=?2 AND source_id=?3
+               AND movement_type<>'reversal' ORDER BY rowid",
+        )?;
+        let rows = statement.query_map(
+            params![session.business_id, source_type, source_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    // Put additions back first, so lines for the same product cannot trip the zero check.
+    movements.sort_by_key(|m| m.2 > 0);
+    for (movement_id, product_id, qty_base, line_id) in movements {
+        post(
+            session,
+            &Movement {
+                location,
+                product_id: &product_id,
+                qty_base: -qty_base,
+                movement_type: "reversal",
+                source_type,
+                source_id,
+                source_line_id: &line_id,
+                reverses_id: Some(&movement_id),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn external(
     session: &Session<'_>,
@@ -549,6 +632,8 @@ pub fn list_movements(
                               JOIN stock_transfer t ON t.business_id=r.business_id AND t.id=r.transfer_id
                               WHERE r.business_id=m.business_id AND r.id=m.source_id)
                         WHEN 'sale' THEN (SELECT doc_number FROM sale o WHERE o.business_id=m.business_id AND o.id=m.source_id)
+                        WHEN 'goods_receipt' THEN (SELECT doc_number FROM goods_receipt o WHERE o.business_id=m.business_id AND o.id=m.source_id)
+                        WHEN 'supplier_return' THEN (SELECT doc_number FROM supplier_return o WHERE o.business_id=m.business_id AND o.id=m.source_id)
                         WHEN 'sale_return' THEN (SELECT doc_number FROM sale_return o WHERE o.business_id=m.business_id AND o.id=m.source_id)
                       END, m.source_type),
                     COALESCE(a.display_name,'Unknown'),
@@ -1194,35 +1279,7 @@ pub fn reverse_document(
         }
         let reason = text(reason, "reason", "Reason", 240)?;
         let location = location_ref(session, &document.location_id)?;
-        let movements: Vec<(String, String, i64, String)> = {
-            let mut statement = session.connection().prepare(
-                "SELECT id,product_id,qty_base,source_line_id FROM stock_movement
-                 WHERE business_id=?1 AND source_type='stock_document' AND source_id=?2
-                   AND movement_type<>'reversal' ORDER BY rowid",
-            )?;
-            let rows = statement.query_map(params![session.business_id, id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-            })?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        // Put additions back first, so lines for the same product cannot trip the zero check.
-        let mut ordered = movements;
-        ordered.sort_by_key(|m| m.2 > 0);
-        for (movement_id, product_id, qty_base, line_id) in ordered {
-            post(
-                session,
-                &Movement {
-                    location: &location,
-                    product_id: &product_id,
-                    qty_base: -qty_base,
-                    movement_type: "reversal",
-                    source_type: "stock_document",
-                    source_id: id,
-                    source_line_id: &line_id,
-                    reverses_id: Some(&movement_id),
-                },
-            )?;
-        }
+        reverse_movements(session, &location, "stock_document", id)?;
         session.connection().execute(
             "UPDATE stock_document SET status='reversed',reversed_by=?3,reversed_at=?4,reversal_reason=?5
              WHERE business_id=?1 AND id=?2",

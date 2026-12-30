@@ -13,9 +13,24 @@ use business_manager_operations::catalog::{
 };
 use business_manager_operations::context;
 use business_manager_operations::locations::{self, LocationInput};
+use business_manager_operations::money::{self, RecordInput, RecordType};
 use business_manager_operations::stock::{
     self, BalanceFilter, DocumentInput, DocumentType, LineInput,
 };
+
+/// Expects a particular refusal.
+#[macro_export]
+macro_rules! refused {
+    ($result:expr, $pattern:pat) => {{
+        let result = $result;
+        assert!(
+            matches!(result, Err($pattern)),
+            "expected {}, got {:?}",
+            stringify!($pattern),
+            result.err()
+        );
+    }};
+}
 
 pub const KEY: [u8; 32] = [0x17; 32];
 const PASSWORD: &str = "correct horse battery";
@@ -171,6 +186,38 @@ impl World {
         (product.product.id, base, carton)
     }
 
+    /// The branch's usual account of a kind.
+    pub fn account(&self, branch: &str, kind: &str) -> String {
+        money::list_accounts(&self.db, &self.owner)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.branch_id == branch && a.kind == kind && a.is_default)
+            .unwrap()
+            .id
+    }
+
+    /// Puts opening cash in a branch.
+    pub fn fund(&mut self, branch: &str, amount: &str) {
+        let account_id = self.account(branch, "cash");
+        money::create_record(
+            &mut self.db,
+            &self.owner,
+            &format!("fund-{branch}"),
+            &RecordInput {
+                doc_type: RecordType::Opening,
+                account_id,
+                to_account_id: None,
+                category_id: None,
+                amount: amount.into(),
+                payee: None,
+                reference: None,
+                note: None,
+                post_now: false,
+            },
+        )
+        .unwrap();
+    }
+
     pub fn category(&mut self, name: &str, parent: Option<&str>) -> String {
         catalog::create_category(
             &mut self.db,
@@ -213,7 +260,15 @@ impl World {
             .read(|c| business_manager_operations::audit::verify_chain(c, &business))
             .unwrap();
         assert_eq!(broken, None, "audit hash chain is broken");
-        self.db.integrity_check().unwrap();
+        assert!(self.db.integrity_check().unwrap().is_clean());
+        let failed: Vec<_> = self
+            .db
+            .read(|c| business_manager_operations::integrity::record_checks(c, &business))
+            .unwrap()
+            .into_iter()
+            .filter(|check| !check.ok)
+            .collect();
+        assert!(failed.is_empty(), "records disagree: {failed:?}");
         let _ = context::my_permissions(&self.db, &self.owner).unwrap();
     }
 }

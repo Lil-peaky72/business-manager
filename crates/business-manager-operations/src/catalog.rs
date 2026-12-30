@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::amounts::{self, MAX_FACTOR, MAX_SCALE};
-use crate::context::{self, Scope, Session, new_id, text};
+use crate::context::{self, Scope, Session, check_version, new_id, text};
 use crate::{OpsError, Result};
 
 pub const MAX_CATEGORY_DEPTH: i64 = 5;
@@ -230,16 +230,6 @@ fn check_category_name(
         ));
     }
     Ok(())
-}
-
-fn check_version(expected: i64, actual: i64) -> Result<()> {
-    if expected == actual {
-        Ok(())
-    } else {
-        Err(OpsError::conflict(
-            "This record changed since you opened it. Reload and try again.",
-        ))
-    }
 }
 
 pub fn list_categories(db: &Database, actor: &Actor) -> Result<Vec<Category>> {
