@@ -32,6 +32,14 @@ async function picture(name) {
 }
 const inFront = () => shell("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -1").trim();
 const back = async () => { shell("input keyevent 4"); await pause(900); };
+/** Presses something that belongs to the phone, not to the app. */
+const pressOnPhone = (text) => until(`“${text}” on the phone`, () => {
+  shell("uiautomator dump /sdcard/window.xml");
+  const found = shell("cat /sdcard/window.xml").match(/<node [^>]*>/g)?.find((node) => node.includes(`text="${text}"`));
+  const [, left, top, right, bottom] = found?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.map(Number) ?? [];
+  if (right) shell(`input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`);
+  return right;
+}, 30);
 const running = () => { try { return shell(`pidof ${app}`).trim(); } catch { return ""; } };
 
 let socket;
@@ -130,6 +138,10 @@ try {
   await picture("receipt");
   await page.press("Print", "document.querySelector('dialog[open]')");
   await until("the phone's print window", () => /print/i.test(inFront()), 30);
+  // The phone can always print to a file, which shows how the paper will look.
+  await pressOnPhone("Select a printer");
+  await pressOnPhone("Save as PDF");
+  await pause(5000);
   await picture("print-window");
   await back();
   await until("the app again", () => inFront().includes(app), 20);
@@ -198,10 +210,12 @@ try {
   await picture("history-after-closing");
 
   // The records on the phone cannot be read without the key that the phone keeps.
-  const kept = shell(`run-as ${app} find . -type f -size +20k`).split("\n").map((name) => name.trim()).filter((name) => name.endsWith(".db"));
+  const kept = shell(`run-as ${app} find . -type f`).split("\n").map((name) => name.trim()).filter((name) => /\/business\.db(-wal)?$/.test(name));
   need(kept.length > 0, `the records are in the app's own folder (${kept.join(", ")})`);
-  const start = execFileSync("adb", ["exec-out", `run-as ${app} head -c 16 ${kept[0]}`]).toString("latin1");
-  need(!start.startsWith("SQLite format"), "the file with the records is locked");
+  for (const name of kept) {
+    const inside = execFileSync("adb", ["exec-out", `run-as ${app} cat ${name}`], { maxBuffer: 1 << 28 }).toString("latin1");
+    need(!inside.startsWith("SQLite format") && !inside.includes("Duka la Asha"), `${name} is locked (${inside.length} bytes)`);
+  }
 
   // In Kiswahili.
   shell("cmd connectivity airplane-mode disable");
