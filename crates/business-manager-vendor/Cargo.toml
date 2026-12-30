@@ -1,0 +1,31 @@
+[package]
+name = "business-manager-vendor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "The developer's side of licensing: customers, approvals and the signing key, in one encrypted file"
+
+[dependencies]
+base64 = "0.22"
+business-manager-licensing = { path = "../business-manager-licensing" }
+business-manager-seal = { path = "../business-manager-seal" }
+ed25519-dalek = { version = "2", features = ["zeroize"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+bm-core = { path = "../../src-tauri/crates/bm-core" }
+business-manager-db = { path = "../business-manager-db" }
+business-manager-identity = { path = "../business-manager-identity" }
+business-manager-operations = { path = "../business-manager-operations" }
+tempfile = "3"
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

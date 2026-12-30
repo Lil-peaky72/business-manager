@@ -124,7 +124,7 @@ impl EncryptedDatabase {
             })?;
         let mut database = Database::open_keeping_copy(&path, &key, data_dir.join(UPGRADE_COPIES))
             .map_err(translate)?;
-        installed::note_today(&mut database).map_err(|e| DatabaseError {
+        installed::note_today(&mut database, &self.trusted).map_err(|e| DatabaseError {
             code: DatabaseErrorCode::Internal,
             detail: e.to_string(),
         })?;

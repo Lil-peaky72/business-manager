@@ -3,7 +3,7 @@
 use bm_core::actor::Actor;
 use business_manager_db::Database;
 use business_manager_operations::context::{self, Session};
-use business_manager_operations::{OpsError, Result};
+use business_manager_operations::{OpsError, Result, audit};
 use ed25519_dalek::SigningKey;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -52,6 +52,14 @@ pub struct LicenceStatus {
     /// Everyday work is closed. Downloading every record, backup, restore and a
     /// new licence always work, and nothing is ever deleted.
     pub closed: bool,
+    /// Working without a licence for now, until `closes_on`.
+    pub trial: bool,
+    /// What the vendor wrote to this customer.
+    pub message: Option<String>,
+    /// How to reach the vendor.
+    pub contact: Option<String>,
+    /// Approvals can be fetched, so nothing needs to be pasted.
+    pub can_fetch: bool,
 }
 
 /// What everyone who opens the program is told about the licence.
@@ -64,10 +72,17 @@ pub struct Notice {
     pub days_left: Option<i64>,
     /// Show it now: the last month has begun and this person has not seen it today.
     pub show: bool,
+    pub trial: bool,
+    pub message: Option<String>,
+    pub contact: Option<String>,
 }
 
 /// The owner is told every day during the last month.
 const NOTICE_DAYS: i64 = 30;
+/// A trial can be shorter than a month, so its notice starts later.
+const TRIAL_NOTICE_DAYS: i64 = 7;
+/// The first day a program that expects licences was opened here.
+const TRIAL_FROM: &str = "licence.trial_from";
 
 fn today(connection: &Connection) -> rusqlite::Result<String> {
     connection.query_row("SELECT date('now')", [], |row| row.get(0))
@@ -85,8 +100,16 @@ fn latest_seen(connection: &Connection) -> rusqlite::Result<Option<String>> {
 
 /// Remembers the latest day this computer has seen, so setting the clock back
 /// does not lengthen a licence. The host calls it when the program starts.
-pub fn note_today(db: &mut Database) -> Result<()> {
+pub fn note_today(db: &mut Database, trusted: &TrustedKeys) -> Result<()> {
     db.transaction(|tx| {
+        // Counted from here and not from the business's first day, so a version
+        // that begins to ask for licences does not close anyone at once.
+        if !trusted.is_empty() {
+            tx.execute(
+                "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,date('now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO NOTHING",
+                [TRIAL_FROM],
+            )?;
+        }
         tx.execute(
             "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,date('now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
              ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE excluded.value>value",
@@ -142,24 +165,64 @@ fn trusted_day(connection: &Connection) -> rusqlite::Result<String> {
     })
 }
 
+/// How long everyday work stays open.
+struct Opening {
+    closed: bool,
+    closes_on: Option<String>,
+    trial: bool,
+}
+
+fn opening(
+    connection: &Connection,
+    business_id: &str,
+    licence: Option<&Licence>,
+    trusted: &TrustedKeys,
+    day: &str,
+) -> rusqlite::Result<Opening> {
+    if let Some(licence) = licence {
+        return Ok(Opening {
+            closed: is_closing(open_state(licence, day)),
+            closes_on: licence.closes_on(),
+            trial: false,
+        });
+    }
+    let last = match trusted.trial_days {
+        Some(length) if !trusted.is_empty() => {
+            let from: String = connection.query_row(
+                "SELECT max(COALESCE((SELECT value FROM app_meta WHERE key=?1),?3),date(created_at)) FROM business WHERE id=?2",
+                [TRIAL_FROM, business_id, day],
+                |row| row.get(0),
+            )?;
+            crate::days(&from).map(|from| crate::date(from + i64::from(length)))
+        }
+        _ => None,
+    };
+    Ok(Opening {
+        closed: last.as_deref().is_some_and(|last| day > last),
+        trial: last.is_some(),
+        closes_on: last,
+    })
+}
+
 /// Whether everyday work is closed. The host asks before every such command.
-/// A business without a licence is not closed.
 pub fn is_closed(db: &Database, trusted: &TrustedKeys) -> Result<bool> {
     if trusted.is_empty() {
         return Ok(false);
     }
     Ok(db.read(|connection| {
-        let business: Option<String> = connection
-            .query_row("SELECT id FROM business LIMIT 1", [], |row| row.get(0))
-            .optional()?;
-        let Some(business) = business else {
+        let Some(business) = business_id(connection)? else {
             return Ok(false);
         };
-        let Some(licence) = genuine(connection, &business, trusted)? else {
-            return Ok(false);
-        };
-        Ok(is_closing(open_state(&licence, &trusted_day(connection)?)))
+        let licence = genuine(connection, &business, trusted)?;
+        let day = trusted_day(connection)?;
+        Ok(opening(connection, &business, licence.as_ref(), trusted, &day)?.closed)
     })?)
+}
+
+fn business_id(connection: &Connection) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row("SELECT id FROM business LIMIT 1", [], |row| row.get(0))
+        .optional()
 }
 
 fn notice_key(user_id: &str) -> String {
@@ -170,34 +233,40 @@ fn notice_key(user_id: &str) -> String {
 pub fn notice(db: &Database, actor: &Actor, trusted: &TrustedKeys) -> Result<Notice> {
     context::read(db, actor, |session| {
         let connection = session.connection();
-        let Some(licence) = genuine(connection, &session.business_id, trusted)? else {
-            return Ok(Notice {
-                closed: false,
-                closes_on: None,
-                days_left: None,
-                show: false,
-            });
-        };
+        let licence = genuine(connection, &session.business_id, trusted)?;
         let day = trusted_day(connection)?;
-        let closed = is_closing(open_state(&licence, &day));
-        let closes_on = licence.closes_on();
-        let days_left = closes_on
-            .as_deref()
-            .and_then(crate::days)
-            .zip(crate::days(&day))
-            .map(|(end, now)| end - now);
+        let open = opening(
+            connection,
+            &session.business_id,
+            licence.as_ref(),
+            trusted,
+            &day,
+        )?;
+        let days_left = days_between(&day, open.closes_on.as_deref());
         let seen_today: bool = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1 AND value=?2)",
             [&notice_key(&session.user_id), &day],
             |row| row.get(0),
         )?;
+        let from = if open.trial {
+            TRIAL_NOTICE_DAYS
+        } else {
+            NOTICE_DAYS
+        };
         Ok(Notice {
-            show: !closed && !seen_today && days_left.is_some_and(|left| left <= NOTICE_DAYS),
-            closed,
-            closes_on,
+            show: !open.closed && !seen_today && days_left.is_some_and(|left| left <= from),
+            closed: open.closed,
+            closes_on: open.closes_on,
             days_left,
+            trial: open.trial,
+            message: licence.map(|l| l.message).filter(|m| !m.is_empty()),
+            contact: trusted.contact.clone(),
         })
     })
+}
+
+fn days_between(day: &str, until: Option<&str>) -> Option<i64> {
+    Some(crate::days(until?)? - crate::days(day)?)
 }
 
 /// Remembers that this person saw the notice today, on this computer.
@@ -243,7 +312,16 @@ fn load(
         .zip(crate::days(&now))
         .is_some_and(|(seen, now)| seen - now > CLOCK_TOLERANCE_DAYS);
     let day = now.max(seen);
-    let Some(licence) = genuine(connection, &session.business_id, trusted)? else {
+    let found = genuine(connection, &session.business_id, trusted)?;
+    let open = opening(
+        connection,
+        &session.business_id,
+        found.as_ref(),
+        trusted,
+        &day,
+    )?;
+    let (contact, can_fetch) = (trusted.contact.clone(), trusted.address.is_some());
+    let Some(licence) = found else {
         return Ok(LicenceStatus {
             state: State::None,
             licence_id: None,
@@ -254,16 +332,19 @@ fn load(
             over_limit: Vec::new(),
             ends_on: None,
             state_until: None,
-            days_left: None,
+            days_left: days_between(&day, open.closes_on.as_deref()),
             clock_set_back,
             can_import: !trusted.is_empty(),
-            closes_on: None,
-            closed: false,
+            closes_on: open.closes_on,
+            closed: open.closed,
+            trial: open.trial,
+            message: None,
+            contact,
+            can_fetch,
         });
     };
     let device_key_id = key_id(&device_key.verifying_key().to_bytes());
     let (state, state_until) = state_on(&licence, &day, &session.device_id, &device_key_id);
-    let closes_on = licence.closes_on();
     let over = |limit: Option<u32>, used: i64| limit.is_some_and(|limit| used > i64::from(limit));
     let over_limit = [
         ("branches", over(licence.limits.branches, usage.branches)),
@@ -281,17 +362,17 @@ fn load(
         limits: Some(licence.limits),
         usage,
         over_limit,
-        days_left: state_until
-            .as_deref()
-            .and_then(crate::days)
-            .zip(crate::days(&day))
-            .map(|(until, now)| until - now),
+        days_left: days_between(&day, state_until.as_deref()),
         ends_on: licence.ends_on,
         state_until,
         clock_set_back,
         can_import: !trusted.is_empty(),
-        closes_on,
-        closed: is_closing(state),
+        closes_on: open.closes_on,
+        closed: open.closed,
+        trial: false,
+        message: Some(licence.message).filter(|m| !m.is_empty()),
+        contact,
+        can_fetch,
     })
 }
 
@@ -334,8 +415,67 @@ pub fn activation_request(
     })
 }
 
-/// Stores a licence the vendor sent. Older copies of the same licence are refused,
-/// so a revocation cannot be undone by importing an earlier text.
+/// Checks a licence for this business. `None` when it is not newer than the one
+/// already here, so a revocation cannot be undone by importing an earlier text.
+fn newer(
+    connection: &Connection,
+    business_id: &str,
+    trusted: &TrustedKeys,
+    text: &str,
+) -> Result<Option<Licence>> {
+    let licence =
+        verify_licence(text, trusted).map_err(|e| OpsError::invalid("licence", e.to_string()))?;
+    if licence.business_id != business_id {
+        return Err(OpsError::invalid(
+            "licence",
+            "This licence was issued for a different business.",
+        ));
+    }
+    let newest: Option<i64> = connection.query_row(
+        "SELECT max(serial) FROM licence_file WHERE business_id=?1 AND licence_id=?2",
+        params![business_id, licence.licence_id],
+        |row| row.get(0),
+    )?;
+    Ok(newest
+        .is_none_or(|newest| licence.serial > newest)
+        .then_some(licence))
+}
+
+fn store(
+    connection: &Connection,
+    business_id: &str,
+    licence: &Licence,
+    text: &str,
+    user_id: &str,
+    now: &str,
+) -> Result<()> {
+    connection.execute(
+        "INSERT INTO licence_file(id,business_id,licence_id,serial,content,imported_by,imported_at)
+         VALUES (lower(hex(randomblob(16))),?1,?2,?3,?4,?5,?6)",
+        params![
+            business_id,
+            licence.licence_id,
+            licence.serial,
+            text.trim(),
+            user_id,
+            now
+        ],
+    )?;
+    // The vendor's signed date is the best evidence of today. It repairs a
+    // computer whose clock once ran ahead and would otherwise stay closed.
+    connection.execute(
+        "UPDATE app_meta SET value=max(?2,date('now')) WHERE key=?1",
+        [LATEST_SEEN, &licence.issued_on],
+    )?;
+    Ok(())
+}
+
+fn facts(licence: &Licence, by_itself: bool) -> serde_json::Value {
+    json!({"licence": licence.licence_id, "serial": licence.serial, "edition": licence.edition,
+        "ends": licence.ends_on, "standing": licence.standing, "receivedByItself": by_itself})
+}
+
+/// Stores a licence text the owner pasted.
 pub fn import_licence(
     db: &mut Database,
     actor: &Actor,
@@ -350,42 +490,74 @@ pub fn import_licence(
                 "This version cannot check licences yet. Install the released version.",
             ));
         }
-        let licence = verify_licence(text, trusted)
-            .map_err(|e| OpsError::invalid("licence", e.to_string()))?;
-        if licence.business_id != session.business_id {
-            return Err(OpsError::invalid(
-                "licence",
-                "This licence was issued for a different business.",
-            ));
-        }
-        let newest: Option<i64> = session.connection().query_row(
-            "SELECT max(serial) FROM licence_file WHERE business_id=?1 AND licence_id=?2",
-            params![session.business_id, licence.licence_id],
-            |row| row.get(0),
-        )?;
-        if newest.is_some_and(|newest| licence.serial <= newest) {
-            return Err(OpsError::conflict(
-                "This licence, or a newer copy of it, was already imported.",
-            ));
-        }
-        session.connection().execute(
-            "INSERT INTO licence_file(id,business_id,licence_id,serial,content,imported_by,imported_at)
-             VALUES (lower(hex(randomblob(16))),?1,?2,?3,?4,?5,?6)",
-            params![session.business_id, licence.licence_id, licence.serial, text.trim(), session.user_id, session.now],
-        )?;
-        // The vendor's signed date is the best evidence of today. It repairs a
-        // computer whose clock once ran ahead and would otherwise stay closed.
-        session.connection().execute(
-            "UPDATE app_meta SET value=max(?2,date('now')) WHERE key=?1",
-            [LATEST_SEEN, &licence.issued_on],
+        let connection = session.connection();
+        let licence = newer(connection, &session.business_id, trusted, text)?.ok_or_else(|| {
+            OpsError::conflict("This licence, or a newer copy of it, was already imported.")
+        })?;
+        store(
+            connection,
+            &session.business_id,
+            &licence,
+            text,
+            &session.user_id,
+            &session.now,
         )?;
         session.audit_event(
             "licence.imported",
             "licence",
             Some(&licence.licence_id),
-            Some(json!({"licence": licence.licence_id, "serial": licence.serial, "edition": licence.edition,
-                "ends": licence.ends_on, "standing": licence.standing})),
+            Some(facts(&licence, false)),
         )?;
         load(session, trusted, device_key)
+    })
+}
+
+/// The file to look for at the vendor's address, once there is a business.
+pub fn parcel_name(db: &Database) -> Result<Option<String>> {
+    Ok(db
+        .read(business_id)?
+        .map(|business| crate::parcel::name(&business)))
+}
+
+/// Stores a licence that was fetched, with nobody signed in. Answers whether it
+/// changed anything. Only the vendor's signature gives it weight.
+pub fn receive(db: &mut Database, trusted: &TrustedKeys, content: &[u8]) -> Result<bool> {
+    db.transaction(|tx| {
+        let Some(business) = business_id(tx)? else {
+            return Ok(false);
+        };
+        let text = crate::parcel::read(&business, content).ok_or_else(|| {
+            OpsError::invalid("licence", "What was found there is not a licence.")
+        })?;
+        let Some(licence) = newer(tx, &business, trusted, &text)? else {
+            return Ok(false);
+        };
+        let (owner, device, branch, now): (String, String, String, String) = tx.query_row(
+            "SELECT b.owner_user_id,d.id,d.branch_id,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             FROM business b JOIN device d ON d.business_id=b.id AND d.status='active'
+             WHERE b.id=?1 ORDER BY d.id IS NOT (SELECT device_id FROM sync_connection WHERE id=1),d.created_at LIMIT 1",
+            [&business],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        store(tx, &business, &licence, &text, &owner, &now)?;
+        let id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
+        audit::append(
+            tx,
+            &audit::Entry {
+                id: &id,
+                business_id: &business,
+                branch_id: Some(&branch),
+                device_id: &device,
+                actor_user_id: &owner,
+                action: "licence.received",
+                entity_type: "licence",
+                entity_id: Some(&licence.licence_id),
+                occurred_at: &now,
+                reason: None,
+                before_json: None,
+                after_json: Some(facts(&licence, true).to_string()),
+            },
+        )?;
+        Ok(true)
     })
 }

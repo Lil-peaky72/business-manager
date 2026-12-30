@@ -275,6 +275,7 @@ fn an_ended_licence_closes_work_but_never_the_way_out() {
                 ends_on: Some(ends.into()),
                 refresh_by: None,
                 grace_days: 0,
+                message: String::new(),
             },
             &vendor,
         )

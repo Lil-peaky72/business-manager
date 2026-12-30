@@ -7,6 +7,7 @@
 //! close, and nothing is deleted.
 
 pub mod installed;
+pub mod parcel;
 
 use std::fmt;
 
@@ -18,11 +19,21 @@ const LICENCE_MARK: &str = "BML1";
 const REQUEST_MARK: &str = "BMR1";
 const MAX_TEXT: usize = 20_000;
 
-/// Public keys the app trusts. More than one may be listed while keys change.
+/// What the vendor builds into the app: the public keys it trusts, and how the
+/// vendor works. More than one key may be listed while keys change.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustedKeys {
     keys: Vec<TrustedKey>,
+    /// Where approvals are published, if they also travel by internet.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// How a customer reaches the vendor, shown beside the licence.
+    #[serde(default)]
+    pub contact: Option<String>,
+    /// Days a new business may work before it has a licence. `None` for ever.
+    #[serde(default)]
+    pub trial_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -33,7 +44,7 @@ struct TrustedKey {
 }
 
 impl TrustedKeys {
-    /// Reads `{"keys":[{"id":"…","publicKey":"…"}]}`.
+    /// Reads `{"keys":[{"id":"…","publicKey":"…"}],"address":…,"contact":…,"trialDays":…}`.
     pub fn from_json(text: &str) -> Result<Self, LicenceError> {
         let keys: Self = serde_json::from_str(text).map_err(|_| LicenceError::Unreadable)?;
         for key in &keys.keys {
@@ -128,6 +139,9 @@ pub struct Licence {
     /// Days after `ends_on` before the licence counts as expired. Set per
     /// licence by the vendor, so no period is built into the program.
     pub grace_days: u32,
+    /// A short note from the vendor to the customer, such as why it was paused.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
 }
 
 fn is_date(value: &str) -> bool {
@@ -135,7 +149,7 @@ fn is_date(value: &str) -> bool {
 }
 
 /// Days since 1970-01-01 of a real calendar date.
-pub(crate) fn days(date: &str) -> Option<i64> {
+pub fn days(date: &str) -> Option<i64> {
     let bytes = date.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
@@ -199,6 +213,9 @@ impl Licence {
             .is_some_and(|end| *end < self.starts_on)
         {
             return Err("the licence ends before it starts");
+        }
+        if self.message.chars().count() > 300 || self.message.chars().any(char::is_control) {
+            return Err("keep the message under 300 plain characters");
         }
         if [
             self.limits.branches,
@@ -365,7 +382,7 @@ pub fn state_on(
 }
 
 /// The inverse of [`days`].
-fn date(days: i64) -> String {
+pub fn date(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -416,6 +433,7 @@ mod tests {
             ends_on: Some("2026-12-31".into()),
             refresh_by: Some("2026-06-30".into()),
             grace_days: 10,
+            message: String::new(),
         }
     }
 
