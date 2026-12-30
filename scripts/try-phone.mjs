@@ -51,7 +51,7 @@ async function open() {
   const waiting = new Map();
   socket.onmessage = ({ data }) => { const message = JSON.parse(data); waiting.get(message.id)?.(message); waiting.delete(message.id); };
   const run = async (code) => {
-    const { result, error } = await new Promise((done) => { const id = ++next; waiting.set(id, done); socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: code, awaitPromise: true, returnByValue: true } })); });
+    const { result, error } = await new Promise((done) => { const id = ++next; waiting.set(id, done); socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: code, awaitPromise: true, returnByValue: true, userGesture: true } })); });
     const thrown = result?.exceptionDetails;
     if (error || thrown) throw new Error(JSON.stringify(error ?? thrown.exception?.value ?? thrown.exception?.description ?? thrown));
     return result.result.value;
@@ -219,7 +219,7 @@ try {
   console.error(error.message);
   console.error("in front:", inFront());
   await picture("problem").catch(() => {});
-  if (page) console.error(await page.run("document.body.innerText").catch(() => "the page did not answer"));
+  if (page) console.error(await Promise.race([page.run("document.body.innerText"), pause(5000)]).catch(() => "the page did not answer"));
   console.error(adb("logcat", "-d", "-t", "400").split("\n").filter((line) => /RustStdout|AndroidRuntime|Tauri|chromium|DEBUG|businessmanager/i.test(line)).slice(-80).join("\n"));
   process.exit(1);
 }
