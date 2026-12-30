@@ -33,9 +33,9 @@ const version = () => execFileSync("powershell", ["-NoProfile", "-Command", `(Ge
 const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq business-manager.exe", "/NH"], { encoding: "utf8" }).includes("business-manager.exe");
 const stop = () => { try { execFileSync("taskkill", ["/IM", "business-manager.exe", "/F", "/T"], { stdio: "ignore" }); } catch { /* it was not open */ } };
 
-/** Opens the program with its page reachable, and returns ways to use it. */
-async function open() {
-  spawn(program, [], { detached: true, stdio: "ignore", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" } }).unref();
+/** Finds the page of the open program, and returns ways to use it. Only the
+ *  versions built for this check let anyone look inside. */
+async function look() {
   const page = await until("the program's page", async () => (await (await fetch("http://127.0.0.1:9222/json")).json()).find((tab) => tab.type === "page" && !tab.url.startsWith("about:")));
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((done, no) => { socket.onopen = done; socket.onerror = () => no(new Error("no connection to the page")); });
@@ -63,7 +63,8 @@ try {
   const before = version();
   say(`installed: ${before}`);
   if (before.startsWith("99.")) throw new Error("the later version is already installed");
-  let app = await open();
+  spawn(program, [], { detached: true, stdio: "ignore" }).unref();
+  let app = await look();
   const owner = { login: "owner", password: "correct horse battery" };
   await app.call("register_business", { registration: { businessName: "Duka la Asha", ownerName: "Asha Ali", ...owner } });
   await app.call("login", owner);
@@ -85,13 +86,8 @@ try {
   await until("the new version to be installed", () => version().startsWith("99."), 180);
   say(`installed: ${version()}`);
   await until("the program to open again by itself", running, 60);
+  app = await look();
   say("it opened again by itself");
-
-  // Open it once more, in a way that lets us look inside.
-  await pause(5000);
-  stop();
-  await pause(2000);
-  app = await open();
   if (!(await app.call("business_registered"))) throw new Error("the business is gone");
   await app.call("login", owner);
   const products = JSON.stringify(await app.call("list_products", { filter: { search: "UNGA-2", categoryId: null, status: "active" } }));
@@ -102,7 +98,12 @@ try {
   const copies = join(data, "before-update");
   if (!existsSync(copies) || readdirSync(copies).filter((name) => name.endsWith(".db")).length !== 1) throw new Error("the copy of the records is missing");
   say("the business, its product and the copy are there");
-} finally {
+} catch (error) {
+  console.error(error.message);
+  // What was open, for whoever reads this.
+  console.error(execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object Name -Match 'business|webview|setup|now|later' | ForEach-Object { $_.Name + ' ' + $_.CommandLine } | Select-Object -Unique | Out-String -Width 400"], { encoding: "utf8" }));
   stop();
+  process.exit(1);
 }
+stop();
 process.exit(0);
