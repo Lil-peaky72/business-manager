@@ -35,7 +35,7 @@ const back = async () => { shell("input keyevent 4"); await pause(900); };
 /** Presses something that belongs to the phone, not to the app. */
 const pressOnPhone = (text) => until(`“${text}” on the phone`, () => {
   shell("uiautomator dump /sdcard/window.xml");
-  const found = shell("cat /sdcard/window.xml").match(/<node [^>]*>/g)?.find((node) => node.includes(`text="${text}"`));
+  const found = shell("cat /sdcard/window.xml").match(/<node [^>]*>/g)?.find((node) => node.includes(`text="${text}"`) || node.includes(`content-desc="${text}"`));
   const [, left, top, right, bottom] = found?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.map(Number) ?? [];
   if (right) shell(`input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`);
   return right;
@@ -226,6 +226,10 @@ try {
   await page.press("Restore…");
   await page.press("Choose…");
   await until("the phone's files", () => !inFront().includes(app), 30);
+  await pause(2000);
+  await pressOnPhone("Show roots");
+  await pause(1000);
+  await pressOnPhone("Downloads");
   await pause(2000);
   await picture("choose-the-backup");
   await pressOnPhone(elsewhere);
