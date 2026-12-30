@@ -15,6 +15,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -57,8 +58,25 @@ class PhonePlugin(first: Activity) : Plugin(first) {
     }
 
     override fun onResume(activity: AppCompatActivity) {
-        this.activity = activity
+        if (activity !== this.activity) {
+            this.activity = activity
+            reopened = true
+            back.remove()
+            activity.onBackPressedDispatcher.addCallback(activity, back)
+        }
         keepClear()
+    }
+
+    // Tauri goes back only in the window that was open first.
+    private var reopened = false
+    private val back = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            page()?.goBack()
+        }
+    }
+
+    override fun onWebViewHistoryChanged(webView: WebView) {
+        if (webView.context === activity) back.isEnabled = reopened && webView.canGoBack()
     }
 
     /** The page keeps clear of the clock, the camera, the navigation bar and the keyboard. */

@@ -138,9 +138,12 @@ try {
 
   // The phone's own back button goes to the page before, and does not close the app.
   await page.reload();
-  await page.press("Customers", "document.querySelector('.phone-tabs')");
-  await back();
-  need(inFront().includes(app) && await page.run("document.querySelector('.phone-tabs .active')?.textContent") === "Dashboard", "the back button returns to the Dashboard");
+  const goesBack = async () => {
+    await page.press("Customers", "document.querySelector('.phone-tabs')");
+    await back();
+    need(inFront().includes(app) && await page.run("document.querySelector('.phone-tabs .active')?.textContent") === "Dashboard", "the back button returns to the Dashboard");
+  };
+  await goesBack();
 
   // Android may close the window of an app that is not in front, and make it again.
   shell("settings put global always_finish_activities 1");
@@ -155,6 +158,7 @@ try {
   await picture("opened-again");
   // The page starts under the clock, not behind it.
   need(await page.run("window.innerHeight * devicePixelRatio < screen.height * devicePixelRatio - 60"), "the page keeps clear of the clock");
+  await goesBack();
   await page.press("More", "document.querySelector('.phone-tabs')");
   await picture("menu");
 
