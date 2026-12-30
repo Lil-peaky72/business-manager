@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, ChevronDown, LogOut, Search, Settings } from "lucide-react";
+import { Bell, ChevronDown, KeyRound, LockKeyhole, LogOut, Search, Settings } from "lucide-react";
 import type { SessionInfo } from "./commands";
 import type { Route } from "./navigation";
 import { listAlerts, searchEverything, type Alert, type Hit } from "./operations/api";
@@ -11,24 +11,34 @@ const alertText: Record<string, (count: number) => [string, Route]> = {
   sale_drafts: (n) => [`${n} sale ${n === 1 ? "draft is" : "drafts are"} not completed`, { page: "sales", tab: "history" }],
   out_of_stock: (n) => [`${n} ${n === 1 ? "product has" : "products have"} run out of stock`, { page: "inventory" }],
   over_credit_limit: (n) => [`${n} ${n === 1 ? "customer is" : "customers are"} over their credit limit`, { page: "customers" }],
+  purchase_approvals: (n) => [`${n} purchase ${n === 1 ? "order is" : "orders are"} waiting for approval`, { page: "purchasing", tab: "orders" }],
+  supplier_bills_overdue: (n) => [`${n} supplier ${n === 1 ? "invoice is" : "invoices are"} overdue`, { page: "purchasing", tab: "invoices", id: "overdue" }],
+  expense_approvals: (n) => [`${n} ${n === 1 ? "expense is" : "expenses are"} waiting for approval`, { page: "money", tab: "expenses" }],
+  cash_differences: (n) => [`${n} cash ${n === 1 ? "difference needs" : "differences need"} a decision`, { page: "money", tab: "counts" }],
+  backup_due: () => ["A backup is overdue", { page: "settings", tab: "backup" }],
+  no_backup: () => ["Your records are not backed up yet", { page: "settings", tab: "backup" }],
+  low_stock: (n) => [`${n} ${n === 1 ? "product is" : "products are"} running low`, { page: "inventory", tab: "reorder" }],
   denied_attempts: (n) => [`${n} refused ${n === 1 ? "attempt" : "attempts"} in the last 7 days`, { page: "audit", tab: "denied" }],
 };
 const hitRoute = (hit: Hit): Route => ({
   product: { page: "sales", tab: "products", id: hit.id }, customer: { page: "customers", id: hit.id }, sale: { page: "sales", tab: "history", id: hit.id }, employee: { page: "employees", id: hit.title },
+  supplier: { page: "purchasing", tab: "suppliers", id: hit.id },
 } as const)[hit.kind];
-const hitNames: Record<Hit["kind"], string> = { product: "Product", customer: "Customer", sale: "Sale", employee: "Employee" };
+const hitNames: Record<Hit["kind"], string> = { product: "Product", customer: "Customer", sale: "Sale", employee: "Employee", supplier: "Supplier" };
 
 export const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("") || "?";
 
-export function TopBar({ session, isOwner, visit, go, onSignOut }: { session: SessionInfo; isOwner: boolean; visit: number; go: (route: Route) => void; onSignOut: () => void }) {
+export function TopBar({ session, role, visit, go, onSignOut, onLock, onChangePassword }: { session: SessionInfo; role: string; visit: number; go: (route: Route) => void; onSignOut: () => void; onLock: () => void; onChangePassword: () => void }) {
   const alerts = useLoad(listAlerts, [visit]);
   const waiting = (alerts.data ?? []).filter((alert) => alert.kind in alertText);
   return <header className="topbar">
     <GlobalSearch go={go} />
     <div className="topbar-right">
       <Popover label={waiting.length ? `Notifications, ${waiting.length} need attention` : "Notifications"} className="bell" onOpen={() => void alerts.reload()} button={<><Bell size={26} strokeWidth={1.8} aria-hidden="true" />{waiting.length > 0 && <span className="bell-count">{waiting.length}</span>}</>}>{(close) => <Notifications alerts={waiting} error={alerts.error} open={(route) => { close(); go(route); }} />}</Popover>
-      <Popover label="Your account" className="account" button={<><span className="avatar">{initials(session.displayName)}</span><span className="account-name"><strong>{session.displayName}</strong><small>{isOwner ? "Business Owner" : "Staff"}</small></span><ChevronDown size={18} aria-hidden="true" /></>}>{(close) => <div className="menu">
+      <Popover label="Your account" className="account" button={<><span className="avatar">{initials(session.displayName)}</span><span className="account-name"><strong>{session.displayName}</strong><small>{role}</small></span><ChevronDown size={18} aria-hidden="true" /></>}>{(close) => <div className="menu">
         <button onClick={() => { close(); go({ page: "settings" }); }}><Settings size={17} aria-hidden="true" /> Business settings</button>
+        <button onClick={() => { close(); onChangePassword(); }}><KeyRound size={17} aria-hidden="true" /> Change password</button>
+        <button onClick={() => { close(); onLock(); }}><LockKeyhole size={17} aria-hidden="true" /> Lock this screen</button>
         <button onClick={onSignOut}><LogOut size={17} aria-hidden="true" /> Sign out</button>
       </div>}</Popover>
     </div>

@@ -25,6 +25,7 @@ fn product_input(d: &catalog::ProductDetail) -> ProductInput {
         category_id: d.product.category_id.clone(),
         base_unit_id: d.product.base_unit_id.clone(),
         qty_scale: d.product.qty_scale,
+        reorder_level: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn a_new_product_may_change_its_base_until_something_depends_on_it() {
             category_id: None,
             base_unit_id: id("Piece"),
             qty_scale: 0,
+            reorder_level: None,
         },
     )
     .unwrap();

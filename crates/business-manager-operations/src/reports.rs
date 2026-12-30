@@ -17,6 +17,9 @@ use crate::context::{self, Session};
 use crate::costing::{self, Costs};
 use crate::{OpsError, Result};
 
+#[path = "report_words.rs"]
+mod words;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportKind {
@@ -119,8 +122,9 @@ pub enum ColumnType {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Column {
-    /// Stable name the screen turns into a heading.
+    /// Stable name; `label` is what people read.
     pub key: &'static str,
+    pub label: &'static str,
     #[serde(rename = "type")]
     pub kind: ColumnType,
 }
@@ -156,6 +160,7 @@ pub struct ReportRow {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub kind: ReportKind,
+    pub title: &'static str,
     /// `None` for reports of how things stand now.
     pub date_from: Option<String>,
     pub date_to: Option<String>,
@@ -169,10 +174,18 @@ pub struct Report {
     pub rows: Vec<ReportRow>,
     /// One per column; `None` where adding up means nothing or is not known.
     pub totals: Vec<Option<String>>,
-    /// Things the reader must know, as codes: `estimated_average_cost`,
+    /// Things the reader must know. Sent as sentences; the codes are `cost_moving_average` or `cost_fifo`,
     /// `cost_incomplete`, `cash_is_not_sales`, `not_full_accounts`,
     /// `excludes_goods_on_the_way`, `accounts_no_due_date_as_not_due`.
+    #[serde(serialize_with = "sentences")]
     pub notes: Vec<&'static str>,
+}
+
+fn sentences<S: serde::Serializer>(
+    notes: &[&'static str],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(notes.iter().map(|code| words::note(code)))
 }
 
 struct Table {
@@ -193,24 +206,28 @@ struct Range {
 fn text(key: &'static str) -> Column {
     Column {
         key,
+        label: words::heading(key),
         kind: ColumnType::Text,
     }
 }
 fn money(key: &'static str) -> Column {
     Column {
         key,
+        label: words::heading(key),
         kind: ColumnType::Money,
     }
 }
 fn quantity(key: &'static str) -> Column {
     Column {
         key,
+        label: words::heading(key),
         kind: ColumnType::Quantity,
     }
 }
 fn count(key: &'static str) -> Column {
     Column {
         key,
+        label: words::heading(key),
         kind: ColumnType::Count,
     }
 }
@@ -587,7 +604,7 @@ fn stock_on_hand(session: &Session<'_>, range: &Range, sees_cost: bool) -> Resul
     let costs = if sees_cost {
         costing::replay(session.connection(), &session.business_id)?
     } else {
-        Costs::default()
+        Costs::hidden()
     };
     let mut statement = session.connection().prepare(
         "SELECT p.id,p.sku,p.name,l.name,b.name,u.symbol,p.qty_scale,k.on_hand_base FROM stock_balance k
@@ -630,7 +647,7 @@ fn stock_on_hand(session: &Session<'_>, range: &Range, sees_cost: bool) -> Resul
     let mut notes = vec!["excludes_goods_on_the_way"];
     if sees_cost {
         columns.push(money("estimatedValue"));
-        notes.push("estimated_average_cost");
+        notes.push(costs.method.note());
     }
     if incomplete {
         notes.push("cost_incomplete");
@@ -869,7 +886,7 @@ fn cash(session: &Session<'_>, range: &Range) -> Result<Table> {
                     vec![
                         Cell::Text(row.get(1)?),
                         Cell::Text(row.get(2)?),
-                        Cell::Text(row.get(3)?),
+                        Cell::Text(words::account_kind(&row.get::<_, String>(3)?).to_owned()),
                         Cell::Money(opening),
                         Cell::Money(money_in),
                         Cell::Money(-money_out),
@@ -942,19 +959,19 @@ fn profit(session: &Session<'_>, range: &Range) -> Result<Table> {
     let gross = cost.map(|c| sold - returned - c);
     let result = gross.zip(losses).map(|(g, l)| g - l - expenses);
     let known = |value: Option<i64>| value.map_or(Cell::Unknown, Cell::Money);
-    let mut notes = vec!["estimated_average_cost", "not_full_accounts"];
+    let mut notes = vec![costs.method.note(), "not_full_accounts"];
     if result.is_none() {
         notes.push("cost_incomplete");
     }
     let rows = [
-        ("sold", Cell::Money(sold)),
-        ("returned", Cell::Money(-returned)),
-        ("netSales", Cell::Money(sold - returned)),
-        ("costOfGoods", known(cost.map(|c| -c))),
-        ("grossProfit", known(gross)),
-        ("stockLosses", known(losses.map(|l| -l))),
-        ("expenses", Cell::Money(-expenses)),
-        ("result", known(result)),
+        ("Sales", Cell::Money(sold)),
+        ("Returned by customers", Cell::Money(-returned)),
+        ("Net sales", Cell::Money(sold - returned)),
+        ("Cost of goods sold", known(cost.map(|c| -c))),
+        ("Gross profit", known(gross)),
+        ("Stock losses", known(losses.map(|l| -l))),
+        ("Expenses", Cell::Money(-expenses)),
+        ("Estimated profit", known(result)),
     ]
     .into_iter()
     .map(|(line, cell)| (None, vec![Cell::Text(line.to_owned()), cell]))
@@ -1088,6 +1105,7 @@ fn build(session: &Session<'_>, request: &ReportRequest) -> Result<(Report, Tabl
     let now_only = request.kind.is_as_at_now();
     let report = Report {
         kind: request.kind,
+        title: words::title(request.kind).0,
         date_from: (!now_only).then(|| range.from.clone()),
         date_to: (!now_only).then(|| range.to.clone()),
         branches: names,
@@ -1152,7 +1170,7 @@ fn csv(report: &Report, table: &Table) -> Result<String> {
         Cell::Unknown => String::new(),
     };
     let mut lines = vec![
-        format!("Report,{}", report.kind.name()),
+        format!("Report,{}", report.title),
         match (&report.date_from, &report.date_to) {
             (Some(from), Some(to)) => format!("Period,{from},{to}"),
             _ => format!("As at,{}", report.generated_at),
@@ -1164,12 +1182,23 @@ fn csv(report: &Report, table: &Table) -> Result<String> {
             report.generated_at,
             csv_field(&report.generated_by, true)
         ),
-        format!("Notes,{}", report.notes.join("; ")),
+        format!(
+            "Notes,{}",
+            csv_field(
+                &report
+                    .notes
+                    .iter()
+                    .map(|code| words::note(code))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                true
+            )
+        ),
         String::new(),
         report
             .columns
             .iter()
-            .map(|c| c.key)
+            .map(|c| c.label)
             .collect::<Vec<_>>()
             .join(","),
     ];
@@ -1185,6 +1214,22 @@ fn csv(report: &Report, table: &Table) -> Result<String> {
     }
     // The mark makes Excel read the file as UTF-8.
     Ok(format!("\u{feff}{}\r\n", lines.join("\r\n")))
+}
+
+/// The name an export will have. Also checks that this user may make it.
+pub fn file_name(db: &Database, actor: &Actor, request: &ReportRequest) -> Result<String> {
+    context::read(db, actor, |session| {
+        session.require("report.export", context::Scope::Any)?;
+        Ok(name_of(session, &build(session, request)?.0))
+    })
+}
+
+fn name_of(session: &Session<'_>, report: &Report) -> String {
+    let period = match (&report.date_from, &report.date_to) {
+        (Some(from), Some(to)) => format!("{from}-to-{to}"),
+        _ => session.today.clone(),
+    };
+    format!("{}-{period}.csv", report.kind.name().replace('_', "-"))
 }
 
 /// The same report as a CSV file. Who exported what is audited.
@@ -1211,20 +1256,39 @@ pub fn export_report(
             Some(json!({"report": report.kind.name(), "period": period, "branches": report.branches, "rows": report.rows.len()})),
         )?;
         Ok(ReportFile {
-            file_name: format!("{}-{period}.csv", report.kind.name().replace('_', "-")),
+            file_name: name_of(session, &report),
             content,
         })
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportChoice {
+    pub kind: ReportKind,
+    pub title: &'static str,
+    pub group: &'static str,
+    /// Takes no period.
+    pub as_at_now: bool,
+}
+
 /// The reports this user may open for at least one branch.
-pub fn available_reports(db: &Database, actor: &Actor) -> Result<Vec<ReportKind>> {
+pub fn available_reports(db: &Database, actor: &Actor) -> Result<Vec<ReportChoice>> {
     context::read(db, actor, |session| {
         Ok(ALL_REPORTS
             .into_iter()
             .filter(|kind| {
                 let (all, branches) = session.branches_with_all(kind.permissions());
                 all || branches != "[]"
+            })
+            .map(|kind| {
+                let (title, group) = words::title(kind);
+                ReportChoice {
+                    kind,
+                    title,
+                    group,
+                    as_at_now: kind.is_as_at_now(),
+                }
             })
             .collect())
     })

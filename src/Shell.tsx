@@ -1,32 +1,43 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { BarChart3, Boxes, CircleHelp, ClipboardList, House, Settings, ShieldCheck, ShoppingCart, Store, UserRound, Users, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { BarChart3, Boxes, CircleHelp, ClipboardList, House, Settings, ShieldCheck, ShoppingCart, Store, Truck, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
 import { accessOf, type Access, type ScreenProps } from "./access";
 import { EmployeesScreen } from "./admin/EmployeesScreen";
 import { RolesScreen } from "./admin/RolesScreen";
 import { SettingsScreen } from "./admin/SettingsScreen";
-import { businessRegistered, currentSession, login, logout, registerBusiness, type SessionInfo } from "./commands";
+import { ChangePasswordDialog, FirstPasswordScreen, LoginScreen, SetupScreen } from "./auth/AuthScreens";
+import { businessRegistered, currentSession, logout, type SessionInfo } from "./commands";
 import { Dashboard } from "./Dashboard";
 import { HelpScreen } from "./HelpScreen";
 import { LogoMark } from "./Logo";
+import { MoneyModule } from "./money/MoneyModule";
 import { pages, type PageId, type Route } from "./navigation";
 import { AuditPanel } from "./operations/AuditPanel";
 import { businessDetails, myPermissions, type BusinessDetails } from "./operations/api";
 import { InventoryModule } from "./operations/InventoryModule";
+import { Letterhead, PrintHeader } from "./print";
+import { PurchasingModule } from "./purchasing/PurchasingModule";
+import { ReportsModule } from "./reports/ReportsModule";
 import { CustomersScreen } from "./sales/CustomersScreen";
-import { ReportsScreen } from "./sales/ReportsScreen";
 import { SalesModule } from "./sales/SalesModule";
+import { licenceNotice, licenceNoticeSeen, type LicenceNotice } from "./system/api";
+import { ClosedScreen, LicenceNoticeDialog } from "./system/LicenceEnding";
 import { TopBar } from "./TopBar";
-import { Field, Loaded, messageOf, useLoad } from "./ui";
+import { Loaded, messageOf, useLoad } from "./ui";
 
-type Gate = "loading" | "setup" | "login" | "ready";
+type Gate = "loading" | "setup" | "login" | "open";
 type Message = { kind: "success" | "error"; text: string };
-const icons: Record<PageId, LucideIcon> = { dashboard: House, sales: ShoppingCart, inventory: Boxes, customers: Users, employees: UserRound, roles: ShieldCheck, audit: ClipboardList, settings: Settings, reports: BarChart3, help: CircleHelp };
+const icons: Record<PageId, LucideIcon> = { dashboard: House, sales: ShoppingCart, inventory: Boxes, purchasing: Truck, customers: Users, money: Wallet, employees: UserRound, roles: ShieldCheck, audit: ClipboardList, settings: Settings, reports: BarChart3, help: CircleHelp };
+/** The same as the limit Rust keeps, so the screen never looks open after the session ended. */
+const IDLE_MS = 15 * 60 * 1000;
+const KEEP_ALIVE_MS = 4 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 export function Shell({ appVersion }: { appVersion: string }) {
   const [gate, setGate] = useState<Gate>("loading");
   const [session, setSession] = useState<SessionInfo | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
+  // Signed out behind an open screen, which stays as it was for the same person.
+  const [locked, setLocked] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -35,108 +46,134 @@ export function Shell({ appVersion }: { appVersion: string }) {
         if (!(await businessRegistered())) { if (current) setGate("setup"); return; }
         try {
           const found = await currentSession();
-          if (current) { setSession(found); setGate("ready"); }
+          if (current) { setSession(found); setGate("open"); }
         } catch { if (current) setGate("login"); }
       } catch {
         if (!current) return;
-        setMessage({ kind: "error", text: "Could not check local business setup. Restart the desktop app and try again." });
+        setMessage("Could not check the business on this computer. Close the app and open it again.");
         setGate("login");
       }
     })();
     return () => { current = false; };
   }, []);
 
-  function submit(event: FormEvent<HTMLFormElement>, run: (value: (name: string) => string) => Promise<void>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    setBusy(true);
-    run((name) => String(data.get(name) ?? "")).catch((error: unknown) => setMessage({ kind: "error", text: messageOf(error) })).finally(() => setBusy(false));
-  }
+  const lock = useCallback(() => { void logout().catch(() => {}); setLocked(true); }, []);
+  const active = gate === "open" && !locked;
+  useEffect(() => {
+    if (!active) return;
+    window.addEventListener("signed-out", lock);
+    return () => window.removeEventListener("signed-out", lock);
+  }, [active, lock]);
+  useIdle(active, lock);
+
+  const toLogin = useCallback((text: string | null) => { setSession(null); setLocked(false); setMessage(text); setGate("login"); }, []);
+  const signOut = async () => { await logout(); toLogin(null); };
+  const signedIn = (found: SessionInfo) => { setSession(found); setLocked(false); setMessage(null); setGate("open"); };
 
   if (gate === "loading") return <main className="gate"><LogoMark size={52} /><h1>Business Manager</h1><p>Preparing your local workspace…</p></main>;
-  if (gate === "setup") return <AuthLayout title="Set up your business" subtitle="Create the owner account and initialise this computer's private workspace.">
-    <form className="form-stack" onSubmit={(event) => submit(event, async (value) => {
-      await registerBusiness({ businessName: value("businessName"), ownerName: value("ownerName"), login: value("login"), password: value("password") });
-      setMessage({ kind: "success", text: "Business created on this computer. Sign in with your owner account." });
-      setGate("login");
-    })}>
-      <Field label="Business name"><input name="businessName" required maxLength={160} placeholder="Your business name" /></Field>
-      <Field label="Owner full name"><input name="ownerName" required maxLength={160} placeholder="Your full name" /></Field>
-      <Field label="Owner username"><input name="login" required minLength={3} maxLength={64} autoComplete="username" placeholder="Choose a username" /></Field>
-      <Field label="Password"><input name="password" type="password" required minLength={12} autoComplete="new-password" placeholder="At least 12 characters" /></Field>
-      <button className="button primary" disabled={busy}>{busy ? "Creating…" : "Create business workspace"}</button>
-    </form>
-    <p className="fine-print">Your business data is stored locally in an encrypted database. This step does not require internet access.</p>
-    <Notice message={message} />
-  </AuthLayout>;
-  if (gate === "login" || !session) return <AuthLayout title="Welcome back" subtitle="Sign in to continue to your business workspace.">
-    <form className="form-stack" onSubmit={(event) => submit(event, async (value) => {
-      setSession(await login(value("login"), value("password")));
-      setMessage(null);
-      setGate("ready");
-    })}>
-      <Field label="Username"><input name="login" required autoComplete="username" placeholder="Owner username" /></Field>
-      <Field label="Password"><input name="password" type="password" required autoComplete="current-password" placeholder="Your password" /></Field>
-      <button className="button primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-    </form>
-    <Notice message={message} />
-  </AuthLayout>;
-
-  const signOut = async () => { await logout(); setSession(null); setMessage(null); setGate("login"); };
-  return <Workspace appVersion={appVersion} session={session} onSignOut={signOut} />;
+  if (gate === "setup") return <SetupScreen onReady={toLogin} />;
+  if (gate === "login" || !session) return <LoginScreen message={message} onLogin={signedIn} />;
+  return <>
+    {locked && <LoginScreen message={null} locked={session} onLogin={signedIn} />}
+    <div className="session" hidden={locked} key={session.userId}>
+      {session.mustChangePassword ? <FirstPasswordScreen session={session} onDone={signedIn} onSignOut={() => void signOut()} />
+        : <OpenSession appVersion={appVersion} session={session} onSignOut={signOut} onSignedOut={toLogin} onLock={lock} />}
+    </div>
+  </>;
 }
 
-function Workspace({ appVersion, session, onSignOut }: { appVersion: string; session: SessionInfo; onSignOut: () => Promise<void> }) {
+/** Locks after a time without touching the mouse or keyboard, and keeps the session alive while someone types. */
+function useIdle(active: boolean, lock: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    let [used, told] = [Date.now(), Date.now()];
+    const touch = () => { used = Date.now(); };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    events.forEach((name) => window.addEventListener(name, touch, { passive: true }));
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (now - used >= IDLE_MS) lock();
+      else if (now - told >= KEEP_ALIVE_MS && used > told) { told = now; currentSession().catch(() => lock()); }
+    }, 20_000);
+    return () => { clearInterval(timer); events.forEach((name) => window.removeEventListener(name, touch)); };
+  }, [active, lock]);
+}
+
+type OpenProps = { appVersion: string; session: SessionInfo; onSignOut: () => Promise<void>; onSignedOut: (text: string) => void; onLock: () => void };
+/** Asks about the licence before anything else, then every hour, for a program that is never closed. */
+function OpenSession(props: OpenProps) {
+  const licence = useLoad(licenceNotice, []);
+  const reload = licence.reload;
+  useEffect(() => {
+    const look = () => void reload();
+    const timer = setInterval(look, HOUR_MS);
+    window.addEventListener("licence-changed", look);
+    return () => { clearInterval(timer); window.removeEventListener("licence-changed", look); };
+  }, [reload]);
+  // A check that fails, for example while the screen is locked, must not throw away open work.
+  const last = useRef<LicenceNotice | null>(null);
+  if (licence.data) last.current = licence.data;
+  return <Loaded from={last.current ? { ...licence, data: last.current, error: null } : licence}>{(notice) => notice.closed
+    ? <ClosedScreen session={props.session} onSignedOut={props.onSignedOut} onSignOut={() => void props.onSignOut()} />
+    : <Workspace {...props} notice={notice} onNoticeSeen={async () => { await licenceNoticeSeen(); await reload(); }} />}</Loaded>;
+}
+
+function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice, onNoticeSeen }: OpenProps & { notice: LicenceNotice; onNoticeSeen: () => Promise<void> }) {
   const start = useLoad(async () => { const [me, business] = await Promise.all([myPermissions(), businessDetails()]); return { access: accessOf(me), business }; }, []);
   // `visit` changes on every navigation, so asking for the page you are on starts it afresh.
   const [place, setPlace] = useState<{ route: Route; visit: number }>({ route: { page: "dashboard" }, visit: 0 });
   const [message, setMessage] = useState<Message | null>(null);
-  const go = useCallback((route: Route) => { setMessage(null); setPlace((old) => ({ route, visit: old.visit + 1 })); window.scrollTo?.(0, 0); }, []);
-  const notify = useCallback((text: string) => setMessage({ kind: "success", text }), []);
-  const signOut = () => { onSignOut().catch((error: unknown) => setMessage({ kind: "error", text: messageOf(error) })); };
+  const [changing, setChanging] = useState(false);
+  const scroller = useRef<HTMLElement>(null);
+  const go = useCallback((route: Route) => { setMessage(null); setPlace((old) => ({ route, visit: old.visit + 1 })); scroller.current?.scrollTo?.(0, 0); }, []);
+  const notify = useCallback((text: string) => { setMessage({ kind: "success", text }); scroller.current?.scrollTo?.({ top: 0, behavior: "smooth" }); }, []);
+  // A success message has done its job after a while; a problem stays until it is closed.
+  useEffect(() => { if (message?.kind !== "success") return; const timer = setTimeout(() => setMessage(null), 12_000); return () => clearTimeout(timer); }, [message]);
+  const fail = (error: unknown) => setMessage({ kind: "error", text: messageOf(error) });
+  const closeNotice = () => { onNoticeSeen().catch(fail); };
 
   return <Loaded from={start}>{({ access, business }) => {
     const { route, visit } = place;
     const visible = pages.filter((page) => !page.needs.length || page.needs.some(access.can));
     const page = visible.find((item) => item.id === route.page) ?? visible[0] ?? pages[0];
-    return <div className="app-shell">
+    const roleText = access.me.roles.join(", ") || "Staff";
+    return <Letterhead.Provider value={{ business, today: access.me.today }}><div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><LogoMark size={46} /><div><strong>Business Manager</strong><small>Smarter Business. Greater Control.</small></div></div>
         <nav className="side-nav" aria-label="Main navigation">{visible.map((item) => {
           const Icon = icons[item.id];
           return <button key={item.id} title={item.name} className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={24} strokeWidth={1.9} aria-hidden="true" /><span>{item.name}</span></button>;
         })}</nav>
-        <div className="sidebar-business"><span className="shop-tile"><Store size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>{business.name}</strong>{business.address && <small>{business.address}</small>}<em>{access.me.isOwner ? "Owner" : "Staff"}</em></div></div>
+        <div className="sidebar-business"><span className="shop-tile"><Store size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>{business.name}</strong>{business.address && <small>{business.address}</small>}<em>{access.me.isOwner ? "Owner" : roleText}</em></div></div>
         <div className="sidebar-foot"><span className="online-dot" /> v{appVersion} • Offline Ready</div>
       </aside>
-      <section className="workspace">
-        <TopBar session={session} isOwner={access.me.isOwner} visit={visit} go={go} onSignOut={signOut} />
+      <section className="workspace" ref={scroller}>
+        <TopBar session={session} role={access.me.isOwner ? "Business Owner" : roleText} visit={visit} go={go} onSignOut={() => { onSignOut().catch(fail); }} onLock={onLock} onChangePassword={() => setChanging(true)} />
         {message && <div className={`notice-bar ${message.kind}`} role="status"><span>{message.text}</span><button onClick={() => setMessage(null)} aria-label="Dismiss">×</button></div>}
-        <main className="page-content"><h1 className="visually-hidden">{page.name}</h1>
-          <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} />
+        <main className="page-content"><PrintHeader /><h1 className="visually-hidden">{page.name}</h1>
+          <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} onSignedOut={onSignedOut} />
         </main>
       </section>
-    </div>;
+      {notice.show && <LicenceNoticeDialog notice={notice} isOwner={access.me.isOwner} onClose={closeNotice} onRenew={() => { closeNotice(); go({ page: "settings", tab: "licence" }); }} />}
+      {changing && <ChangePasswordDialog onClose={() => setChanging(false)} onDone={() => { setChanging(false); notify("Your password was changed."); }} />}
+    </div></Letterhead.Provider>;
   }}</Loaded>;
 }
 
-type PageProps = ScreenProps & { page: PageId; route: Route; session: SessionInfo; business: BusinessDetails; appVersion: string; access: Access; onBusinessChanged: () => Promise<void> };
-function Page({ page, route, session, business, appVersion, onBusinessChanged, ...props }: PageProps): ReactNode {
+type PageProps = ScreenProps & { page: PageId; route: Route; session: SessionInfo; business: BusinessDetails; appVersion: string; access: Access; onBusinessChanged: () => Promise<void>; onSignedOut: (text: string) => void };
+function Page({ page, route, session, business, appVersion, onBusinessChanged, onSignedOut, ...props }: PageProps): ReactNode {
   switch (page) {
     case "dashboard": return <Dashboard {...props} session={session} business={business} />;
     case "sales": return <SalesModule {...props} tab={route.tab} id={route.id} />;
     case "inventory": return <InventoryModule {...props} tab={route.tab} />;
+    case "purchasing": return <PurchasingModule {...props} tab={route.tab} id={route.id} />;
     case "customers": return <CustomersScreen {...props} id={route.id} />;
+    case "money": return <MoneyModule {...props} tab={route.tab} />;
     case "employees": return <EmployeesScreen {...props} adding={route.tab === "add"} search={route.id} />;
     case "roles": return <RolesScreen {...props} creating={route.tab === "create"} />;
     case "audit": return <AuditPanel category={route.tab} />;
-    case "settings": return <SettingsScreen {...props} business={business} onSaved={onBusinessChanged} />;
-    case "reports": return <ReportsScreen {...props} />;
+    case "settings": return <SettingsScreen {...props} business={business} tab={route.tab} onSaved={onBusinessChanged} onSignedOut={onSignedOut} />;
+    case "reports": return <ReportsModule {...props} tab={route.tab} />;
     case "help": return <HelpScreen {...props} appVersion={appVersion} />;
   }
 }
-
-function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
-  return <main className="auth-screen"><div className="auth-card"><div className="auth-brand"><LogoMark size={40} /><span>Business Manager<small>Smarter Business. Greater Control.</small></span></div><h1>{title}</h1><p className="auth-subtitle">{subtitle}</p>{children}<div className="auth-foot"><span className="online-dot" /> Private local workspace · Offline-first</div></div></main>;
-}
-function Notice({ message }: { message: Message | null }) { return message ? <div className={`auth-notice ${message.kind}`} role={message.kind === "error" ? "alert" : "status"}>{message.text}</div> : null; }

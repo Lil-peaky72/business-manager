@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::context::{self, Session, optional_text, text};
+use crate::costing::Method;
 use crate::{OpsError, Result};
 
 #[derive(Debug, Clone, Serialize)]
@@ -22,6 +23,7 @@ pub struct BusinessDetails {
     pub phone: String,
     pub email: String,
     pub is_active: bool,
+    pub costing_method: Method,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -38,7 +40,7 @@ pub struct BusinessDetailsInput {
 
 fn load(session: &Session<'_>) -> Result<BusinessDetails> {
     Ok(session.connection().query_row(
-        "SELECT name,currency,time_zone,locale,tax_number,address,phone,email,status='active'
+        "SELECT name,currency,time_zone,locale,tax_number,address,phone,email,status='active',costing_method
          FROM business WHERE id=?1",
         [&session.business_id],
         |row| {
@@ -52,6 +54,7 @@ fn load(session: &Session<'_>) -> Result<BusinessDetails> {
                 phone: row.get(6)?,
                 email: row.get(7)?,
                 is_active: row.get(8)?,
+                costing_method: Method::from_code(&row.get::<_, String>(9)?),
             })
         },
     )?)
@@ -126,5 +129,36 @@ pub fn update_business_details(
             Some(summary(&after)),
         )?;
         Ok(after)
+    })
+}
+
+/// Owner only. Changes how cost is worked out from now on, for past periods too,
+/// because cost is never stored. No record changes.
+pub fn set_costing_method(
+    db: &mut Database,
+    actor: &Actor,
+    method: Method,
+) -> Result<BusinessDetails> {
+    context::write(db, actor, "Change stock costing method", |session| {
+        if !session.is_owner {
+            return Err(OpsError::denied("business.update"));
+        }
+        let before = load(session)?;
+        if before.costing_method != method {
+            session.connection().execute(
+                "UPDATE business SET costing_method=?2,updated_at=?3 WHERE id=?1",
+                params![session.business_id, method.code(), session.now],
+            )?;
+            session.audit(
+                "business.costing_changed",
+                "business",
+                Some(&session.business_id),
+                None,
+                None,
+                Some(json!({"method": before.costing_method})),
+                Some(json!({"method": method})),
+            )?;
+        }
+        load(session)
     })
 }

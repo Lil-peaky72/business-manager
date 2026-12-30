@@ -1,0 +1,47 @@
+import { useState, type FormEvent } from "react";
+import type { ScreenProps } from "../access";
+import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Pager, Status, longDate, textOf, useLoad, useSubmit, type Ask } from "../ui";
+import { decideExpense, listAccounts, listExpenseCategories, listMoneyRecords, reverseMoneyRecord, saveExpenseCategory, type MoneyRecord } from "./api";
+import { RecordForm, RecordState } from "./shared";
+
+const SIZE = 50;
+
+export function ExpensesScreen({ access, notify, adding = false }: ScreenProps & { adding?: boolean }) {
+  const [filter, setFilter] = useState({ search: "", status: "", dateFrom: "", dateTo: "", offset: 0 });
+  const [doing, setDoing] = useState<"add" | "kinds" | null>(adding ? "add" : null);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const accounts = useLoad(listAccounts, []);
+  const records = useLoad(() => listMoneyRecords({ ...filter, kind: "expense", limit: SIZE }), [filter]);
+  const filtered = Object.entries(filter).some(([key, value]) => key !== "offset" && value !== "");
+  const change = (patch: Partial<typeof filter>) => setFilter({ ...filter, offset: 0, ...patch });
+  const after = async (text: string) => { await records.reload(); notify(text); };
+  const say = (row: MoneyRecord) => `${row.currency} ${row.amount} for ${row.categoryName ?? "an expense"}${row.payee ? `, ${row.payee}` : ""}.`;
+  const decide = (row: MoneyRecord, approve: boolean) => setAsk({ title: `${approve ? "Approve" : "Reject"} ${row.number}?`, text: `${say(row)} ${approve ? "The money leaves the account now." : "No money moves."}`, confirm: approve ? "Approve" : "Reject", reason: approve ? "optional" : "required", run: async (note) => { await decideExpense(row.id, approve, note || null); await after(approve ? `${row.number} approved.` : `${row.number} rejected.`); } });
+  const reverse = (row: MoneyRecord) => setAsk({ title: `Reverse ${row.number}?`, text: `${say(row)} The money returns to the account.`, confirm: "Reverse expense", reason: "required", run: async (reason) => { await reverseMoneyRecord(row.id, reason); await after(`${row.number} reversed.`); } });
+  return <section className="page-stack">
+    <PageIntro title="Expenses" subtitle="What running the business costs, apart from the goods you sell." action={<div className="toolbar-actions">{access.can("expense.approve") && <button className="button secondary" onClick={() => setDoing("kinds")}>Kinds of expense</button>}{access.can("expense.create") && <button className="button primary" onClick={() => setDoing("add")}>＋ Record expense</button>}</div>} />
+    {doing === "add" && <Loaded from={accounts}>{(rows) => <RecordForm type="expense" accounts={rows} currency={access.me.currency} isOwner={access.me.isOwner} onClose={() => setDoing(null)} onDone={async (record) => { setDoing(null); await after(record.status === "pending" ? `${record.number} is waiting for approval.` : `${record.number} recorded.`); }} />}</Loaded>}
+    {doing === "kinds" && <Kinds onClose={() => setDoing(null)} notify={notify} />}
+    <div className="panel"><div className="filter-row"><input className="search-input" type="search" aria-label="Search expenses" placeholder="Number, payee or reference…" value={filter.search} onChange={(event) => change({ search: event.target.value })} />
+      <select className="search-input" aria-label="Expense status" value={filter.status} onChange={(event) => change({ status: event.target.value })}><option value="">All</option><option value="pending">Awaiting approval</option><option value="posted">Paid</option><option value="rejected">Rejected</option><option value="reversed">Reversed</option></select>
+      <input className="search-input" type="date" aria-label="From date" value={filter.dateFrom} onChange={(event) => change({ dateFrom: event.target.value })} /><input className="search-input" type="date" aria-label="To date" value={filter.dateTo} onChange={(event) => change({ dateTo: event.target.value })} /></div>
+      <Loaded from={records}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>Expense</th><th>For</th><th>From account</th><th className="number">Amount</th><th>Status</th><th /></tr></thead><tbody>{page.items.map((row) => <tr key={row.id}>
+        <td><strong>{row.number}</strong><small>{longDate(row.businessDate)} · {row.createdByName}</small></td><td><strong>{row.categoryName}</strong><small>{[row.payee, row.reference, row.note].filter(Boolean).join(" · ") || "—"}</small></td><td>{row.accountName}<small>{row.branchName}</small></td><td className="number"><strong>{row.amount}</strong></td><td><RecordState record={row} />{(row.decisionNote || row.reversalReason) && <small>{row.reversalReason ?? row.decisionNote}</small>}</td>
+        <td className="row-actions">{row.canApprove && <button className="table-action" onClick={() => decide(row, true)}>Approve</button>}{row.canReject && <button className="table-action" onClick={() => decide(row, false)}>Reject</button>}{row.canReverse && <button className="table-action" onClick={() => reverse(row)}>Reverse</button>}</td></tr>)}</tbody></table></div><Pager offset={filter.offset} size={SIZE} hasMore={page.hasMore} onMove={(offset) => setFilter({ ...filter, offset })} /></>
+        : <Empty title={filtered ? "No matching expenses" : "No expenses yet"} text={filtered ? "Change the search or the filters." : "Record rent, transport, wages and similar costs here."} />}</Loaded></div>
+    {ask && <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />}
+  </section>;
+}
+
+function Kinds({ onClose, notify }: { onClose: () => void; notify: (text: string) => void }) {
+  const kinds = useLoad(listExpenseCategories, []);
+  const { busy, failure, submit } = useSubmit();
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const name = textOf(new FormData(form), "name");
+    void submit(async () => { await saveExpenseCategory(null, name, true); form.reset(); await kinds.reload(); notify(`${name} added.`); });
+  }
+  return <FormPanel title="Kinds of expense" text="They group expenses in your reports." onClose={onClose}><form className="inline-create" onSubmit={add}><Field label="Add a kind"><input name="name" required maxLength={80} placeholder="e.g. Rent" /></Field><button className="button primary" disabled={busy}>Add</button></form><FormError failure={failure} />
+    <Loaded from={kinds}>{(rows) => rows.length ? <div className="table-wrap table-note"><table><thead><tr><th>Name</th><th>Status</th><th /></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td><strong>{row.name}</strong></td><td><Status value={row.isActive ? "active" : "inactive"} /></td><td className="row-actions"><button className="table-action" disabled={busy} onClick={() => void submit(async () => { await saveExpenseCategory({ id: row.id, version: row.version }, row.name, !row.isActive); await kinds.reload(); })}>{row.isActive ? "Stop using" : "Use again"}</button></td></tr>)}</tbody></table></div> : <Empty title="No kinds yet" text="Add the costs you pay often." />}</Loaded></FormPanel>;
+}

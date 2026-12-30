@@ -73,7 +73,7 @@ describe("products", () => {
     await type("Base unit", "u-1");
     submit("Save product");
     await waitFor(() => expect(notify).toHaveBeenCalledWith("Soda added."));
-    expect(calls("create_product")[0]?.input).toEqual({ sku: "S-1", name: "Soda", description: null, categoryId: null, baseUnitId: "u-1", qtyScale: 0 });
+    expect(calls("create_product")[0]?.input).toEqual({ sku: "S-1", name: "Soda", description: null, categoryId: null, reorderLevel: null, baseUnitId: "u-1", qtyScale: 0 });
     expect(await screen.findByText("1 Crate = 24 Bottle")).toBeTruthy();
   });
 
@@ -247,7 +247,7 @@ describe("audit history", () => {
 
   it("filters by action, employee, date and text, then pages", async () => {
     render(<AuditPanel />);
-    await screen.findByText("Product: updated");
+    await screen.findByText("Product details updated");
     await screen.findByRole("option", { name: "Asha" });
     await type("Search", "soda");
     await type("Action", "products");

@@ -1,8 +1,9 @@
-//! Business and owner identity: registration, bootstrap, sign-in and sessions.
+//! Identity: registration, staff accounts, sign-in and sessions.
 //! Everything is local; nothing here uses the network.
 
 mod error;
 pub mod password;
+pub mod staff;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -117,6 +118,8 @@ pub struct SessionInfo {
     pub user_id: String,
     pub display_name: String,
     pub is_owner: bool,
+    /// Nothing works until a password chosen by someone else is replaced.
+    pub must_change_password: bool,
 }
 
 struct Session {
@@ -192,6 +195,8 @@ struct Candidate {
     business_id: String,
     user_id: String,
     display_name: String,
+    is_owner: bool,
+    must_change: bool,
     hash: String,
     epoch: i64,
     failures: i64,
@@ -340,7 +345,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
         })
     }
 
-    /// Signs the owner in. Employee sign-in is outside this phase.
+    /// Signs in the owner or an active employee who has an account.
     pub fn login(&self, login: &str, password: Secret) -> Result<SessionInfo, IdentityError> {
         let _gate = lock(&self.gate);
         *lock(&self.session) = None;
@@ -374,7 +379,8 @@ impl<S: Store, C: Clock> Identity<S, C> {
             db.transaction(|tx| {
                 // The account may have changed while the hash was being checked.
                 let changed = tx.execute(
-                    "UPDATE user_auth SET failed_attempts = 0, locked_until = 0
+                    "UPDATE user_auth SET failed_attempts = 0, locked_until = 0,
+                       last_sign_in_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                      WHERE business_id = ?1 AND user_id = ?2 AND auth_epoch = ?3",
                     params![candidate.business_id, candidate.user_id, candidate.epoch],
                 )?;
@@ -397,7 +403,8 @@ impl<S: Store, C: Clock> Identity<S, C> {
         Ok(SessionInfo {
             user_id: candidate.user_id,
             display_name: candidate.display_name,
-            is_owner: true,
+            is_owner: candidate.is_owner,
+            must_change_password: candidate.must_change,
         })
     }
 
@@ -406,11 +413,14 @@ impl<S: Store, C: Clock> Identity<S, C> {
             Ok(db.read(|c| {
                 c.query_row(
                     "SELECT u.business_id, u.id, u.display_name, u.password_hash,
-                            a.auth_epoch, a.failed_attempts, a.locked_until
+                            a.auth_epoch, a.failed_attempts, a.locked_until,
+                            b.owner_user_id IS u.id, a.must_change
                      FROM app_user u
-                     JOIN business b ON b.id = u.business_id AND b.owner_user_id = u.id
+                     JOIN business b ON b.id = u.business_id
                      JOIN user_auth a ON a.business_id = u.business_id AND a.user_id = u.id
-                     WHERE u.login = ?1 AND u.status = 'active' AND b.status = 'active'",
+                     WHERE u.login = ?1 AND u.status = 'active' AND b.status = 'active'
+                       AND NOT EXISTS (SELECT 1 FROM employee e WHERE e.business_id = u.business_id
+                                       AND e.linked_user_id = u.id AND e.status = 'inactive')",
                     [login],
                     |r| {
                         Ok(Candidate {
@@ -421,6 +431,8 @@ impl<S: Store, C: Clock> Identity<S, C> {
                             epoch: r.get(4)?,
                             failures: r.get(5)?,
                             locked_until: r.get(6)?,
+                            is_owner: r.get(7)?,
+                            must_change: r.get(8)?,
                         })
                     },
                 )
@@ -460,7 +472,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
     }
 
     /// Checks expiry and the account, then records activity.
-    fn authenticate(&self) -> Result<(Actor, String), IdentityError> {
+    fn authenticate(&self) -> Result<(Actor, SessionInfo), IdentityError> {
         let mut slot = lock(&self.session);
         let now = self.now();
         let Some(session) = slot.as_mut() else {
@@ -472,22 +484,22 @@ impl<S: Store, C: Clock> Identity<S, C> {
             *slot = None;
             return Err(IdentityError::NotAuthenticated);
         }
-        let row: Option<(String, bool)> = self.store.with_database(|db| {
+        let row: Option<(String, bool, bool)> = self.store.with_database(|db| {
             Ok(db.read(|c| {
                 c.query_row(
-                    "SELECT u.display_name, b.owner_user_id IS u.id
+                    "SELECT u.display_name, b.owner_user_id IS u.id, a.must_change
                      FROM app_user u
                      JOIN business b ON b.id = u.business_id
                      JOIN user_auth a ON a.business_id = u.business_id AND a.user_id = u.id
                      WHERE u.business_id = ?1 AND u.id = ?2 AND a.auth_epoch = ?3
                        AND u.status = 'active' AND b.status = 'active'",
                     params![session.business_id, session.user_id, session.epoch],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
             })?)
         })?;
-        let Some((display_name, is_owner)) = row else {
+        let Some((display_name, is_owner, must_change_password)) = row else {
             *slot = None;
             return Err(IdentityError::NotAuthenticated);
         };
@@ -499,16 +511,73 @@ impl<S: Store, C: Clock> Identity<S, C> {
                 session_id: session.session_id.clone(),
                 is_owner,
             },
-            display_name,
+            SessionInfo {
+                user_id: session.user_id.clone(),
+                display_name,
+                is_owner,
+                must_change_password,
+            },
         ))
     }
 
     pub fn current_session(&self) -> Result<SessionInfo, IdentityError> {
-        let (actor, display_name) = self.authenticate()?;
+        self.authenticate().map(|(_, info)| info)
+    }
+
+    /// Replaces the signed-in person's own password and keeps them signed in.
+    /// Any other open session of theirs ends.
+    pub fn change_password(
+        &self,
+        current: Secret,
+        new: Secret,
+    ) -> Result<SessionInfo, IdentityError> {
+        let _gate = lock(&self.gate);
+        let (actor, info) = self.authenticate()?;
+        password::check_policy(&new.0).map_err(|_| IdentityError::Invalid("newPassword"))?;
+        let login: String = self.store.with_database(|db| {
+            Ok(db.read(|c| {
+                c.query_row(
+                    "SELECT login FROM app_user WHERE business_id = ?1 AND id = ?2",
+                    params![actor.business_id, actor.user_id],
+                    |r| r.get(0),
+                )
+            })?)
+        })?;
+        let candidate = self.find(&login)?.ok_or(IdentityError::NotAuthenticated)?;
+        let wait = (candidate.locked_until - self.unix()).min(MAX_LOCK_SECONDS);
+        if wait > 0 {
+            return Err(IdentityError::LockedOut {
+                retry_after_seconds: wait,
+            });
+        }
+        if current.0.len() > password::MAX_PASSWORD_BYTES
+            || !password::verify(&current.0, &candidate.hash)
+        {
+            self.record_failure(&candidate)?;
+            return Err(IdentityError::InvalidCredentials);
+        }
+        if *current.0 == *new.0 {
+            return Err(IdentityError::Invalid("newPassword"));
+        }
+        let hash = password::hash(&new.0)?;
+        let epoch: i64 = self.store.with_database(|db| {
+            db.transaction(|tx| {
+                let now: String = tx.query_row(&format!("SELECT {NOW}"), [], |r| r.get(0))?;
+                staff::set_password(tx, &actor.business_id, &actor.user_id, &hash, false, &now)?;
+                staff::password_changed(tx, &actor).map_err(|_| IdentityError::Internal)?;
+                Ok::<_, IdentityError>(tx.query_row(
+                    "SELECT auth_epoch FROM user_auth WHERE business_id = ?1 AND user_id = ?2",
+                    params![actor.business_id, actor.user_id],
+                    |r| r.get(0),
+                )?)
+            })
+        })?;
+        if let Some(session) = lock(&self.session).as_mut() {
+            session.epoch = epoch;
+        }
         Ok(SessionInfo {
-            user_id: actor.user_id,
-            display_name,
-            is_owner: actor.is_owner,
+            must_change_password: false,
+            ..info
         })
     }
 
@@ -565,6 +634,8 @@ impl<S: Store, C: Clock> Identity<S, C> {
 impl<S: Store, C: Clock> ActorProvider for Identity<S, C> {
     fn require_actor(&self) -> Result<Actor, ActorError> {
         match self.authenticate() {
+            // A temporary password opens nothing but the form that replaces it.
+            Ok((_, info)) if info.must_change_password => Err(ActorError::NotAuthenticated),
             Ok((actor, _)) => Ok(actor),
             Err(IdentityError::NotAuthenticated) => Err(ActorError::NotAuthenticated),
             Err(_) => Err(ActorError::Unavailable),

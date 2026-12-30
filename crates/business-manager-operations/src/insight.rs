@@ -14,6 +14,7 @@ use serde::Serialize;
 use crate::amounts::format_money;
 use crate::context::{self, Scope, Session};
 use crate::integrity::{self, HealthCheck};
+use crate::stock::LOW_STOCK;
 use crate::{OpsError, Result};
 
 const TREND_DAYS: i64 = 30;
@@ -278,15 +279,15 @@ pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
 pub struct Alert {
     /// `stock_approvals`, `transfers_in_transit`, `sale_drafts`, `out_of_stock`,
     /// `over_credit_limit`, `purchase_approvals`, `supplier_bills_overdue`,
-    /// `expense_approvals`, `cash_differences`, `backup_due` (owner only) or
-    /// `denied_attempts`.
+    /// `expense_approvals`, `cash_differences`, `backup_due` and `no_backup` (owner only),
+    /// `low_stock` or `denied_attempts`.
     pub kind: &'static str,
     pub count: i64,
 }
 
 /// Things that need someone's attention now. An entry disappears once dealt with.
 pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
-    const QUERIES: [(&str, &[&str], &str); 11] = [
+    const QUERIES: [(&str, &[&str], &str); 13] = [
         (
             "stock_approvals",
             &["stock.adjust.approve"],
@@ -313,6 +314,11 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
                JOIN product p ON p.business_id=s.business_id AND p.id=s.product_id AND p.is_active=1
                WHERE s.business_id=?1 AND (?2 OR l.branch_id IN (SELECT value FROM json_each(?3)))
                GROUP BY s.product_id HAVING sum(s.on_hand_base)=0)",
+        ),
+        (
+            "low_stock",
+            &["stock.view"],
+            "",
         ),
         (
             "over_credit_limit",
@@ -357,6 +363,12 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
                    <strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||s.every_days||' days')",
         ),
         (
+            "no_backup",
+            &["owner"],
+            "SELECT count(*) FROM (SELECT 1 FROM sale WHERE business_id=?1 AND status='posted' AND ?2 AND ?3 IS NOT NULL
+               AND NOT (EXISTS(SELECT 1 FROM backup_setting WHERE business_id=?1) AND EXISTS(SELECT 1 FROM recovery_key WHERE business_id=?1 AND confirmed_at IS NOT NULL)) LIMIT 1)",
+        ),
+        (
             "denied_attempts",
             &["audit.view"],
             "SELECT count(*) FROM audit_log WHERE business_id=?1 AND action='access.denied'
@@ -371,8 +383,10 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
             if !all && branches == "[]" {
                 continue;
             }
+            // Products that ran out completely are already counted as out of stock.
+            let low = format!("SELECT count(*) FROM ({LOW_STOCK}) WHERE on_hand>0");
             let count: i64 = session.connection().query_row(
-                sql,
+                if kind == "low_stock" { &low } else { sql },
                 params![session.business_id, all, branches],
                 |row| row.get(0),
             )?;
@@ -389,7 +403,7 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
-    /// `product`, `customer`, `sale` or `employee`.
+    /// `product`, `customer`, `supplier`, `sale` or `employee`.
     pub kind: &'static str,
     pub id: String,
     pub title: String,
@@ -398,7 +412,7 @@ pub struct Hit {
 
 /// Up to five matches of each kind the user may see. Needs two characters.
 pub fn search(db: &Database, actor: &Actor, query: &str) -> Result<Vec<Hit>> {
-    const QUERIES: [(&str, &[&str], &str); 4] = [
+    const QUERIES: [(&str, &[&str], &str); 5] = [
         (
             "product",
             &["product.view"],
@@ -409,6 +423,12 @@ pub fn search(db: &Database, actor: &Actor, query: &str) -> Result<Vec<Hit>> {
             "customer",
             &["customer.view"],
             "SELECT id,name,phone FROM customer WHERE business_id=?1 AND (?2 OR ?3<>'[]')
+               AND (instr(lower(name),?4)>0 OR instr(lower(phone),?4)>0) ORDER BY is_active DESC,lower(name),id LIMIT 5",
+        ),
+        (
+            "supplier",
+            &["supplier.view"],
+            "SELECT id,name,phone FROM supplier WHERE business_id=?1 AND (?2 OR ?3<>'[]')
                AND (instr(lower(name),?4)>0 OR instr(lower(phone),?4)>0) ORDER BY is_active DESC,lower(name),id LIMIT 5",
         ),
         (

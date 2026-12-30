@@ -10,6 +10,8 @@ use business_manager_lib::database::{EncryptedDatabase, DATABASE_FILE, KEY_FILE}
 use business_manager_lib::identity::IdentityState;
 use business_manager_lib::key::KeyProtector;
 use business_manager_lib::worker::Worker;
+use business_manager_licensing::{self as licensing, TrustedKeys};
+use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::Manager;
@@ -32,7 +34,10 @@ struct App {
 
 /// Starts the program on a data folder, even one it cannot open.
 fn start(data: &Path) -> App {
-    let database = Arc::new(EncryptedDatabase::new(Box::new(Plain)));
+    start_trusting(data, TrustedKeys::default())
+}
+fn start_trusting(data: &Path, keys: TrustedKeys) -> App {
+    let database = Arc::new(EncryptedDatabase::new(Box::new(Plain)).with_licence_keys(keys));
     let started = database
         .initialize(&DatabaseContext {
             data_dir: data.to_owned(),
@@ -133,7 +138,7 @@ fn a_business_survives_its_computer() {
     );
     let licence = app.call("licence_status", json!({})).unwrap();
     assert_eq!(licence["state"], "none");
-    assert_eq!(licence["limitsWork"], false);
+    assert_eq!(licence["closed"], false);
     assert!(app
         .call("licence_request", json!({}))
         .unwrap()
@@ -218,4 +223,236 @@ fn a_business_survives_its_computer() {
         .is_file());
     drop(app);
     assert!(start(pc.path()).started);
+}
+
+/// The last month is announced; then everyday work closes, and the owner can
+/// still take everything out and open it again with a new licence.
+#[test]
+fn an_ended_licence_closes_work_but_never_the_way_out() {
+    let vendor = SigningKey::from_bytes(&[9; 32]);
+    let public = vendor.verifying_key().to_bytes();
+    let keys = TrustedKeys::from_json(&format!(
+        r#"{{"keys":[{{"id":"{}","publicKey":"{}"}}]}}"#,
+        licensing::key_id(&public),
+        public
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ))
+    .unwrap();
+    let pc = tempfile::tempdir().unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let app = start_trusting(pc.path(), keys);
+    app.call(
+        "register_business",
+        json!({"registration": {"businessName": "Test Traders", "ownerName": "Owner", "login": "owner", "password": PASSWORD}}),
+    )
+    .unwrap();
+    app.sign_in(PASSWORD).unwrap();
+    let quiet = app.call("licence_notice", json!({})).unwrap();
+    assert_eq!(
+        (&quiet["closed"], &quiet["show"]),
+        (&json!(false), &json!(false))
+    );
+
+    let request = app.call("licence_request", json!({})).unwrap();
+    let request = licensing::read_request(request.as_str().unwrap()).unwrap();
+    let licence = |serial, ends: &str| {
+        licensing::sign_licence(
+            &licensing::Licence {
+                licence_id: "L-1".into(),
+                serial,
+                key_id: licensing::key_id(&public),
+                business_id: request.business_id.clone(),
+                business_name: request.business_name.clone(),
+                edition: "standard".into(),
+                modules: vec![],
+                limits: Default::default(),
+                installations: vec![],
+                standing: licensing::Standing::Active,
+                issued_on: "2026-01-01".into(),
+                starts_on: "2026-01-01".into(),
+                ends_on: Some(ends.into()),
+                refresh_by: None,
+                grace_days: 0,
+                message: String::new(),
+            },
+            &vendor,
+        )
+    };
+    // Staff and settings made while it was open.
+    app.call(
+        "create_employee",
+        json!({"input": {"employeeNumber": "E1", "fullName": "Amina", "phone": null, "email": null, "jobTitle": null, "homeBranchId": null}}),
+    )
+    .unwrap();
+    let ended = app
+        .call("import_licence", json!({"text": licence(1, "2026-01-31")}))
+        .unwrap();
+    assert_eq!(ended["closed"], true);
+    assert_eq!(
+        app.call("licence_notice", json!({})).unwrap()["closed"],
+        true
+    );
+    for cmd in [
+        "my_permissions",
+        "dashboard",
+        "list_branches",
+        "list_staff_accounts",
+    ] {
+        assert_eq!(app.code(cmd, json!({})), "licence_ended", "{cmd}");
+    }
+    assert_eq!(
+        app.call("list_employees", json!({"includeInactive": true}))
+            .unwrap_err(),
+        json!("The licence has ended.")
+    );
+    let out = app
+        .call("export_all_records", json!({"folder": drive.path()}))
+        .unwrap();
+    let staff = fs::read_to_string(Path::new(out["folder"].as_str().unwrap()).join("employee.csv"))
+        .unwrap();
+    assert!(staff.contains("Amina"));
+    let code = app.call("new_recovery_code", json!({})).unwrap();
+    app.call(
+        "confirm_recovery_code",
+        json!({"id": code["id"], "code": code["code"]}),
+    )
+    .unwrap();
+    app.call(
+        "set_backup_settings",
+        json!({"input": {"folder": drive.path(), "everyDays": null, "keepLast": null}}),
+    )
+    .unwrap();
+    app.call("back_up_now", json!({})).unwrap();
+
+    app.call("import_licence", json!({"text": licence(2, "2099-01-31")}))
+        .unwrap();
+    let staff = app
+        .call("list_employees", json!({"includeInactive": true}))
+        .unwrap();
+    assert_eq!(staff[0]["full_name"], "Amina");
+    app.call("dashboard", json!({})).unwrap();
+}
+
+/// One file at a fixed address, as the vendor would publish it.
+fn vendor_address(file: Arc<std::sync::Mutex<Option<String>>>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut asked = [0; 4096];
+            let length = stream.read(&mut asked).unwrap();
+            let asked = String::from_utf8_lossy(&asked[..length]);
+            assert!(
+                asked.starts_with("GET /") && !asked.contains("Traders"),
+                "{asked}"
+            );
+            let (status, body) = match &*file.lock().unwrap() {
+                Some(body) => (200, body.clone()),
+                None => (404, "Not Found".to_owned()),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    address
+}
+
+/// The developer's own program and the customer's, with only the internet between them.
+#[test]
+fn the_developers_decision_arrives_without_anyone_pasting_it() {
+    use business_manager_vendor::{publish, Contact, Decision, SettingsInput, Terms, Vault};
+    let desk = tempfile::tempdir().unwrap();
+    let online = tempfile::tempdir().unwrap();
+    let (mut vault, _) = Vault::create(
+        &desk.path().join("licences.bmvault"),
+        "developer@example.com",
+        PASSWORD,
+    )
+    .unwrap();
+    vault
+        .save_settings(&SettingsInput {
+            contact: "developer@example.com".into(),
+            trial_days: Some(14),
+            place: "folder".into(),
+            target: online.path().to_str().unwrap().into(),
+            branch: String::new(),
+            address: "https://example.com/licences".into(),
+            token: None,
+        })
+        .unwrap();
+    let file = Arc::new(std::sync::Mutex::new(None));
+    let mut keys = vault.trusted().unwrap();
+    keys.address = Some(vendor_address(file.clone()));
+
+    let pc = tempfile::tempdir().unwrap();
+    let app = start_trusting(pc.path(), keys);
+    app.call(
+        "register_business",
+        json!({"registration": {"businessName": "Test Traders", "ownerName": "Owner", "login": "owner", "password": PASSWORD}}),
+    )
+    .unwrap();
+    app.sign_in(PASSWORD).unwrap();
+    let status = app.call("licence_status", json!({})).unwrap();
+    assert_eq!(
+        (&status["trial"], &status["daysLeft"], &status["canFetch"]),
+        (&json!(true), &json!(14), &json!(true))
+    );
+    let early = app.call("fetch_licence", json!({})).unwrap_err();
+    assert!(early["message"].as_str().unwrap().contains("not approved"));
+
+    let put_online = |vault: &mut Vault| {
+        let (place, parcels) = vault.outgoing().unwrap();
+        let (done, problem) = publish::send(&place, &parcels);
+        assert!(problem.is_none());
+        vault.mark_published(&done).unwrap();
+        let sent = fs::read_to_string(online.path().join(&parcels[0].name)).unwrap();
+        *file.lock().unwrap() = Some(sent);
+    };
+    let request = app.call("licence_request", json!({})).unwrap();
+    let terms = Terms {
+        edition: "Standard".into(),
+        starts_on: "2026-01-01".into(),
+        ends_on: Some("2099-12-31".into()),
+        grace_days: 0,
+        branches: None,
+        computers: Some(1),
+        users: None,
+        message: String::new(),
+    };
+    let id = vault
+        .approve(request.as_str().unwrap(), &terms, &Contact::default())
+        .unwrap()
+        .id;
+    put_online(&mut vault);
+    // The owner asks for it at once.
+    let status = app.call("fetch_licence", json!({})).unwrap();
+    assert_eq!(
+        (&status["state"], &status["trial"]),
+        (&json!("valid"), &json!(false))
+    );
+    // A pause arrives in the background, and closes everyday work.
+    vault
+        .decide(&id, Decision::Pause, "Not paid", "Please call me.")
+        .unwrap();
+    put_online(&mut vault);
+    app.call("dashboard", json!({})).unwrap();
+    Worker::new(app.database.clone()).round();
+    assert_eq!(app.code("dashboard", json!({})), "licence_ended");
+    let notice = app.call("licence_notice", json!({})).unwrap();
+    assert_eq!(
+        (&notice["closed"], &notice["message"]),
+        (&json!(true), &json!("Please call me."))
+    );
+    vault.decide(&id, Decision::Resume, "", "").unwrap();
+    put_online(&mut vault);
+    app.call("fetch_licence", json!({})).unwrap();
+    app.call("dashboard", json!({})).unwrap();
 }

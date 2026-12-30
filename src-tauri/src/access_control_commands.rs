@@ -25,7 +25,6 @@ pub struct EmployeePayload {
     pub email: Option<String>,
     pub job_title: Option<String>,
     pub home_branch_id: Option<String>,
-    pub linked_user_id: Option<String>,
 }
 
 impl From<EmployeePayload> for EmployeeInput {
@@ -37,7 +36,8 @@ impl From<EmployeePayload> for EmployeeInput {
             email: value.email,
             job_title: value.job_title,
             home_branch_id: value.home_branch_id,
-            linked_user_id: value.linked_user_id,
+            // Only the staff service links an account to an employee.
+            linked_user_id: None,
         }
     }
 }
@@ -50,11 +50,15 @@ async fn run<T: Send + 'static>(
     let identity = identity.inner().clone();
     let database = database.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let authenticated = identity.require_actor().map_err(|_| AccessError::Unauthorized.to_string())?;
-        database.with_access(|db| {
-            let actor = AccessActor::from_authenticated_actor(db, &authenticated)?;
-            operation(db, &actor)
-        }).map_err(|error| error.to_string())
+        let authenticated = identity
+            .require_actor()
+            .map_err(|_| business_manager_operations::OpsError::NotAuthenticated.to_string())?;
+        database
+            .with_access(|db| {
+                let actor = AccessActor::from_authenticated_actor(db, &authenticated)?;
+                operation(db, &actor)
+            })
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|_| "local operation failed".to_owned())?
@@ -72,7 +76,10 @@ fn new_id() -> Result<String, String> {
 }
 
 fn utc_now() -> String {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
     let days = seconds.div_euclid(86_400);
     let day_seconds = seconds.rem_euclid(86_400);
     let z = days + 719_468;
@@ -97,7 +104,10 @@ pub async fn list_employees(
     database: State<'_, Arc<EncryptedDatabase>>,
     include_inactive: bool,
 ) -> Result<Vec<Employee>, String> {
-    run(identity, database, move |db, actor| AccessControl::list_employees(db, actor, include_inactive)).await
+    run(identity, database, move |db, actor| {
+        AccessControl::list_employees(db, actor, include_inactive)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -111,7 +121,8 @@ pub async fn create_employee(
     let now = utc_now();
     run(identity, database, move |db, actor| {
         AccessControl::create_employee(db, actor, &id, &audit_id, &input.into(), &now)
-    }).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -125,8 +136,19 @@ pub async fn update_employee(
     let audit_id = new_id()?;
     let now = utc_now();
     run(identity, database, move |db, actor| {
-        AccessControl::update_employee(db, actor, &employee_id, &audit_id, &input.into(), &now, reason.as_deref())
-    }).await
+        let mut input = EmployeeInput::from(input);
+        input.linked_user_id = AccessControl::linked_user(db, actor, &employee_id)?;
+        AccessControl::update_employee(
+            db,
+            actor,
+            &employee_id,
+            &audit_id,
+            &input,
+            &now,
+            reason.as_deref(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -140,8 +162,17 @@ pub async fn set_employee_active(
     let audit_id = new_id()?;
     let now = utc_now();
     run(identity, database, move |db, actor| {
-        AccessControl::set_employee_active(db, actor, &employee_id, &audit_id, active, &now, reason.as_deref())
-    }).await
+        AccessControl::set_employee_active(
+            db,
+            actor,
+            &employee_id,
+            &audit_id,
+            active,
+            &now,
+            reason.as_deref(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -149,7 +180,10 @@ pub async fn list_roles(
     identity: State<'_, IdentityState>,
     database: State<'_, Arc<EncryptedDatabase>>,
 ) -> Result<Vec<Role>, String> {
-    run(identity, database, |db, actor| AccessControl::list_roles(db, actor)).await
+    run(identity, database, |db, actor| {
+        AccessControl::list_roles(db, actor)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -157,7 +191,10 @@ pub async fn list_permissions(
     identity: State<'_, IdentityState>,
     database: State<'_, Arc<EncryptedDatabase>>,
 ) -> Result<Vec<Permission>, String> {
-    run(identity, database, |db, actor| AccessControl::list_permissions(db, actor)).await
+    run(identity, database, |db, actor| {
+        AccessControl::list_permissions(db, actor)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -166,7 +203,10 @@ pub async fn role_permissions(
     database: State<'_, Arc<EncryptedDatabase>>,
     role_id: String,
 ) -> Result<Vec<String>, String> {
-    run(identity, database, move |db, actor| AccessControl::role_permissions(db, actor, &role_id)).await
+    run(identity, database, move |db, actor| {
+        AccessControl::role_permissions(db, actor, &role_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -180,7 +220,8 @@ pub async fn create_role(
     let now = utc_now();
     run(identity, database, move |db, actor| {
         AccessControl::create_role(db, actor, &id, &audit_id, &name, &now)
-    }).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -194,8 +235,17 @@ pub async fn set_role_permissions(
     let audit_id = new_id()?;
     let now = utc_now();
     run(identity, database, move |db, actor| {
-        AccessControl::set_role_permissions(db, actor, &role_id, &audit_id, &permissions, &now, reason.as_deref())
-    }).await
+        AccessControl::set_role_permissions(
+            db,
+            actor,
+            &role_id,
+            &audit_id,
+            &permissions,
+            &now,
+            reason.as_deref(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -207,5 +257,8 @@ pub async fn list_audit(
 ) -> Result<Vec<AuditRecord>, String> {
     let limit = limit.unwrap_or(100);
     let offset = offset.unwrap_or(0);
-    run(identity, database, move |db, actor| AccessControl::list_audit(db, actor, limit, offset)).await
+    run(identity, database, move |db, actor| {
+        AccessControl::list_audit(db, actor, limit, offset)
+    })
+    .await
 }

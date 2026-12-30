@@ -1,6 +1,6 @@
 # Business Manager — Licensing Architecture
 
-**Status:** Proposed for owner review. What is built is in the [licensing contract](LICENSING_CONTRACT.md).
+**Status:** Early design, kept for its reasons. What is built, and how approvals travel without a licensing server, is in the [licensing contract](LICENSING_CONTRACT.md).
 
 ## 1. Authority
 

@@ -6,5 +6,5 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   // The central service in server/ has its own tests, run by Node.
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
+  test: { environment: "jsdom", include: ["{src,licence-manager/src}/**/*.test.{ts,tsx}"] },
 });

@@ -71,13 +71,28 @@ dependencies = [
  "argon2",
  "bm-core",
  "business-manager-db",
+ "business-manager-operations",
  "getrandom",
  "hex",
  "rusqlite",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "business-manager-operations"
+version = "0.1.0"
+dependencies = [
+ "bm-core",
+ "business-manager-db",
+ "getrandom",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

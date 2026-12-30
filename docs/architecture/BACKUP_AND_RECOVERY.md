@@ -1,6 +1,6 @@
 # Backup and Recovery (Milestone 12)
 
-**Status:** Implemented and tested in `crates/business-manager-recovery` and over the desktop commands. There are no screens yet. Frequency and number of copies are off until the owner sets them (D-16).
+**Status:** Implemented and tested in `crates/business-manager-recovery` and over the desktop commands. Screens: Business Settings, Backup & recovery; and *Restore a backup* on a new computer or when the records do not open.
 
 ## 1. Keys
 

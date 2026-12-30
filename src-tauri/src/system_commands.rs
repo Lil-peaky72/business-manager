@@ -9,8 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bm_core::actor::{Actor, ActorProvider};
-use business_manager_licensing::installed::{self, LicenceStatus};
-use business_manager_licensing::TrustedKeys;
+use business_manager_licensing::installed::{self, LicenceStatus, Notice};
 use business_manager_operations::{context, OpsError};
 use business_manager_recovery::{
     self as recovery, BackupFile, BackupSettings, BackupStatus, Details, ExportResult, NewCode,
@@ -27,10 +26,8 @@ use zeroize::Zeroizing;
 
 use crate::database::EncryptedDatabase;
 use crate::identity::{IdentityState, Service};
+use crate::licence_fetch;
 
-/// Public keys whose licences this build accepts. Empty until the vendor has
-/// made a signing key; nothing depends on a licence meanwhile.
-const LICENCE_KEYS: &str = include_str!("../resources/trust/licence-keys.json");
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A password or code in transit: wiped on drop and never printed.
@@ -138,10 +135,6 @@ impl Host {
     }
 }
 
-fn trusted_keys() -> TrustedKeys {
-    TrustedKeys::from_json(LICENCE_KEYS).unwrap_or_default()
-}
-
 async fn run<T: Send + 'static>(
     identity: State<'_, IdentityState>,
     database: State<'_, Arc<EncryptedDatabase>>,
@@ -223,9 +216,18 @@ commands! {
         sync::finish_recovery(&host.database, &actor, &host.connected_client()?, &note).map_err(sync_error)
     };
 
+    /// For everyone who signs in, before anything else is shown.
+    licence_notice() -> Notice => |host| {
+        let actor = host.actor()?;
+        host.database.with_operations(|db| installed::notice(db, &actor, host.database.licence_keys()))
+    };
+    licence_notice_seen() -> () => |host| {
+        let actor = host.actor()?;
+        host.database.with_operations(|db| installed::notice_seen(db, &actor))
+    };
     licence_status() -> LicenceStatus => |host| {
         let (actor, key) = (host.actor()?, host.signing_key()?);
-        host.database.with_operations(|db| installed::licence_status(db, &actor, &trusted_keys(), &key))
+        host.database.with_operations(|db| installed::licence_status(db, &actor, host.database.licence_keys(), &key))
     };
     licence_request() -> String => |host| {
         let (actor, key) = (host.actor()?, host.signing_key()?);
@@ -233,7 +235,20 @@ commands! {
     };
     import_licence(text: String) -> LicenceStatus => |host| {
         let (actor, key) = (host.actor()?, host.signing_key()?);
-        host.database.with_operations(|db| installed::import_licence(db, &actor, &trusted_keys(), &key, &text))
+        host.database.with_operations(|db| installed::import_licence(db, &actor, host.database.licence_keys(), &key, &text))
+    };
+
+    /// Fetches the vendor's newest approval now instead of waiting.
+    fetch_licence() -> LicenceStatus => |host| {
+        host.owner()?;
+        match licence_fetch::fetch(&host.database) {
+            Err(OpsError::NotFound(_)) => return Err(OpsError::conflict(
+                "Your vendor has not approved this business yet. Send the request below first.",
+            )),
+            other => other?,
+        };
+        let (actor, key) = (host.actor()?, host.signing_key()?);
+        host.database.with_operations(|db| installed::licence_status(db, &actor, host.database.licence_keys(), &key))
     };
 
     backup_status() -> BackupStatus => |host| {

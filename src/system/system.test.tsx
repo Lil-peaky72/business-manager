@@ -1,0 +1,245 @@
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessOf } from "../access";
+import { EmployeesScreen } from "../admin/EmployeesScreen";
+import { MoneyModule } from "../money/MoneyModule";
+import { InvoicesScreen } from "../purchasing/InvoicesScreen";
+import { ReportsModule } from "../reports/ReportsModule";
+import { Shell } from "../Shell";
+import { BackupPanel } from "./BackupPanel";
+
+type Handler = (args: Record<string, unknown>) => unknown;
+let handlers: Record<string, Handler>;
+const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name === command).map(([, args]) => args as Record<string, unknown>);
+const owner = { userId: "u-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false };
+const quiet = { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null };
+const me = { isOwner: true, any: [] as string[], businessWide: [] as string[], currency: "TZS", today: "2026-12-30", roles: [] as string[] };
+const allow = (codes: string[], isOwner = false) => ({ access: accessOf({ ...me, isOwner, any: codes, businessWide: codes }), notify: vi.fn(), go: vi.fn() });
+const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+beforeEach(() => {
+  handlers = {
+    business_registered: () => true, current_session: () => owner, logout: () => null, licence_notice: () => quiet, licence_notice_seen: () => null, my_permissions: () => me,
+    business_details: () => ({ name: "Test Traders", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "", phone: "", email: "", isActive: true, costingMethod: "fifo" }),
+    dashboard: () => ({ today: "2026-12-30", currency: "TZS", salesThisMonth: null, productsInStock: null, team: null, roles: [], staffRoles: 1, staffRolesWithPermissions: 1 }),
+    system_health: () => ({ percent: "100", checkedAt: "2026-12-30T00:00:00Z", checks: [] }), list_alerts: () => [],
+    list_branches: () => [{ id: "b-1", code: "MAIN", name: "Main", isActive: true }],
+  };
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (command: string, args: Record<string, unknown> = {}) => { const handler = handlers[command]; if (!handler) throw new Error(`unexpected command ${command}`); return handler(args); });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("signing in", () => {
+  it("makes staff replace a temporary password before anything else", async () => {
+    let session = { ...owner, displayName: "Asha Ali", isOwner: false, mustChangePassword: true };
+    handlers.current_session = () => session;
+    handlers.change_password = () => { session = { ...session, mustChangePassword: false }; return session; };
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByText("Welcome, Asha")).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    type("Temporary password", "temporary pass 1");
+    type("New password", "my own long words");
+    type("Type it again", "my own long word");
+    expect((screen.getByLabelText("Type it again") as HTMLInputElement).validationMessage).toMatch(/not the same/);
+    type("Type it again", "my own long words");
+    press("Save and continue");
+    expect(await screen.findByText("Welcome back, Asha!")).toBeTruthy();
+    expect(calls("change_password")[0]).toEqual({ current: "temporary pass 1", newPassword: "my own long words" });
+  });
+
+  it("says why a sign-in failed", async () => {
+    handlers.current_session = () => { throw { code: "not_authenticated" }; };
+    let answer: unknown = { code: "invalid_credentials" };
+    handlers.login = () => { throw answer; };
+    render(<Shell appVersion="1" />);
+    type(await screen.findByLabelText("Username").then(() => "Username"), "owner");
+    type("Password", "x");
+    press("Sign in");
+    expect(await screen.findByText("Username or password is incorrect.")).toBeTruthy();
+    answer = { code: "locked_out", detail: { retry_after_seconds: 120 } };
+    press("Sign in");
+    expect(await screen.findByText("Too many wrong attempts. Try again in 2 minutes.")).toBeTruthy();
+  });
+
+  it("locks when Rust ended the session, and keeps the screen for the same person", async () => {
+    handlers.login = () => owner;
+    render(<Shell appVersion="1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Business Settings" }));
+    type("Business name", "Half typed");
+    handlers.update_business_details = () => { throw { code: "not_authenticated", message: "Sign in again to continue.", field: null }; };
+    press("Save profile");
+    expect(await screen.findByText("Signed out for safety")).toBeTruthy();
+    // The hourly look at the licence fails while locked, and must not discard the page behind.
+    handlers.licence_notice = () => { throw { code: "not_authenticated", message: "Sign in again to continue.", field: null }; };
+    window.dispatchEvent(new Event("licence-changed"));
+    await waitFor(() => expect(calls("licence_notice").length).toBeGreaterThan(1));
+    type("Username", "owner");
+    type("Password", "secret");
+    press("Sign in");
+    await waitFor(() => expect(screen.queryByText("Signed out for safety")).toBeNull());
+    expect((screen.getByLabelText("Business name") as HTMLInputElement).value).toBe("Half typed");
+  });
+
+  it("offers three ways to start on a new computer", async () => {
+    handlers.business_registered = () => false;
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByRole("button", { name: /Set up a new business/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Join my business/ })).toBeTruthy();
+    press(/Restore a backup/);
+    expect(screen.getByLabelText("Backup file")).toBeTruthy();
+  });
+});
+
+describe("licence", () => {
+  const ending = { ...quiet, closesOn: "2027-01-13", daysLeft: 14, show: true, contact: "vendor@example.com" };
+  it("reminds the owner once a day to download everything", async () => {
+    let notice = ending;
+    handlers.licence_notice = () => notice;
+    handlers.licence_notice_seen = () => { notice = { ...ending, show: false }; return null; };
+    handlers.choose_folder = () => "D:\\copy";
+    handlers.export_all_records = () => ({ folder: "D:\\copy\\x", files: 40, rows: 1234 });
+    render(<Shell appVersion="1" />);
+    const dialog = within(await screen.findByRole("dialog", { name: "Your licence ends in 14 days" }));
+    fireEvent.click(dialog.getByRole("button", { name: /Download my information/ }));
+    expect(await dialog.findByText(/40 files with 1,234 rows/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Remind me tomorrow" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  it("tells staff to speak to the owner, without the owner's buttons", async () => {
+    handlers.licence_notice = () => ending;
+    handlers.my_permissions = () => ({ ...me, isOwner: false });
+    render(<Shell appVersion="1" />);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/Tell the owner/)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: /Download/ })).toBeNull();
+  });
+  it("closes everything but the way out when it has ended", async () => {
+    handlers.licence_notice = () => ({ ...quiet, closed: true });
+    handlers.licence_status = () => ({ state: "suspended", licenceId: "BM-1", edition: "Standard", modules: [], limits: { branches: 1, computers: 1, users: null }, usage: { branches: 1, computers: 1, users: 1 }, overLimit: [], endsOn: "2027-01-01", closesOn: "2027-01-01", closed: true, daysLeft: null, clockSetBack: false, canImport: true, trial: false, message: "Please call me.", contact: "vendor@example.com", canFetch: true });
+    handlers.backup_status = () => ({ codeConfirmedAt: null, settings: null, sameDrive: null, overdue: false, backups: [] });
+    render(<Shell appVersion="1" />);
+    expect(await screen.findByRole("heading", { name: "The licence has ended" })).toBeTruthy();
+    expect(await screen.findByText("Please call me.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Download my information/ })).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(calls("my_permissions")).toHaveLength(0);
+  });
+});
+
+describe("staff sign-in", () => {
+  it("gives a username, a temporary password and chosen roles", async () => {
+    handlers.list_employees = () => [{ id: "e-1", employee_number: "E1", full_name: "Asha Ali", phone: null, email: null, job_title: "Seller", home_branch_id: null, linked_user_id: null, status: "active" }];
+    handlers.list_roles = () => [{ id: "r-0", name: "Owner", isSystem: true }, { id: "r-1", name: "Seller", isSystem: false }, { id: "r-2", name: "Cashier", isSystem: false }];
+    handlers.list_staff_accounts = () => [];
+    handlers.save_staff_account = ({ input }) => ({ ...(input as object), login: "asha", userId: "u-2", roles: [] });
+    const props = allow(["employee.view", "role.assign", "role.view"]);
+    render(<EmployeesScreen {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign-in for Asha Ali" }));
+    // The role that matches the position is offered first, and the owner's role never.
+    expect((screen.getByLabelText("Seller") as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByLabelText("Owner")).toBeNull();
+    press("Suggest");
+    const password = (screen.getByLabelText("Temporary password") as HTMLInputElement).value;
+    expect(password).toMatch(/^([a-z2-9]{4}-){3}[a-z2-9]{4}$/);
+    press("Save sign-in");
+    expect(await screen.findByText(password)).toBeTruthy();
+    expect(calls("save_staff_account")[0]).toEqual({ input: { employeeId: "e-1", login: "asha", temporaryPassword: password, roles: [{ roleId: "r-1", branchId: null }] } });
+  });
+});
+
+describe("backup", () => {
+  it("shows the recovery code once and asks for it back", async () => {
+    let ready = false;
+    handlers.backup_status = () => ({ codeConfirmedAt: ready ? "2026-12-30T00:00:00Z" : null, settings: null, sameDrive: null, overdue: false, backups: [] });
+    handlers.new_recovery_code = () => ({ id: "k-1", code: "AAAA-BBBB" });
+    handlers.confirm_recovery_code = ({ code }) => { if (code !== "aaaa bbbb") throw { code: "invalid", message: "That is not the recovery code. Check each group.", field: "code" }; ready = true; return null; };
+    render(<BackupPanel notify={vi.fn()} onSignedOut={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Make my recovery code" }));
+    press("Show my code");
+    expect(await screen.findByText("AAAA")).toBeTruthy();
+    press("I have written it down");
+    expect(screen.queryByText("AAAA")).toBeNull();
+    const box = screen.getByRole("textbox", { name: "Recovery code" });
+    fireEvent.change(box, { target: { value: "wrong" } });
+    press("Finish");
+    expect(await screen.findByText(/not the recovery code/)).toBeTruthy();
+    fireEvent.change(box, { target: { value: "aaaa bbbb" } });
+    press("Finish");
+    expect(await screen.findByText("Step 2: Where and how often")).toBeTruthy();
+  });
+});
+
+describe("money", () => {
+  const account = { id: "a-1", name: "Cash", kind: "cash", branchId: "b-1", branchName: "Main", isDefault: true, isActive: true, version: 1, balance: "5,000", hasOpening: true, openShift: { id: "s-1", openedByName: "Asha", openedAt: "2026-12-30 08:00" }, countPending: false };
+  it("asks why only after a count differs, and never shows the expected amount first", async () => {
+    handlers.list_money_accounts = () => [account];
+    handlers.list_money_counts = () => [];
+    handlers.submit_money_count = ({ input }) => { if (!(input as { reason: string | null }).reason) throw { code: "invalid", message: "The records show TZS 5,000. Say why it differs.", field: "reason" }; return { difference: "-1,000", status: "pending" }; };
+    const props = allow(["cash.close"]);
+    render(<MoneyModule {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Close shift" }));
+    expect(document.body.textContent).not.toContain("5,000");
+    type(/Cash counted/, "4000");
+    fireEvent.click(within(screen.getByRole("region", { name: /Close the shift/ })).getByRole("button", { name: "Close shift" }));
+    fireEvent.change(await screen.findByLabelText("Why is it different?"), { target: { value: "Change given wrongly" } });
+    fireEvent.click(within(screen.getByRole("region", { name: /Close the shift/ })).getByRole("button", { name: "Close shift" }));
+    await waitFor(() => expect(props.notify).toHaveBeenCalledWith("Shift closed. Difference TZS -1,000, waiting for a decision."));
+    const [first, second] = calls("submit_money_count");
+    expect(second!.input).toEqual({ accountId: "a-1", counted: "4000", reason: "Change given wrongly", closeShift: true, acceptNow: false });
+    expect(first!.requestId).not.toBe(second!.requestId);
+  });
+});
+
+describe("supplier invoice", () => {
+  it("is copied from a delivery with other charges, and the total is typed", async () => {
+    const line = { id: "l-1", orderLineId: null, productId: "p-1", sku: "S-1", productName: "Sugar", unitName: "Bag", quantity: "5", baseUnit: "bag", accepted: "5", damaged: "0", invoiced: "0", returned: "0", toInvoice: "5", returnable: "5", unitCost: "100", differenceNote: "" };
+    const receipt = { id: "g-1", number: "MAIN-GRN-1", supplierId: "s-1", supplierName: "Mills", branchId: "b-1", isReversed: false, lines: [line] };
+    handlers.get_goods_receipt = () => receipt;
+    handlers.list_goods_receipts = () => ({ items: [receipt], hasMore: false });
+    handlers.get_supplier = () => ({ id: "s-1", name: "Mills", phone: "", paymentTermsDays: 30, credit: "0", owed: "0" });
+    let sent = 0;
+    handlers.record_supplier_invoice = () => { sent += 1; if (sent === 1) throw { code: "invalid", message: "The lines add up to TZS 550, not the total entered.", field: "total" }; return { id: "i-1", number: "MAIN-BIL-1", supplierName: "Mills", currency: "TZS", outstanding: "550" }; };
+    handlers.get_supplier_invoice = () => { throw new Error("not needed"); };
+    render(<InvoicesScreen {...allow(["supplier.view", "supplier_invoice.record"])} open={vi.fn()} startId="receipt:g-1" />);
+    fireEvent.change(await screen.findByLabelText("Amount for Sugar, MAIN-GRN-1"), { target: { value: "500" } });
+    press("＋ Add a charge");
+    type("What for, charge 1", "Transport");
+    type("Amount, charge 1", "50");
+    type(/Invoice total/, "500");
+    press("Record invoice");
+    expect(await screen.findByText(/add up to TZS 550/)).toBeTruthy();
+    type(/Invoice total/, "550");
+    press("Record invoice");
+    await waitFor(() => expect(calls("record_supplier_invoice")).toHaveLength(2));
+    const [first, second] = calls("record_supplier_invoice");
+    expect(second!.requestId).toBe(first!.requestId);
+    expect((second!.input as { lines: unknown[] }).lines).toEqual([
+      { receiptLineId: "l-1", quantity: "5", inBaseUnits: true, description: null, amount: "500" },
+      { receiptLineId: null, quantity: null, inBaseUnits: false, description: "Transport", amount: "50" },
+    ]);
+  });
+});
+
+describe("reports", () => {
+  it("shows what Rust worked out, marks unknown figures and saves the same report", async () => {
+    handlers.available_reports = () => [{ kind: "profit", title: "Profit estimate", group: "Money", asAtNow: false }, { kind: "stock_on_hand", title: "Stock on hand", group: "Stock", asAtNow: true }];
+    handlers.run_report = ({ request }) => ({ ...(request as object), title: "Profit estimate", branches: ["Main"], currency: "TZS", generatedAt: "2026-12-30T00:00:00Z", generatedBy: "x", columns: [{ key: "line", label: "Line", type: "text" }, { key: "amount", label: "Amount", type: "money" }], rows: [{ link: null, cells: ["Net sales", "900"] }, { link: null, cells: ["Gross profit", null] }], totals: [null, null], notes: ["Costs are estimates."] });
+    handlers.save_report = () => "C:\\profit.csv";
+    const props = allow(["cash.view", "report.export"]);
+    render(<ReportsModule {...props} />);
+    expect(await screen.findByText("900")).toBeTruthy();
+    expect(screen.getByText("Not known")).toBeTruthy();
+    expect(screen.getByText("Costs are estimates.")).toBeTruthy();
+    type("Period", "Last month");
+    await waitFor(() => expect(calls("run_report").at(-1)).toEqual({ request: { kind: "profit", dateFrom: "2026-11-01", dateTo: "2026-11-30", branchId: null } }));
+    press(/Save for Excel/);
+    await waitFor(() => expect(props.notify).toHaveBeenCalledWith(expect.stringContaining("C:\\profit.csv")));
+    type("Report", "stock_on_hand");
+    await waitFor(() => expect(calls("run_report").at(-1)).toEqual({ request: { kind: "stock_on_hand", dateFrom: null, dateTo: null, branchId: null } }));
+  });
+});

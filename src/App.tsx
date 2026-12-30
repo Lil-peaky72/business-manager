@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { appStartup, type StartupReport } from "./commands";
 import { Shell } from "./Shell";
 import { errorAdvice, stepNames } from "./startupMessages";
+import { RestoreForm } from "./system/RestoreForm";
 import { TitleBar } from "./TitleBar";
 
 type State =
@@ -62,10 +63,17 @@ function Startup({ start = appStartup }: { start?: typeof appStartup }) {
           <dt>Error code</dt>
           <dd>{report.code}</dd>
         </dl>
+        {restorable.has(report.code) && <Restore retry={retry} />}
       </Failure>
     );
   }
   return <Shell appVersion={report.appVersion} />;
+}
+
+/** The records here cannot be used, but a backup may still open. */
+const restorable = new Set(["open_failed", "key_unavailable", "integrity_failed", "migration_failed"]);
+function Restore({ retry }: { retry: () => void }) {
+  return <details className="help-answer"><summary>I have a backup and my recovery code</summary><p>Restoring replaces the records on this computer. A copy of the damaged files is kept beside them.</p><RestoreForm onDone={retry} /></details>;
 }
 
 function Failure({ title, retry, children }: { title: string; retry: () => void; children: ReactNode }) {

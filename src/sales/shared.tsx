@@ -1,5 +1,4 @@
-import { useEffect, useId, useState } from "react";
-import { Field, Pill, useLoad, type Tone } from "../ui";
+import { Field, Pill, RecordPicker, type Tone } from "../ui";
 import { listCustomers, type Customer, type Method, type SaleSummary, type Tender } from "./api";
 
 export const methods: [Method, string][] = [["cash", "Cash"], ["mobile_money", "Mobile money"], ["bank", "Bank"]];
@@ -28,17 +27,8 @@ export function SaleState({ sale }: { sale: SaleSummary }) {
 }
 
 const labelOf = (customer: Customer) => (customer.phone ? `${customer.name} · ${customer.phone}` : customer.name);
-/** Searches as you type. Empty means a walk-in customer. */
+const findCustomers = async (search: string) => (await listCustomers({ search, status: "active", limit: 20 })).items;
+/** Empty means a walk-in customer. */
 export function CustomerPicker({ value, onChange }: { value: Customer | null; onChange: (customer: Customer | null) => void }) {
-  const list = useId();
-  const [text, setText] = useState(value ? labelOf(value) : "");
-  const term = text.split(" · ")[0]?.trim() ?? "";
-  const found = useLoad(() => listCustomers({ search: term, status: "active", limit: 20 }), [term]);
-  const options = found.data?.items ?? [];
-  const match = options.find((customer) => labelOf(customer).toLowerCase() === text.trim().toLowerCase()) ?? null;
-  // The answer can arrive after the last keystroke, so the choice follows the match, not the typing.
-  useEffect(() => { if (text.trim() && match && match.id !== value?.id) onChange(match); }, [text, match?.id]);
-  return <><input aria-label="Customer" list={list} value={text} placeholder="Walk-in customer" autoComplete="off" onChange={(event) => { setText(event.target.value); if (value) onChange(null); }} />
-    <datalist id={list}>{options.map((customer) => <option key={customer.id} value={labelOf(customer)} />)}</datalist>
-    {text.trim() && !value && !match && found.data && !found.loading && <small className="field-hint">Choose a name from the list, or clear this for a walk-in customer.</small>}</>;
+  return <RecordPicker label="Customer" value={value} onChange={onChange} search={findCustomers} labelOf={labelOf} placeholder="Walk-in customer" hint="Choose a name from the list, or clear this for a walk-in customer." />;
 }

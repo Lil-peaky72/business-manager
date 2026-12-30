@@ -1,65 +1,76 @@
-# Licensing Contract (Milestone 11)
+# Licensing Contract
 
-**Status:** Offline licences are implemented and tested. Enforcement is **off** and no policy is built in. The online licensing service is a design only.
+**Status:** Implemented and tested. Licensing is **off** until the developer's text is built into the app (`src-tauri/resources/trust/licence-keys.json` holds no key now).
 
-Design and open policy: [Licensing architecture](LICENSING_ARCHITECTURE.md), D-17, D-18.
+## 1. Parts
 
-## 1. What exists
-
-| Part | State |
+| Part | Role |
 |---|---|
-| `crates/business-manager-licensing` | Signs, checks and reads licences; stores imported ones; reports their state |
-| `licence` command-line tool | The vendor issues, renews, suspends, resumes and revokes by hand, offline |
-| App commands | `licence_status`, `licence_request`, `import_licence` (owner only) |
-| Built-in trusted keys | `src-tauri/resources/trust/licence-keys.json`, **empty**. Until the vendor adds a public key, no licence can be imported |
+| `crates/business-manager-licensing` | Reads and checks licences in the customer's app; decides when it closes |
+| `crates/business-manager-vendor` | The developer's register: signing key, customers, approvals, sending |
+| [`licence-manager/`](../../licence-manager/README.md) | The developer's own program. Customers never receive it |
 
-## 2. Formats
+## 2. How an approval reaches the customer
+
+```mermaid
+sequenceDiagram
+  participant C as Customer's app
+  participant D as Licence Manager (developer)
+  participant P as Public address (GitHub or a folder)
+  C->>D: Request text, by WhatsApp or email
+  D->>D: Approve: signed licence, recorded in the register
+  D->>P: Sealed file with a meaningless name
+  C->>P: Looks every 4 hours, or every 15 minutes until approved
+  P-->>C: Sealed file
+  C->>C: Opens it, checks the signature, stores it
+  Note over C,D: Without internet: the developer sends the text, the owner pastes it
+```
+
+- Later renewals, pauses and withdrawals need nothing from the customer.
+- The app only reads one file. It sends nothing about the business.
+- The file's name and key come from the business's random id. A visitor can count files, and learns neither who the customers are nor what a licence says.
+- The address needs no trust: only the developer's signature counts, and an older licence never replaces a newer one.
+
+## 3. What is built into the app
+
+`{"keys":[{"id","publicKey"}],"address","contact","trialDays"}`. It holds no secret. The Licence Manager shows the whole text under Settings.
+
+| Field | Meaning |
+|---|---|
+| `keys` | Public keys that are trusted. Empty: licensing is off |
+| `address` | Where to look for approvals. `null`: by hand only |
+| `contact` | Shown to customers beside the licence |
+| `trialDays` | Days a business works before it is approved. `null`: for ever. Counted from the first start of a version that asks for licences, so an update closes nobody at once |
+
+## 4. Texts
 
 ```text
-BML1.<hex JSON>.<hex Ed25519 signature>     licence, signed by the vendor
+BML1.<hex JSON>.<hex Ed25519 signature>     licence, signed by the developer
 BMR1.<hex JSON>.<hex Ed25519 signature>     request, signed by the computer
 ```
 
-A licence holds: licence id, serial, key id, business id and name, edition, modules, limits (branches, computers, users), computers it is for, standing, issue, start and end dates, refresh date, and grace days. **The grace period is a field of each licence, not a number in the program.**
+A licence holds: id, serial, key id, business id and name, edition, limits (branches, computers, users), computers, standing, dates, days open after the end, and a message to the customer. A request holds: business id and name, computer id, its public key and the app version. Neither holds business records.
 
-A request holds: business id and name, computer id, its public key and the app version. Neither holds any business records.
+## 5. When the app closes
 
-The highest serial counts. An older text of the same licence is refused, so a revocation cannot be undone by importing an earlier one.
-
-## 3. States
-
-`none`, `valid`, `refresh_due`, `grace`, `expired`, `not_started`, `suspended`, `revoked`, `other_computer`.
-
-`limitsWork` in the answer is always `false`: passing a limit or losing a licence is shown and stops nothing. Setting the computer's clock back is reported (`clockSetBack`) and does not lengthen a licence.
-
-**In every state**, reading, reports, export, backup, restore and sending recorded work stay available. No licence state deletes or hides data.
-
-## 4. Vendor procedure
-
-```sh
-cargo run --release --manifest-path crates/business-manager-licensing/Cargo.toml -- keygen vendor.key
-licence public vendor.key                      # goes into licence-keys.json
-licence issue vendor.key register.jsonl request.txt --edition standard --starts 2027-01-01 --ends 2027-12-31 --branches 1 --computers 1
-licence renew | suspend | resume | revoke | add-computer | remove-computer | list | show
-```
-
-- The private key is sealed with a passphrase of at least 16 characters. It is never in the repository, the app or a server that customers reach.
-- Keep one offline copy of the key, apart from its passphrase. If both are lost, no licence can be renewed until a new app version trusts a new key.
-- **Changing keys:** make a new key, ship a version that trusts both, issue with the new one, and drop the old one after its last licence ended.
-- `register.jsonl` records what was issued, when and why. Back it up.
-
-## 5. Online licensing service and vendor control centre (design only)
-
-Not built, because hosting, sign-in for vendor staff and policy are not approved.
-
-| Endpoint | Purpose |
+| Situation | Everyday work |
 |---|---|
-| `POST /v1/licences/refresh` | A signed request from a computer; the answer is the newest licence text, unchanged from the offline format |
-| `POST /v1/activations` | Redeem a one-time activation code for a computer |
-| Vendor side, separate address and sign-in | Issue, renew, suspend, revoke, register changes with a reason |
+| Valid; past a limit; used on another computer of the business | Open. The last two are shown |
+| Last 30 days before closing (last 7 of a trial) | Open, with a notice once a day for each person. The owner's notice offers **Download my information** |
+| Trial over, licence ended (after the days allowed), paused, withdrawn | Closed |
 
-Rules it must keep: its own database, with no link to the synchronization database; no business records; two-person approval or at least an audit for signing; the signing key in an offline or hardware signer; the app keeps working when the service is down.
+When closed, the owner can still download all records, make and restore backups, send a request and enter a licence. Staff see that they should ask the owner. **No licence state deletes data.** Rust refuses the closed commands with `licence_ended`; the screens only follow.
 
-## 6. Limits of protection
+Setting the clock back does not reopen the app. A new licence repairs a clock that once ran ahead.
 
-The app can be changed by someone determined, and the source is public. This design keeps honest customers working; it is not strong copy protection.
+## 6. The developer's file
+
+- One file, encrypted with a random key that is sealed with the password and again with a recovery code on paper (Argon2id, XChaCha20-Poly1305).
+- Five wrong passwords make the program wait 30 seconds. 15 minutes without use close it.
+- Every change writes a new file and keeps the one before. **Keep a copy on another drive:** if the file, or both the password and the code, are lost, no licence can be renewed until a new app version trusts a new key.
+
+## 7. Limits of protection
+
+- A pause reaches a customer only when their computer is online. Without internet, the end date decides. Shorter licences give closer control.
+- The source is public and the app can be changed by someone determined. This keeps honest customers working; it is not strong copy protection.
+- A new trial starts if someone registers a new, empty business. It has none of their records.

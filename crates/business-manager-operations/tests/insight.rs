@@ -2,6 +2,7 @@
 
 mod common;
 
+use business_manager_operations::catalog;
 use business_manager_operations::customers::{self, CustomerInput};
 use business_manager_operations::payments::{Method, Tender};
 use business_manager_operations::pricing::{self, PriceInput};
@@ -348,4 +349,57 @@ fn only_the_owner_edits_the_business_profile_and_it_is_audited() {
     }
     assert_eq!(w.audit_count("business.updated"), 1);
     w.assert_ledger_sound();
+}
+
+#[test]
+fn a_product_at_its_reorder_level_is_listed_until_enough_is_there() {
+    let (mut w, product, piece, store) = trading();
+    let owner = w.owner.clone();
+    let level = |w: &mut World, level: Option<&str>| {
+        let now = catalog::get_product(&w.db, &owner, &product)
+            .unwrap()
+            .product;
+        let input = catalog::ProductInput {
+            sku: now.sku,
+            name: now.name,
+            description: None,
+            category_id: None,
+            base_unit_id: now.base_unit_id,
+            qty_scale: now.qty_scale,
+            reorder_level: level.map(str::to_owned),
+        };
+        catalog::update_product(&mut w.db, &owner, &product, now.version, &input)
+    };
+    let low = |w: &World| {
+        let kinds = insight::alerts(&w.db, &owner).unwrap();
+        let alert = kinds.iter().any(|a| a.kind == "low_stock" && a.count == 1);
+        (stock::low_stock(&w.db, &owner).unwrap(), alert)
+    };
+    assert_eq!(low(&w), (vec![], false));
+    refused!(
+        level(&mut w, Some("2.5")),
+        OpsError::Invalid {
+            field: "reorderLevel",
+            ..
+        }
+    );
+    let saved = level(&mut w, Some("20")).unwrap();
+    assert_eq!(saved.product.reorder_level.as_deref(), Some("20"));
+    assert_eq!(low(&w), (vec![], false));
+    sell(&mut w, "sale-000001", &store, &piece, "80", "80000");
+    let (rows, alert) = low(&w);
+    assert!(alert);
+    assert_eq!(
+        (rows[0].on_hand.as_str(), rows[0].on_order.as_str()),
+        ("20", "0")
+    );
+    // Nothing left is still on the list, and counts as out of stock in the bell.
+    sell(&mut w, "sale-000002", &store, &piece, "20", "20000");
+    let (rows, alert) = low(&w);
+    assert_eq!((rows.len(), alert), (1, false));
+    level(&mut w, None).unwrap();
+    assert_eq!(low(&w), (vec![], false));
+    // The owner is told to back up once there are sales to lose.
+    let alerts = insight::alerts(&w.db, &owner).unwrap();
+    assert!(alerts.iter().any(|a| a.kind == "no_backup"));
 }

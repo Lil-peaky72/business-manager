@@ -39,5 +39,10 @@ switch (command) {
     await code("replace", businessId, deviceId);
     break;
   }
-  default: console.log("commands: keygen FILE | init-db | enrol-code | replace-code BUSINESS_ID DEVICE_ID");
+  // To find the ids that replace-code needs. The prefix starts the document numbers of that computer.
+  case "computers":
+    for (const row of (await withDatabase((c) => c.query("SELECT business_id,device_id,number_prefix,status,to_char(last_seen_at,'YYYY-MM-DD') AS seen FROM device ORDER BY business_id,number_prefix"))).rows)
+      console.log(`${row.business_id}  ${row.device_id}  ${row.number_prefix}  ${row.status}  last seen ${row.seen ?? "never"}`);
+    break;
+  default: console.log("commands: keygen FILE | init-db | enrol-code | computers | replace-code BUSINESS_ID DEVICE_ID");
 }

@@ -2,17 +2,18 @@ import { useState } from "react";
 import type { ScreenProps } from "../access";
 import { Empty, Loaded, PageIntro, longDate, useLoad } from "../ui";
 import { salesReport } from "../operations/api";
+import { PeriodPicker, periods } from "../periods";
 import { listCustomers } from "./api";
 import { methodName } from "./shared";
 
 export function ReportsScreen({ access, go }: ScreenProps) {
   const today = access.me.today;
-  const [dates, setDates] = useState({ from: `${today.slice(0, 8)}01`, to: today });
+  const [dates, setDates] = useState(() => periods(today)[2]![1]);
   const report = useLoad(() => salesReport(dates.from, dates.to), [dates]);
   const owing = useLoad(async () => (access.can("customer.view") ? listCustomers({ owingOnly: true, limit: 200 }) : null), []);
   return <section className="page-stack">
-    <PageIntro title="Reports" subtitle="Worked out now from the sales, returns and payments on this computer." action={<div className="toolbar-actions">
-      <input className="search-input" type="date" aria-label="From date" value={dates.from} onChange={(event) => setDates({ ...dates, from: event.target.value })} /><input className="search-input" type="date" aria-label="To date" value={dates.to} onChange={(event) => setDates({ ...dates, to: event.target.value })} /></div>} />
+    <PageIntro title="Sales overview" subtitle="Worked out now from the sales, returns and payments on this computer." action={<div className="toolbar-actions">
+      <PeriodPicker today={today} value={dates} onChange={setDates} /></div>} />
     <Loaded from={report}>{(data) => {
       const top = Math.max(1, ...data.days.map((day) => day.netMinor));
       const tiles: [string, string][] = [["Net sales", data.net], ["Sold", data.sold], ["Returned", data.returned], ["Discounts given", data.discounts], ["Payments received", data.received], ["Refunds paid", data.refunded], ["Still owed on these sales", data.stillOwed]];

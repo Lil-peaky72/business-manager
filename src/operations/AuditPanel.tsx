@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
-import { Empty, Field, Loaded, PageIntro, useLoad } from "../ui";
+import { Empty, Field, Loaded, PageIntro, Pager, useLoad } from "../ui";
 import { auditActors, searchAudit, type AuditEvent } from "./api";
+import { actionText } from "./auditWords";
 
 const categories: [string, string][] = [
   ["", "All actions"], ["products", "Products & units"], ["categories", "Categories"], ["prices", "Prices"], ["locations", "Branches & locations"],
@@ -9,13 +10,6 @@ const categories: [string, string][] = [
 const PAGE = 50;
 const NO_FILTER = { search: "", category: "" as string, actorUserId: "", dateFrom: "", dateTo: "", offset: 0 };
 
-/** "stock.receipt_posted" reads as "Stock: receipt posted". */
-export function actionText(action: string): string {
-  if (action === "access.denied") return "Access denied";
-  const [subject = action, verb = ""] = action.split(".");
-  const words = `${subject}: ${verb}`.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
 const fieldText = (key: string) => { const words = key.replaceAll("_", " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); };
 function valueText(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -51,7 +45,7 @@ export function AuditPanel({ category = "" }: { category?: string | undefined })
           <td>{event.localTime}</td><td>{event.actorName}</td><td><strong>{actionText(event.action)}</strong></td><td>{event.entityLabel || fieldText(event.entityType)}{event.branchName && <small>{event.branchName}</small>}</td><td className="wrap">{event.reason || "—"}</td>
           <td className="row-actions"><button className="table-action" aria-expanded={openId === event.id} onClick={() => setOpenId(openId === event.id ? null : event.id)}>{openId === event.id ? "Close" : "Details"}</button></td>
         </tr>{openId === event.id && <tr className="detail-row"><td colSpan={6}><EventDetails event={event} /></td></tr>}</Fragment>)}</tbody></table></div>
-        {(filter.offset > 0 || page.hasMore) && <div className="pager"><button className="button secondary" disabled={!filter.offset} onClick={() => change({ offset: Math.max(0, filter.offset - PAGE) })}>← Newer</button><span>Page {filter.offset / PAGE + 1}</span><button className="button secondary" disabled={!page.hasMore} onClick={() => change({ offset: filter.offset + PAGE })}>Older →</button></div>}
+        <Pager offset={filter.offset} size={PAGE} hasMore={page.hasMore} onMove={(offset) => change({ offset })} />
       </> : <Empty title={filtered ? "No matching events" : "No audit events yet"} text={filtered ? "Change or clear the filters." : "Changes to staff, products, prices and stock will appear here."} />}</Loaded>
     </div>
   </section>;

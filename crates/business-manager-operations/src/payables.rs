@@ -574,12 +574,26 @@ const PAYMENT_SELECT: &str = "
   WHERE p.business_id=?1";
 
 fn payment_row(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<SupplierPayment> {
-    let currency: String = row.get(7)?;
+    let (id, currency): (String, String) = (row.get(0)?, row.get(7)?);
+    let mut allocations = Vec::new();
+    let mut statement = session.connection().prepare_cached(
+        "SELECT i.id,i.doc_number,a.amount_minor FROM supplier_allocation a
+         JOIN supplier_invoice i ON i.business_id=a.business_id AND i.id=a.invoice_id
+         WHERE a.business_id=?1 AND a.payment_id=?2 ORDER BY a.rowid",
+    )?;
+    let mut parts = statement.query(params![session.business_id, id])?;
+    while let Some(part) = parts.next()? {
+        allocations.push(SupplierAllocation {
+            invoice_id: part.get(0)?,
+            invoice_number: part.get(1)?,
+            amount: format_money(part.get(2)?, &currency)?,
+        });
+    }
     let direction: String = row.get(2)?;
     let branch_id: String = row.get(10)?;
     let is_reversed: bool = row.get(14)?;
     Ok(SupplierPayment {
-        id: row.get(0)?,
+        id,
         number: row.get(1)?,
         method: row.get(3)?,
         reference: row.get(4)?,
@@ -592,7 +606,7 @@ fn payment_row(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<Supplie
         created_by_name: row.get(13)?,
         reversal_reason: row.get(15)?,
         reversed_by_name: row.get(16)?,
-        allocations: Vec::new(),
+        allocations,
         can_reverse: direction == "out"
             && !is_reversed
             && session.allows("supplier_payment.reverse", Scope::Branch(&branch_id)),
@@ -608,24 +622,10 @@ fn load_payment(session: &Session<'_>, id: &str) -> Result<SupplierPayment> {
         .connection()
         .prepare(&format!("{PAYMENT_SELECT} AND p.id=?2"))?;
     let mut rows = statement.query(params![session.business_id, id])?;
-    let mut payment = match rows.next()? {
-        Some(row) => payment_row(session, row)?,
-        None => return Err(OpsError::NotFound("supplier payment")),
-    };
-    let mut statement = session.connection().prepare(
-        "SELECT i.id,i.doc_number,a.amount_minor FROM supplier_allocation a
-         JOIN supplier_invoice i ON i.business_id=a.business_id AND i.id=a.invoice_id
-         WHERE a.business_id=?1 AND a.payment_id=?2 ORDER BY a.rowid",
-    )?;
-    let mut rows = statement.query(params![session.business_id, id])?;
-    while let Some(row) = rows.next()? {
-        payment.allocations.push(SupplierAllocation {
-            invoice_id: row.get(0)?,
-            invoice_number: row.get(1)?,
-            amount: format_money(row.get(2)?, &payment.currency)?,
-        });
+    match rows.next()? {
+        Some(row) => payment_row(session, row),
+        None => Err(OpsError::NotFound("supplier payment")),
     }
-    Ok(payment)
 }
 
 fn payment_json(payment: &SupplierPayment) -> serde_json::Value {

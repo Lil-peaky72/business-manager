@@ -4,14 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
-description = "Signed licences: checked offline by the app, issued by hand with the vendor's tool"
-default-run = "licence"
-
-[lib]
-
-[[bin]]
-name = "licence"
-path = "src/bin/licence.rs"
+description = "Signed licences: checked offline by the app"
 
 [dependencies]
 bm-core = { path = "../../src-tauri/crates/bm-core" }
@@ -25,11 +18,3 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 
-[dev-dependencies]
-business-manager-identity = { path = "../business-manager-identity" }
-tempfile = "3"
-
-[profile.dev.package.argon2]
-opt-level = 3
-[profile.dev.package.blake2]
-opt-level = 3

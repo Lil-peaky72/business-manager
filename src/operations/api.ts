@@ -2,7 +2,7 @@
  *  Quantities and money cross as exact text; Rust owns all arithmetic. */
 import { invoke } from "@tauri-apps/api/core";
 
-export type MyPermissions = { isOwner: boolean; any: string[]; businessWide: string[]; currency: string; today: string };
+export type MyPermissions = { isOwner: boolean; any: string[]; businessWide: string[]; currency: string; today: string; roles: string[] };
 
 export type Category = { id: string; name: string; parentId: string | null; isActive: boolean; version: number; path: string; depth: number; productCount: number };
 export type CategoryInput = { name: string; parentId: string | null };
@@ -10,13 +10,13 @@ export type Unit = { id: string; name: string; symbol: string };
 export type UnitInput = { name: string; symbol: string };
 export type Product = {
   id: string; sku: string; name: string; description: string; categoryId: string | null; categoryName: string | null;
-  baseUnitId: string; baseUnitName: string; baseUnitSymbol: string; qtyScale: number; isActive: boolean; version: number;
+  baseUnitId: string; baseUnitName: string; baseUnitSymbol: string; qtyScale: number; isActive: boolean; version: number; reorderLevel: string | null;
 };
 export type ProductUnit = { id: string; unitId: string; unitName: string; symbol: string; factorNum: number; factorDen: number; forSale: boolean; forPurchase: boolean; isBase: boolean };
 export type ProductDetail = Product & { baseLocked: boolean; units: ProductUnit[] };
 export type ProductPage = { items: Product[]; hasMore: boolean };
 export type ProductFilter = { search: string; categoryId: string; status: string };
-export type ProductInput = { sku: string; name: string; description: string | null; categoryId: string | null; baseUnitId: string; qtyScale: number };
+export type ProductInput = { sku: string; name: string; description: string | null; categoryId: string | null; baseUnitId: string; qtyScale: number; reorderLevel: string | null };
 export type ProductUnitInput = { unitId: string; factorNum: number; factorDen: number; forSale: boolean; forPurchase: boolean };
 export type ProductOption = { id: string; sku: string; name: string; isActive: boolean; baseUnitSymbol: string; qtyScale: number; units: ProductUnit[] };
 
@@ -34,6 +34,7 @@ export type LocationInput = { branchId: string; kind: string; name: string; addr
 
 export type Balance = { productId: string; sku: string; productName: string; productActive: boolean; locationId: string | null; locationName: string | null; branchName: string | null; onHand: string; unit: string; equivalent: string | null };
 export type BalancePage = { items: Balance[]; hasMore: boolean };
+export type LowStock = { productId: string; sku: string; productName: string; unit: string; onHand: string; reorderLevel: string; onOrder: string };
 export type Position = { asOf: number; items: { productId: string; onHand: string }[] };
 export type Movement = { id: string; localTime: string; movementType: string; locationName: string; sku: string; productName: string; quantity: string; unit: string; sourceNumber: string; actorName: string; isReversed: boolean };
 export type MovementPage = { items: Movement[]; hasMore: boolean };
@@ -95,6 +96,7 @@ export const updateLocation = (id: string, version: number, input: LocationInput
 export const setLocationActive = (id: string, version: number, active: boolean) => invoke<Location>("set_location_active", { id, version, active });
 
 export const listBalances = (filter: { locationId?: string; search?: string; byProduct?: boolean }) => invoke<BalancePage>("list_balances", { filter });
+export const lowStock = () => invoke<LowStock[]>("low_stock");
 export const stockPosition = (locationId: string) => invoke<Position>("stock_position", { locationId });
 export const listMovements = (filter: { locationId?: string; productId?: string; limit?: number; offset?: number }) => invoke<MovementPage>("list_movements", { filter });
 export const listStockDocuments = (filter: { status?: string; locationId?: string }) => invoke<StockDocument[]>("list_stock_documents", { filter });
@@ -111,13 +113,14 @@ export const cancelTransfer = (id: string, reason: string) => invoke<Transfer>("
 export const searchAudit = (filter: AuditFilter) => invoke<AuditPage>("search_audit", { filter });
 export const auditActors = () => invoke<AuditActor[]>("audit_actors");
 
-export type BusinessDetails = { name: string; currency: string; timeZone: string; locale: string; taxNumber: string; address: string; phone: string; email: string; isActive: boolean };
+export type BusinessDetails = { name: string; currency: string; timeZone: string; locale: string; taxNumber: string; address: string; phone: string; email: string; isActive: boolean; costingMethod: CostingMethod };
+export type CostingMethod = "moving_average" | "fifo";
 export type BusinessDetailsInput = { name: string; timeZone: string; locale: string; taxNumber: string | null; address: string | null; phone: string | null; email: string | null };
 export type Figure = { value: string; changePercent: string | null; trend: number[] };
 export type DashboardData = { today: string; currency: string; salesThisMonth: Figure | null; productsInStock: Figure | null; team: Figure | null; roles: { role: string; count: number }[]; staffRoles: number; staffRolesWithPermissions: number };
 export type Health = { percent: string; checks: { code: string; ok: boolean }[]; checkedAt: string };
 export type Alert = { kind: string; count: number };
-export type Hit = { kind: "product" | "customer" | "sale" | "employee"; id: string; title: string; detail: string };
+export type Hit = { kind: "product" | "customer" | "sale" | "employee" | "supplier"; id: string; title: string; detail: string };
 export type SalesReport = {
   dateFrom: string; dateTo: string; currency: string; generatedAt: string; sales: number; sold: string; discounts: string; returned: string; net: string;
   received: string; refunded: string; stillOwed: string;

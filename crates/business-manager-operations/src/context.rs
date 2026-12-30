@@ -54,6 +54,8 @@ pub struct MyPermissions {
     pub business_wide: Vec<String>,
     pub currency: String,
     pub today: String,
+    /// Names of this person's roles.
+    pub roles: Vec<String>,
 }
 
 impl<'c> Session<'c> {
@@ -253,6 +255,11 @@ impl<'c> Session<'c> {
             business_wide,
             currency: self.currency.clone(),
             today: self.today.clone(),
+            roles: self
+                .connection
+                .prepare("SELECT DISTINCT r.name FROM user_role ur JOIN role r ON r.business_id=ur.business_id AND r.id=ur.role_id WHERE ur.business_id=?1 AND ur.user_id=?2 ORDER BY lower(r.name)")?
+                .query_map(params![self.business_id, self.user_id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?,
         })
     }
 
@@ -484,6 +491,15 @@ pub fn write<T>(
         });
     }
     result
+}
+
+/// Work inside a transaction that another trusted service already opened.
+pub fn within<T>(
+    connection: &Connection,
+    actor: &Actor,
+    work: impl FnOnce(&Session<'_>) -> Result<T>,
+) -> Result<T> {
+    work(&Session::open(connection, actor)?)
 }
 
 pub fn my_permissions(db: &Database, actor: &Actor) -> Result<MyPermissions> {

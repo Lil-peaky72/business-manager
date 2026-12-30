@@ -15,6 +15,7 @@ pub enum AccessError {
     Unauthorized,
     NotFound,
     Conflict,
+    LicenceEnded,
     Storage(String),
 }
 
@@ -25,6 +26,7 @@ impl fmt::Display for AccessError {
             Self::Unauthorized => write!(f, "permission denied"),
             Self::NotFound => write!(f, "record not found"),
             Self::Conflict => write!(f, "record conflicts with existing business data"),
+            Self::LicenceEnded => write!(f, "The licence has ended."),
             Self::Storage(_) => write!(f, "local data operation failed"),
         }
     }
@@ -33,7 +35,11 @@ impl std::error::Error for AccessError {}
 impl From<rusqlite::Error> for AccessError {
     fn from(value: rusqlite::Error) -> Self {
         match value {
-            rusqlite::Error::SqliteFailure(ref error, _) if error.code == rusqlite::ErrorCode::ConstraintViolation => Self::Conflict,
+            rusqlite::Error::SqliteFailure(ref error, _)
+                if error.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Self::Conflict
+            }
             other => Self::Storage(other.to_string()),
         }
     }
@@ -63,13 +69,26 @@ impl AccessActor {
     ) -> Result<Self, AccessError> {
         let context = database.read(|connection| {
             connection.query_row(
-                "SELECT b.id, d.id
-                 FROM branch b
-                 JOIN device d ON d.business_id=b.business_id AND d.branch_id=b.id
-                 WHERE b.business_id=?1 AND b.is_active=1 AND d.status='active'
-                 ORDER BY CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id
-                 LIMIT 1",
-                [&actor.business_id],
+                // Someone whose roles are all for other branches acts for one of
+                // those, as long as one computer keeps every branch's records.
+                "WITH here AS (
+                   SELECT b.id AS branch_id, d.id AS device_id FROM branch b
+                   JOIN device d ON d.business_id=b.business_id AND d.branch_id=b.id
+                   WHERE b.business_id=?1 AND b.is_active=1 AND d.status='active'
+                   ORDER BY d.id IS NOT (SELECT device_id FROM sync_connection WHERE id=1),
+                            CASE WHEN b.code='MAIN' THEN 0 ELSE 1 END, b.id
+                   LIMIT 1),
+                 held AS (
+                   SELECT ur.scope_branch_id AS branch_id FROM user_role ur
+                   LEFT JOIN branch b ON b.business_id=ur.business_id AND b.id=ur.scope_branch_id
+                   WHERE ur.business_id=?1 AND ur.user_id=?2
+                     AND (ur.scope_branch_id IS NULL OR b.is_active=1))
+                 SELECT CASE WHEN EXISTS(SELECT 1 FROM held)
+                               AND NOT EXISTS(SELECT 1 FROM held WHERE branch_id IS NULL OR branch_id=here.branch_id)
+                               AND NOT EXISTS(SELECT 1 FROM sync_connection)
+                             THEN (SELECT min(branch_id) FROM held) ELSE here.branch_id END,
+                        here.device_id FROM here",
+                params![actor.business_id, actor.user_id],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
         })?;
@@ -159,7 +178,11 @@ fn validate_employee(input: &EmployeeInput) -> Result<(), AccessError> {
     {
         return Err(AccessError::InvalidInput("employee contact or job details"));
     }
-    if input.email.as_deref().is_some_and(|email| !email.contains('@')) {
+    if input
+        .email
+        .as_deref()
+        .is_some_and(|email| !email.contains('@'))
+    {
         return Err(AccessError::InvalidInput("email address"));
     }
     Ok(())
@@ -168,7 +191,10 @@ fn normalized(value: &str) -> String {
     value.trim().to_owned()
 }
 fn normalized_optional(value: &Option<String>) -> Option<String> {
-    value.as_ref().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+    value
+        .as_ref()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
 }
 
 fn ensure_actor(
@@ -212,9 +238,8 @@ fn ensure_actor(
             SELECT 1 FROM device d JOIN branch b
               ON b.business_id=d.business_id AND b.id=d.branch_id
             WHERE d.business_id=?1 AND d.id=?2 AND d.status='active' AND b.is_active=1
-              AND (?3 IS NULL OR d.branch_id=?3)
         )",
-        params![actor.business_id, actor.device_id, actor.branch_id],
+        params![actor.business_id, actor.device_id],
         |row| row.get(0),
     )?;
     if !device_active {
@@ -233,7 +258,12 @@ fn ensure_actor(
               AND (ur.scope_branch_id IS NULL OR ur.scope_branch_id=?3)
               AND rp.permission_code=?4
         )",
-        params![actor.business_id, actor.user_id, actor.branch_id, permission],
+        params![
+            actor.business_id,
+            actor.user_id,
+            actor.branch_id,
+            permission
+        ],
         |row| row.get(0),
     )?;
     if !allowed {
@@ -274,18 +304,22 @@ fn employee_by_id(
                 home_branch_id, linked_user_id, status
          FROM employee WHERE business_id=?1 AND id=?2",
         params![business_id, employee_id],
-        |row| Ok(Employee {
-            id: row.get(0)?,
-            employee_number: row.get(1)?,
-            full_name: row.get(2)?,
-            phone: row.get(3)?,
-            email: row.get(4)?,
-            job_title: row.get(5)?,
-            home_branch_id: row.get(6)?,
-            linked_user_id: row.get(7)?,
-            status: row.get(8)?,
-        }),
-    ).optional()?.ok_or(AccessError::NotFound)
+        |row| {
+            Ok(Employee {
+                id: row.get(0)?,
+                employee_number: row.get(1)?,
+                full_name: row.get(2)?,
+                phone: row.get(3)?,
+                email: row.get(4)?,
+                job_title: row.get(5)?,
+                home_branch_id: row.get(6)?,
+                linked_user_id: row.get(7)?,
+                status: row.get(8)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or(AccessError::NotFound)
 }
 
 fn ensure_employee_scope(
@@ -293,8 +327,7 @@ fn ensure_employee_scope(
     employee: &Employee,
     is_owner: bool,
 ) -> Result<(), AccessError> {
-    if is_owner || actor.branch_id.as_deref() == employee.home_branch_id.as_deref()
-    {
+    if is_owner || actor.branch_id.as_deref() == employee.home_branch_id.as_deref() {
         return Ok(());
     }
     Err(AccessError::Unauthorized)
@@ -316,24 +349,31 @@ fn append_audit(
     before: Option<serde_json::Value>,
     after: Option<serde_json::Value>,
 ) -> Result<(), AccessError> {
-    let before_json = before.map(|v| serde_json::to_string(&v)).transpose()
+    let before_json = before
+        .map(|v| serde_json::to_string(&v))
+        .transpose()
         .map_err(|e| AccessError::Storage(e.to_string()))?;
-    let after_json = after.map(|v| serde_json::to_string(&v)).transpose()
+    let after_json = after
+        .map(|v| serde_json::to_string(&v))
+        .transpose()
         .map_err(|e| AccessError::Storage(e.to_string()))?;
-    audit::append(tx, &audit::Entry {
-        id: audit_id,
-        business_id: &actor.business_id,
-        branch_id: actor.branch_id.as_deref(),
-        device_id: &actor.device_id,
-        actor_user_id: &actor.user_id,
-        action,
-        entity_type,
-        entity_id,
-        occurred_at,
-        reason,
-        before_json,
-        after_json,
-    })?;
+    audit::append(
+        tx,
+        &audit::Entry {
+            id: audit_id,
+            business_id: &actor.business_id,
+            branch_id: actor.branch_id.as_deref(),
+            device_id: &actor.device_id,
+            actor_user_id: &actor.user_id,
+            action,
+            entity_type,
+            entity_id,
+            occurred_at,
+            reason,
+            before_json,
+            after_json,
+        },
+    )?;
     Ok(())
 }
 
@@ -403,25 +443,60 @@ impl AccessControl {
                     params![actor.business_id, user_id],
                     |row| row.get(0),
                 )?;
-                if !valid { return Err(AccessError::NotFound); }
+                if !valid {
+                    return Err(AccessError::NotFound);
+                }
             }
             tx.execute(
                 "UPDATE employee SET employee_number=?3,full_name=?4,phone=?5,email=?6,
                  job_title=?7,home_branch_id=?8,linked_user_id=?9,updated_at=?10
                  WHERE business_id=?1 AND id=?2",
                 params![
-                    actor.business_id, employee_id, normalized(&input.employee_number),
-                    normalized(&input.full_name), normalized_optional(&input.phone),
-                    normalized_optional(&input.email), normalized_optional(&input.job_title),
-                    input.home_branch_id, input.linked_user_id, now
+                    actor.business_id,
+                    employee_id,
+                    normalized(&input.employee_number),
+                    normalized(&input.full_name),
+                    normalized_optional(&input.phone),
+                    normalized_optional(&input.email),
+                    normalized_optional(&input.job_title),
+                    input.home_branch_id,
+                    input.linked_user_id,
+                    now
                 ],
             )?;
             let after = employee_by_id(tx, &actor.business_id, employee_id)?;
-            append_audit(tx, actor, audit_id, "employee.updated", "employee",
-                Some(employee_id), now, reason, Some(employee_json(&before)?),
-                Some(employee_json(&after)?))?;
+            append_audit(
+                tx,
+                actor,
+                audit_id,
+                "employee.updated",
+                "employee",
+                Some(employee_id),
+                now,
+                reason,
+                Some(employee_json(&before)?),
+                Some(employee_json(&after)?),
+            )?;
             Ok(after)
         })
+    }
+
+    /// The sign-in account of an employee, which an edit must keep.
+    pub fn linked_user(
+        db: &Database,
+        actor: &AccessActor,
+        employee_id: &str,
+    ) -> Result<Option<String>, AccessError> {
+        Ok(db.read(|connection| {
+            connection
+                .query_row(
+                    "SELECT linked_user_id FROM employee WHERE business_id=?1 AND id=?2",
+                    params![actor.business_id, employee_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map(Option::flatten)
+        })?)
     }
 
     pub fn set_employee_active(
@@ -434,19 +509,27 @@ impl AccessControl {
         reason: Option<&str>,
     ) -> Result<Employee, AccessError> {
         db.transaction(|tx| {
-            let permission = if active { "employee.reactivate" } else { "employee.deactivate" };
+            let permission = if active {
+                "employee.reactivate"
+            } else {
+                "employee.deactivate"
+            };
             let owner = ensure_actor(tx, actor, permission)?;
             let before = employee_by_id(tx, &actor.business_id, employee_id)?;
             ensure_employee_scope(actor, &before, owner)?;
             let next = if active { "active" } else { "inactive" };
-            if before.status == next { return Ok(before); }
+            if before.status == next {
+                return Ok(before);
+            }
             if let Some(user_id) = before.linked_user_id.as_deref() {
                 let is_owner: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM business WHERE id=?1 AND owner_user_id=?2)",
                     params![actor.business_id, user_id],
                     |row| row.get(0),
                 )?;
-                if is_owner { return Err(AccessError::Unauthorized); }
+                if is_owner {
+                    return Err(AccessError::Unauthorized);
+                }
                 if active {
                     tx.execute(
                         "UPDATE app_user SET status='active',updated_at=?3
@@ -466,9 +549,22 @@ impl AccessControl {
                 params![actor.business_id, employee_id, next, now],
             )?;
             let after = employee_by_id(tx, &actor.business_id, employee_id)?;
-            append_audit(tx, actor, audit_id, if active { "employee.reactivated" } else { "employee.deactivated" },
-                "employee", Some(employee_id), now, reason, Some(employee_json(&before)?),
-                Some(employee_json(&after)?))?;
+            append_audit(
+                tx,
+                actor,
+                audit_id,
+                if active {
+                    "employee.reactivated"
+                } else {
+                    "employee.deactivated"
+                },
+                "employee",
+                Some(employee_id),
+                now,
+                reason,
+                Some(employee_json(&before)?),
+                Some(employee_json(&after)?),
+            )?;
             Ok(after)
         })
     }
@@ -520,14 +616,30 @@ impl AccessControl {
         }
         db.transaction(|tx| {
             let owner = ensure_actor(tx, actor, "role.create")?;
-            if !owner && actor.branch_id.is_some() { return Err(AccessError::Unauthorized); }
+            if !owner && actor.branch_id.is_some() {
+                return Err(AccessError::Unauthorized);
+            }
             tx.execute(
                 "INSERT INTO role(id,business_id,name,is_system,created_at) VALUES (?1,?2,?3,0,?4)",
                 params![role_id, actor.business_id, normalized(name), now],
             )?;
-            let role = Role { id: role_id.to_owned(), name: normalized(name), is_system: false };
-            append_audit(tx, actor, audit_id, "role.created", "role", Some(role_id),
-                now, None, None, Some(serde_json::json!({"name": role.name})))?;
+            let role = Role {
+                id: role_id.to_owned(),
+                name: normalized(name),
+                is_system: false,
+            };
+            append_audit(
+                tx,
+                actor,
+                audit_id,
+                "role.created",
+                "role",
+                Some(role_id),
+                now,
+                None,
+                None,
+                Some(serde_json::json!({"name": role.name})),
+            )?;
             Ok(role)
         })
     }
@@ -662,23 +774,48 @@ impl AccessControl {
         now: &str,
         reason: Option<&str>,
     ) -> Result<Role, AccessError> {
-        if !required(name, 1, 80) { return Err(AccessError::InvalidInput("role name")); }
+        if !required(name, 1, 80) {
+            return Err(AccessError::InvalidInput("role name"));
+        }
         db.transaction(|tx| {
             let owner = ensure_actor(tx, actor, "role.manage")?;
-            if !owner && actor.branch_id.is_some() { return Err(AccessError::Unauthorized); }
-            let before: Option<(String, i64)> = tx.query_row(
-                "SELECT name,is_system FROM role WHERE business_id=?1 AND id=?2",
-                params![actor.business_id, role_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).optional()?;
-            let Some((old_name, system)) = before else { return Err(AccessError::NotFound); };
-            if system == 1 { return Err(AccessError::Unauthorized); }
-            tx.execute("UPDATE role SET name=?3 WHERE business_id=?1 AND id=?2",
-                params![actor.business_id, role_id, normalized(name)])?;
-            let role = Role { id: role_id.to_owned(), name: normalized(name), is_system: false };
-            append_audit(tx, actor, audit_id, "role.renamed", "role", Some(role_id),
-                now, reason, Some(serde_json::json!({"name": old_name})),
-                Some(serde_json::json!({"name": role.name})))?;
+            if !owner && actor.branch_id.is_some() {
+                return Err(AccessError::Unauthorized);
+            }
+            let before: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT name,is_system FROM role WHERE business_id=?1 AND id=?2",
+                    params![actor.business_id, role_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((old_name, system)) = before else {
+                return Err(AccessError::NotFound);
+            };
+            if system == 1 {
+                return Err(AccessError::Unauthorized);
+            }
+            tx.execute(
+                "UPDATE role SET name=?3 WHERE business_id=?1 AND id=?2",
+                params![actor.business_id, role_id, normalized(name)],
+            )?;
+            let role = Role {
+                id: role_id.to_owned(),
+                name: normalized(name),
+                is_system: false,
+            };
+            append_audit(
+                tx,
+                actor,
+                audit_id,
+                "role.renamed",
+                "role",
+                Some(role_id),
+                now,
+                reason,
+                Some(serde_json::json!({"name": old_name})),
+                Some(serde_json::json!({"name": role.name})),
+            )?;
             Ok(role)
         })
     }
@@ -694,18 +831,20 @@ impl AccessControl {
             let mut statement = connection.prepare(
                 "SELECT code,label,description,sensitive FROM permission_catalog ORDER BY code",
             )?;
-            let rows = statement.query_map([], |row| Ok(Permission {
-                code: row.get(0)?, label: row.get(1)?, description: row.get(2)?,
-                sensitive: row.get::<_, i64>(3)? == 1,
-            }))?;
+            let rows = statement.query_map([], |row| {
+                Ok(Permission {
+                    code: row.get(0)?,
+                    label: row.get(1)?,
+                    description: row.get(2)?,
+                    sensitive: row.get::<_, i64>(3)? == 1,
+                })
+            })?;
             rows.collect()
-        }).map_err(AccessError::from)
+        })
+        .map_err(AccessError::from)
     }
 
-    pub fn list_roles(
-        db: &Database,
-        actor: &AccessActor,
-    ) -> Result<Vec<Role>, AccessError> {
+    pub fn list_roles(db: &Database, actor: &AccessActor) -> Result<Vec<Role>, AccessError> {
         if !Self::has_permission(db, actor, "role.view")? {
             return Err(AccessError::Unauthorized);
         }
@@ -748,7 +887,9 @@ impl AccessControl {
         actor: &AccessActor,
         permission: &str,
     ) -> Result<bool, AccessError> {
-        if !required(permission, 1, 120) { return Err(AccessError::InvalidInput("permission code")); }
+        if !required(permission, 1, 120) {
+            return Err(AccessError::InvalidInput("permission code"));
+        }
         db.read(|connection| {
             if let Some(branch_id) = actor.branch_id.as_deref() {
                 let branch_active: bool = connection.query_row(
@@ -804,7 +945,9 @@ impl AccessControl {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<AuditRecord>, AccessError> {
-        if limit == 0 || limit > 500 { return Err(AccessError::InvalidInput("audit page size")); }
+        if limit == 0 || limit > 500 {
+            return Err(AccessError::InvalidInput("audit page size"));
+        }
         if !Self::has_permission(db, actor, "audit.view")? {
             return Err(AccessError::Unauthorized);
         }
@@ -914,41 +1057,78 @@ mod tests {
     fn owner_can_create_update_and_deactivate_employee_with_atomic_audit() {
         let (mut db, owner) = setup();
         let created = AccessControl::create_employee(
-            &mut db, &owner, "emp-1", "audit-1", &employee_input(Some("staff")),
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-1",
+            &employee_input(Some("staff")),
             "2026-12-29T08:01:00Z",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(created.status, "active");
         assert_eq!(created.linked_user_id.as_deref(), Some("staff"));
 
         let updated = AccessControl::update_employee(
-            &mut db, &owner, "emp-1", "audit-2", &EmployeeInput {
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-2",
+            &EmployeeInput {
                 full_name: "Updated Employee".into(),
                 ..employee_input(Some("staff"))
-            }, "2026-12-29T08:02:00Z", Some("Corrected name"),
-        ).unwrap();
+            },
+            "2026-12-29T08:02:00Z",
+            Some("Corrected name"),
+        )
+        .unwrap();
         assert_eq!(updated.full_name, "Updated Employee");
 
         let inactive = AccessControl::set_employee_active(
-            &mut db, &owner, "emp-1", "audit-3", false,
-            "2026-12-29T08:03:00Z", Some("Employment ended"),
-        ).unwrap();
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-3",
+            false,
+            "2026-12-29T08:03:00Z",
+            Some("Employment ended"),
+        )
+        .unwrap();
         assert_eq!(inactive.status, "inactive");
-        assert!(!AccessControl::has_permission(&db, &AccessActor {
-            user_id: "staff".into(), ..owner.clone()
-        }, "employee.view").unwrap());
+        assert!(!AccessControl::has_permission(
+            &db,
+            &AccessActor {
+                user_id: "staff".into(),
+                ..owner.clone()
+            },
+            "employee.view"
+        )
+        .unwrap());
 
         let edited_while_inactive = AccessControl::update_employee(
-            &mut db, &owner, "emp-1", "audit-inactive-edit", &EmployeeInput {
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-inactive-edit",
+            &EmployeeInput {
                 full_name: "Updated While Inactive".into(),
                 ..employee_input(Some("staff"))
-            }, "2026-12-29T08:03:30Z", Some("Corrected personnel record"),
-        ).unwrap();
+            },
+            "2026-12-29T08:03:30Z",
+            Some("Corrected personnel record"),
+        )
+        .unwrap();
         assert_eq!(edited_while_inactive.status, "inactive");
 
         let active = AccessControl::set_employee_active(
-            &mut db, &owner, "emp-1", "audit-4", true,
-            "2026-12-29T08:04:00Z", Some("Rehired"),
-        ).unwrap();
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-4",
+            true,
+            "2026-12-29T08:04:00Z",
+            Some("Rehired"),
+        )
+        .unwrap();
         assert_eq!(active.status, "active");
         let audit = AccessControl::list_audit(&db, &owner, 20, 0).unwrap();
         assert_eq!(audit.len(), 5);
@@ -958,55 +1138,134 @@ mod tests {
     #[test]
     fn custom_role_permissions_are_enforced_and_branch_scoped() {
         let (mut db, owner) = setup();
-        AccessControl::create_role(&mut db, &owner, "role-viewer", "audit-role", "Branch Viewer",
-            "2026-12-29T08:01:00Z").unwrap();
+        AccessControl::create_role(
+            &mut db,
+            &owner,
+            "role-viewer",
+            "audit-role",
+            "Branch Viewer",
+            "2026-12-29T08:01:00Z",
+        )
+        .unwrap();
         AccessControl::set_role_permissions(
-            &mut db, &owner, "role-viewer", "audit-perms",
-            &["employee.view".into()], "2026-12-29T08:02:00Z", None,
-        ).unwrap();
+            &mut db,
+            &owner,
+            "role-viewer",
+            "audit-perms",
+            &["employee.view".into()],
+            "2026-12-29T08:02:00Z",
+            None,
+        )
+        .unwrap();
         AccessControl::assign_role(
-            &mut db, &owner, "assignment-1", "audit-assign", "staff", "role-viewer",
-            Some("branch-1"), "2026-12-29T08:03:00Z",
-        ).unwrap();
+            &mut db,
+            &owner,
+            "assignment-1",
+            "audit-assign",
+            "staff",
+            "role-viewer",
+            Some("branch-1"),
+            "2026-12-29T08:03:00Z",
+        )
+        .unwrap();
         let staff = AccessActor {
-            business_id: "biz".into(), user_id: "staff".into(),
-            branch_id: Some("branch-1".into()), device_id: "device-1".into(),
+            business_id: "biz".into(),
+            user_id: "staff".into(),
+            branch_id: Some("branch-1".into()),
+            device_id: "device-1".into(),
         };
         assert!(AccessControl::has_permission(&db, &staff, "employee.view").unwrap());
         assert!(!AccessControl::has_permission(&db, &staff, "employee.create").unwrap());
-        let other_branch = AccessActor { branch_id: None, ..staff.clone() };
+        let other_branch = AccessActor {
+            branch_id: None,
+            ..staff.clone()
+        };
         assert!(!AccessControl::has_permission(&db, &other_branch, "employee.view").unwrap());
-        assert_eq!(AccessControl::list_employees(&db, &staff, false).unwrap().len(), 0);
-        assert_eq!(AccessControl::create_employee(
-            &mut db, &staff, "emp-denied", "audit-denied", &employee_input(None),
-            "2026-12-29T08:04:00Z",
-        ).unwrap_err(), AccessError::Unauthorized);
+        assert_eq!(
+            AccessControl::list_employees(&db, &staff, false)
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            AccessControl::create_employee(
+                &mut db,
+                &staff,
+                "emp-denied",
+                "audit-denied",
+                &employee_input(None),
+                "2026-12-29T08:04:00Z",
+            )
+            .unwrap_err(),
+            AccessError::Unauthorized
+        );
     }
 
     #[test]
     fn duplicate_employee_numbers_and_unknown_permissions_are_rejected() {
         let (mut db, owner) = setup();
-        AccessControl::create_employee(&mut db, &owner, "emp-1", "audit-1", &employee_input(None),
-            "2026-12-29T08:01:00Z").unwrap();
-        assert_eq!(AccessControl::create_employee(
-            &mut db, &owner, "emp-2", "audit-2", &employee_input(None),
-            "2026-12-29T08:02:00Z",
-        ).unwrap_err(), AccessError::Conflict);
-        AccessControl::create_role(&mut db, &owner, "role-1", "audit-3", "Test",
-            "2026-12-29T08:03:00Z").unwrap();
-        assert_eq!(AccessControl::set_role_permissions(
-            &mut db, &owner, "role-1", "audit-4", &["not.a.real.permission".into()],
-            "2026-12-29T08:04:00Z", None,
-        ).unwrap_err(), AccessError::InvalidInput("unknown permission code"));
+        AccessControl::create_employee(
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-1",
+            &employee_input(None),
+            "2026-12-29T08:01:00Z",
+        )
+        .unwrap();
+        assert_eq!(
+            AccessControl::create_employee(
+                &mut db,
+                &owner,
+                "emp-2",
+                "audit-2",
+                &employee_input(None),
+                "2026-12-29T08:02:00Z",
+            )
+            .unwrap_err(),
+            AccessError::Conflict
+        );
+        AccessControl::create_role(
+            &mut db,
+            &owner,
+            "role-1",
+            "audit-3",
+            "Test",
+            "2026-12-29T08:03:00Z",
+        )
+        .unwrap();
+        assert_eq!(
+            AccessControl::set_role_permissions(
+                &mut db,
+                &owner,
+                "role-1",
+                "audit-4",
+                &["not.a.real.permission".into()],
+                "2026-12-29T08:04:00Z",
+                None,
+            )
+            .unwrap_err(),
+            AccessError::InvalidInput("unknown permission code")
+        );
     }
 
     #[test]
     fn audit_history_cannot_be_updated_or_deleted() {
         let (mut db, owner) = setup();
-        AccessControl::create_employee(&mut db, &owner, "emp-1", "audit-1", &employee_input(None),
-            "2026-12-29T08:01:00Z").unwrap();
+        AccessControl::create_employee(
+            &mut db,
+            &owner,
+            "emp-1",
+            "audit-1",
+            &employee_input(None),
+            "2026-12-29T08:01:00Z",
+        )
+        .unwrap();
         let result = db.transaction(|tx| -> Result<(), AccessError> {
-            tx.execute("UPDATE audit_log SET reason='tampered' WHERE id='audit-1'", [])?;
+            tx.execute(
+                "UPDATE audit_log SET reason='tampered' WHERE id='audit-1'",
+                [],
+            )?;
             Ok(())
         });
         assert!(result.is_err());

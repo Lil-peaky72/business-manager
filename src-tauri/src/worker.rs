@@ -6,13 +6,18 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use business_manager_operations::OpsError;
 use business_manager_recovery::run_scheduled;
 use business_manager_sync::{is_due, service_address, sync_once, Client, HttpTransport, SyncError};
 
 use crate::database::EncryptedDatabase;
+use crate::licence_fetch;
 use crate::system_commands::{recovery_error, sync_error};
 
 const PAUSE: Duration = Duration::from_secs(15);
+/// How often to look for a renewed, paused or withdrawn licence.
+const LICENCE_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+const RETRY_LICENCE: Duration = Duration::from_secs(15 * 60);
 /// After a failed backup, such as an unplugged drive.
 const RETRY_BACKUP: Duration = Duration::from_secs(60 * 60);
 
@@ -34,6 +39,7 @@ pub fn start(database: Arc<EncryptedDatabase>) {
 pub struct Worker {
     database: Arc<EncryptedDatabase>,
     backup_after: Option<Instant>,
+    licence_after: Option<Instant>,
 }
 
 impl Worker {
@@ -41,6 +47,7 @@ impl Worker {
         Self {
             database,
             backup_after: None,
+            licence_after: None,
         }
     }
 
@@ -49,6 +56,7 @@ impl Worker {
             return;
         }
         self.back_up();
+        self.look_for_licence();
         if let Err(error) = self.exchange() {
             log::warn!("sync: {}", sync_error(error));
         }
@@ -71,6 +79,29 @@ impl Worker {
                 Some(Instant::now() + RETRY_BACKUP)
             }
         };
+    }
+
+    fn look_for_licence(&mut self) {
+        if self.database.licence_keys().address.is_none()
+            || self.licence_after.is_some_and(|at| Instant::now() < at)
+        {
+            return;
+        }
+        let pause = match licence_fetch::fetch(&self.database) {
+            Ok(changed) => {
+                if changed {
+                    log::info!("a newer licence was received");
+                }
+                LICENCE_EVERY
+            }
+            // Not approved yet: a new customer is waiting for it.
+            Err(OpsError::NotFound(_)) => RETRY_LICENCE,
+            Err(error) => {
+                log::warn!("licence: {error}");
+                RETRY_LICENCE
+            }
+        };
+        self.licence_after = Some(Instant::now() + pause);
     }
 
     fn exchange(&self) -> Result<(), SyncError> {

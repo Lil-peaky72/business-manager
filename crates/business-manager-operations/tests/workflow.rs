@@ -47,6 +47,7 @@ fn twelve_step_workflow_persists_across_restart() {
             category_id: Some(soda.clone()),
             base_unit_id: piece.id.clone(),
             qty_scale: 0,
+            reorder_level: None,
         },
     )
     .unwrap();
