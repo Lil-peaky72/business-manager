@@ -5,7 +5,7 @@ on:
   push:
     branches: ["feat/android*"]
   pull_request:
-    paths: ["src/**", "src-tauri/**", "crates/**", "scripts/try-phone.mjs", ".github/workflows/android.yml"]
+    paths: ["src/**", "src-tauri/**", "crates/**", "scripts/*phone.mjs", "scripts/android-project.sh", ".github/workflows/android.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,13 +42,11 @@ jobs:
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           # OpenSSL, inside SQLCipher, looks for this one under an old name.
           echo "TARGET_RANLIB=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" >> "$GITHUB_ENV"
-          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          npx tauri android init --ci --skip-targets-install
-          npx tauri icon src-tauri/icons/bm.svg
+          bash scripts/android-project.sh
       - name: Build
         env:
           BM_NOTICE_CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
-        run: npx tauri android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
+        run: npm run tauri -- android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
       - run: |
           mkdir out
           find src-tauri/gen/android -name "*.apk" -exec ls -l {} \; -exec cp {} out/${{ matrix.name }}.apk \;
@@ -77,6 +75,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$PHONE" > /dev/null
           echo no | "$tools/avdmanager" create avd --name phone --package "$PHONE" --device pixel_5

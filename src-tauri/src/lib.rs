@@ -6,6 +6,8 @@ pub mod identity;
 pub mod key;
 pub mod licence_fetch;
 pub mod operations_commands;
+#[cfg(any(target_os = "android", test))]
+mod published;
 pub mod support;
 pub mod system_commands;
 #[cfg(not(target_os = "android"))]

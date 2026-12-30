@@ -14,9 +14,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::database::EncryptedDatabase;
+use crate::published::newer_phone_app;
 
 const PUBLISHER: &str = "https://api.github.com";
 const NEWEST: &str = "/repos/Lil-peaky72/business-manager/releases/latest";
+const HOME: &str = "https://github.com/Lil-peaky72/business-manager/";
 const FIRST_LOOK: Duration = Duration::from_secs(20);
 const LOOK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_LOOK: Duration = Duration::from_secs(30 * 60);
@@ -63,17 +65,6 @@ impl Updates {
     }
 }
 
-fn numbers(version: &str) -> Option<[u32; 3]> {
-    let mut parts = version
-        .trim_start_matches('v')
-        .splitn(3, '.')
-        .map(str::parse);
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => Some([a, b, c]),
-        _ => None,
-    }
-}
-
 fn state_of<R: Runtime>(app: &AppHandle<R>) -> UpdateState {
     let updates = app.state::<Updates>();
     let progress = updates.lock();
@@ -97,34 +88,18 @@ fn look<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let found = match answer.status {
         // Nothing was published yet.
         404 => None,
-        200 => newer(&answer.body, &app.package_info().version.to_string()),
+        200 => newer_phone_app(&answer.body, &app.package_info().version.to_string(), HOME).map(
+            |(version, address)| NewVersion {
+                version,
+                notes: String::new(),
+                notes_sw: None,
+                address,
+            },
+        ),
         status => return Err(format!("the publisher answered {status}")),
     };
     app.state::<Updates>().lock().found = found;
     Ok(())
-}
-
-/// The published version, if it is newer and there is an app file for phones.
-fn newer(release: &[u8], current: &str) -> Option<NewVersion> {
-    let release: serde_json::Value = serde_json::from_slice(release).ok()?;
-    let version = release["tag_name"].as_str()?.trim_start_matches('v');
-    if numbers(version)? <= numbers(current)? {
-        return None;
-    }
-    let address = release["assets"]
-        .as_array()?
-        .iter()
-        .filter_map(|file| file["browser_download_url"].as_str())
-        .find(|address| {
-            address.starts_with("https://github.com/Lil-peaky72/business-manager/")
-                && address.ends_with(".apk")
-        })?;
-    Some(NewVersion {
-        version: version.to_owned(),
-        notes: String::new(),
-        notes_sw: None,
-        address: address.to_owned(),
-    })
 }
 
 /// Looks now and then while the program is open.

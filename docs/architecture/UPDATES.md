@@ -20,6 +20,8 @@ Nothing is downloaded before someone agrees. Help has **Check now** for someone 
 | The internet stops during the download | Nothing was changed. The person can try again |
 | A sale is being saved | Rust waits for it, closes the file, and only then starts the installer |
 
+On a phone Android installs the app itself: the program finds the version, copies the records and opens the download, and Android refuses a file that another key signed. [The phone app](ANDROID.md).
+
 The installer does not touch the data folder: records, keys and the licence stay.
 
 The program asks GitHub for one small file. It sends nothing about the business; as with any website, GitHub sees the internet address of the computer.
@@ -34,6 +36,7 @@ The program asks GitHub for one small file. It sends nothing about the business;
 | `Business-Manager-<version>-setup.exe` | New customers. Holds everything, also the part of Windows that shows pages |
 | `Business-Manager-<version>-update.exe` | The program itself, for customers who already have it. About 9 MB instead of 307 MB |
 | `latest.json` | What customers' programs read |
+| `Business-Manager-<version>.apk` | Android phones, new and old customers. Prepared only when the secret `ANDROID_KEY` is there |
 
 3. When the checks on `main` are green, the developer opens the draft and presses **Publish release**. Only then do customers see it. To stop offering a version, delete the release; computers that already installed it keep it.
 
