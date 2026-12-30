@@ -1,6 +1,6 @@
 {
   "bundle": {
     "createUpdaterArtifacts": true,
-    "windows": { "webviewInstallMode": { "type": "skip" } }
+    "windows": { "webviewInstallMode": { "type": "skip", "silent": null } }
   }
 }
