@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { ScreenProps } from "../access";
-import { ConfirmDialog, Field, FormError, FormPanel, Loaded, PageIntro, Pill, useLoad, useSubmit, type Ask } from "../ui";
+import { ConfirmDialog, Field, FormError, FormPanel, Loaded, PageIntro, longDate, Pill, useLoad, useSubmit, type Ask } from "../ui";
 import { PrintButton } from "../print";
 import { newRequestId } from "../operations/api";
 import { applyCustomerCredit, discardSaleDraft, getCustomer, getSale, postReturn, postSale, previewReturn, recordPayment, reversePayment, type Customer, type ReturnInput, type Sale } from "./api";
@@ -22,7 +22,7 @@ export function SaleDetails({ id, access, notify, go, onBack, onEdit }: ScreenPr
     <Loaded from={loaded}>{({ sale, customer }) => {
       const hasCredit = customer !== null && customer.credit !== "0" && sale.outstanding !== "0" && access.can("payment.allocate");
       return <>
-        <PageIntro title={sale.number ?? "Draft sale"} subtitle={`${sale.customerName ?? "Walk-in customer"} · ${sale.businessDate} · ${sale.locationName}, ${sale.branchName}`} action={<div className="toolbar-actions">
+        <PageIntro title={sale.number ?? "Draft sale"} subtitle={`${sale.customerName ?? "Walk-in customer"} · ${longDate(sale.businessDate)} · ${sale.locationName}, ${sale.branchName}`} action={<div className="toolbar-actions">
           {sale.status === "posted" && <PrintButton title={sale.number ?? "Sale"} />}
           {sale.canEdit && <button className="button secondary" onClick={() => onEdit(sale)}>Edit draft</button>}
           {sale.canEdit && <button className="button secondary" onClick={() => setAsk({ title: "Discard this draft?", text: "It stays in history but can no longer be completed.", confirm: "Discard draft", reason: "none", run: async () => { await discardSaleDraft({ id: sale.id, version: sale.version }); await done("Draft discarded."); } })}>Discard</button>}
@@ -46,11 +46,11 @@ export function SaleDetails({ id, access, notify, go, onBack, onEdit }: ScreenPr
         </tr>)}</tbody></table></div></div>
         {sale.payments.length > 0 && <div className="panel"><div className="panel-heading"><div><h3>Payments & refunds</h3></div></div><div className="table-wrap"><table><thead><tr><th>Number</th><th>Date</th><th>Method</th><th className="number">Amount</th><th>By</th><th /></tr></thead><tbody>{sale.payments.map((payment) => {
           const here = payment.allocations.find((part) => part.saleId === sale.id)?.amount;
-          return <tr key={payment.id}><td><strong>{payment.number}</strong>{payment.isReversed ? <small>Reversed: {payment.reversalReason}</small> : payment.direction === "out" && <small>Refund</small>}</td><td>{payment.businessDate}</td><td>{methodName(payment.method)}{payment.reference && <small>{payment.reference}</small>}</td>
+          return <tr key={payment.id}><td><strong>{payment.number}</strong>{payment.isReversed ? <small>Reversed: {payment.reversalReason}</small> : payment.direction === "out" && <small>Refund</small>}</td><td>{longDate(payment.businessDate)}</td><td>{methodName(payment.method)}{payment.reference && <small>{payment.reference}</small>}</td>
             <td className="number"><strong>{payment.direction === "out" ? "−" : ""}{here ?? payment.amount}</strong>{here && here !== payment.amount && <small>of {payment.amount}</small>}</td><td>{payment.createdByName}</td>
             <td className="row-actions">{payment.isReversed ? <Pill tone="plain">Reversed</Pill> : payment.canReverse && <button className="table-action" onClick={() => setAsk({ title: `Reverse ${payment.number}?`, text: "For a payment recorded by mistake. The customer owes the amount again.", confirm: "Reverse payment", reason: "required", run: async (reason) => { await reversePayment(payment.id, reason); await done(`${payment.number} reversed.`); } })}>Reverse</button>}</td></tr>;
         })}</tbody></table></div></div>}
-        {sale.returns.length > 0 && <div className="panel"><div className="panel-heading"><div><h3>Returns</h3></div></div><div className="table-wrap"><table><thead><tr><th>Number</th><th>Date</th><th>Reason</th><th className="number">Value</th></tr></thead><tbody>{sale.returns.map((row) => <tr key={row.id}><td><strong>{row.number}</strong></td><td>{row.businessDate}</td><td className="wrap">{row.reason}</td><td className="number">{row.total}</td></tr>)}</tbody></table></div></div>}
+        {sale.returns.length > 0 && <div className="panel"><div className="panel-heading"><div><h3>Returns</h3></div></div><div className="table-wrap"><table><thead><tr><th>Number</th><th>Date</th><th>Reason</th><th className="number">Value</th></tr></thead><tbody>{sale.returns.map((row) => <tr key={row.id}><td><strong>{row.number}</strong></td><td>{longDate(row.businessDate)}</td><td className="wrap">{row.reason}</td><td className="number">{row.total}</td></tr>)}</tbody></table></div></div>}
       </>;
     }}</Loaded>
     {ask && <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />}

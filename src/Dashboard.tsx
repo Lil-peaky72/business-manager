@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import {
-  Activity, ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Box, Building2, CircleAlert, CircleCheck, Clock3, FileText, IdCard, LockKeyhole, Mail, MapPin,
+  Activity, ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Banknote, Box, Building2, CircleAlert, CircleCheck, CircleHelp, Clock3, FileText, IdCard, LockKeyhole, Mail, MapPin,
   Package, PackagePlus, Phone, Receipt, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Tag, Truck, Undo2, UserPlus, Users, Wallet, Zap, type LucideIcon,
 } from "lucide-react";
 import type { ScreenProps } from "./access";
@@ -16,7 +16,7 @@ import { Loaded, longDate, timeAgo, useLoad } from "./ui";
 export function Dashboard({ access, go, session, business }: ScreenProps & { session: SessionInfo; business: BusinessDetails }) {
   const data = useLoad(loadDashboard, []);
   const health = useLoad(systemHealth, []);
-  const activity = useLoad(async () => (access.can("audit.view") ? (await searchAudit({ limit: 4 })).events : null), []);
+  const activity = useLoad(async () => (access.can("audit.view") ? (await searchAudit({ limit: 4 })).events : []), []);
   const failing = health.data?.checks.filter((check) => !check.ok) ?? [];
   const firstName = session.displayName.trim().split(/\s+/)[0];
 
@@ -37,19 +37,19 @@ export function Dashboard({ access, go, session, business }: ScreenProps & { ses
         <HealthStat health={health.data} error={health.error} onOpen={() => go({ page: "settings", tab: "health" })} />
       </section>
 
-      <div className="dash-row row-two">
-        <Card title="Quick Actions" icon={<Zap size={22} className="gold-icon" aria-hidden="true" />}><QuickActions can={access.can} go={go} /></Card>
-        <Card title="Recent Activity" icon={<Clock3 size={22} aria-hidden="true" />} link={access.can("audit.view") ? { label: "View All", open: () => go({ page: "audit" }) } : undefined}>
-          <Loaded from={{ ...activity, data: activity.loading && !activity.data ? null : { events: activity.data } }}>{({ events }) => events?.length ? <ul className="activity-list">{events.map((event) => <ActivityRow key={event.id} event={event} />)}</ul> : <p className="dash-empty">{events ? "Nothing has been recorded yet. Changes to staff, products, sales and stock appear here." : "Your role does not include the audit history."}</p>}</Loaded>
-        </Card>
+      <div className={`dash-row ${access.can("audit.view") ? "row-two" : "row-short"}`}>
+        <Card title="Quick Actions" icon={<Zap size={22} className="gold-icon" aria-hidden="true" />}><QuickActions can={access.can} isOwner={access.me.isOwner} go={go} /></Card>
+        {access.can("audit.view") && <Card title="Recent Activity" icon={<Clock3 size={22} aria-hidden="true" />} link={{ label: "View All", open: () => go({ page: "audit" }) }}>
+          <Loaded from={activity}>{(events) => events?.length ? <ul className="activity-list">{events.map((event) => <ActivityRow key={event.id} event={event} />)}</ul> : <p className="dash-empty">Nothing has been recorded yet. Changes to staff, products, sales and stock appear here.</p>}</Loaded>
+        </Card>}
         <BusinessCard business={business} canEdit={access.me.isOwner} onEdit={() => go({ page: "settings" })} />
       </div>
 
-      <div className="dash-row row-three">
-        <Card title="Employee Overview" icon={<Users size={22} aria-hidden="true" />} link={figures.team ? { label: "View All", open: () => go({ page: "employees" }) } : undefined}>
-          {figures.team ? <div className="overview"><Donut parts={figures.roles} total={Number(figures.team.value)} /><ul>{figures.roles.map((row) => <li key={row.role}><i style={{ background: roleColour(row.role) }} />{row.role}<b>{row.count}</b></li>)}</ul></div> : <p className="dash-empty">Your role does not include employee records.</p>}
-        </Card>
-        <Card title="Role Distribution" icon={<ShieldCheck size={22} className="green-icon" aria-hidden="true" />}>{figures.team ? <RoleBars parts={figures.roles} /> : <p className="dash-empty">Your role does not include employee records.</p>}</Card>
+      <div className={`dash-row ${figures.team ? "row-three" : "row-short"}`}>
+        {figures.team && <Card title="Employee Overview" icon={<Users size={22} aria-hidden="true" />} link={{ label: "View All", open: () => go({ page: "employees" }) }}>
+          <div className="overview"><Donut parts={figures.roles} total={Number(figures.team.value)} /><ul>{figures.roles.map((row) => <li key={row.role}><i style={{ background: roleColour(row.role) }} />{row.role}<b>{row.count}</b></li>)}</ul></div>
+        </Card>}
+        {figures.team && <Card title="Role Distribution" icon={<ShieldCheck size={22} className="green-icon" aria-hidden="true" />}><RoleBars parts={figures.roles} /></Card>}
         <SecurityCard figures={figures} health={health.data} canAudit={access.can("audit.view")} go={go} />
       </div>
     </>; }}</Loaded>
@@ -89,16 +89,24 @@ function Card({ title, icon, link, className = "", children }: { title: string; 
   return <section className={`dash-card ${className}`} aria-label={title}><header>{icon}<h2>{title}</h2>{link && <button onClick={link.open}>{link.label} <ArrowRight size={16} aria-hidden="true" /></button>}</header>{children}</section>;
 }
 
-function QuickActions({ can, go }: { can: (code: string) => boolean; go: (route: Route) => void }) {
+function QuickActions({ can, isOwner, go }: { can: (code: string) => boolean; isOwner: boolean; go: (route: Route) => void }) {
   const actions: [string, LucideIcon, string, Route, boolean][] = [
     ["Add Employee", UserPlus, "green", { page: "employees", tab: "add" }, can("employee.create")],
     ["Manage Roles", ShieldCheck, "blue", { page: "roles", tab: "create" }, can("role.view")],
     ["Set Permissions", LockKeyhole, "violet", { page: "roles" }, can("role.manage")],
     ["Add Product", Package, "green", { page: "sales", tab: "add-product" }, can("product.create")],
     ["View Reports", FileText, "blue", { page: "reports" }, can("sale.view") || can("stock.view")],
-    ["Business Settings", Settings, "gold", { page: "settings" }, true],
+    ["Business Settings", Settings, "gold", { page: "settings" }, isOwner],
+    // For staff, whose roles leave some of those out.
+    ["New Sale", ShoppingCart, "green", { page: "sales", tab: "new" }, can("sale.create") && can("product.view")],
+    ["Customers", Users, "blue", { page: "customers" }, can("customer.view")],
+    ["Record Expense", Wallet, "gold", { page: "money", tab: "add-expense" }, can("expense.create")],
+    ["Cash Shift", Banknote, "green", { page: "money", tab: "counts" }, can("cash.open")],
+    ["Receive Goods", Truck, "violet", { page: "purchasing", tab: "deliveries", id: "new" }, can("goods_receipt.post") && can("supplier.view")],
+    ["Stock", Box, "blue", { page: "inventory" }, can("stock.view")],
+    ["Help", CircleHelp, "gold", { page: "help" }, true],
   ];
-  return <div className="quick-grid">{actions.filter(([, , , , allowed]) => allowed).map(([label, Icon, tone, route]) => <button key={label} className={tone} onClick={() => go(route)}><Icon size={30} strokeWidth={2} aria-hidden="true" /><span>{label}</span></button>)}</div>;
+  return <div className="quick-grid">{actions.filter(([, , , , allowed]) => allowed).slice(0, 6).map(([label, Icon, tone, route]) => <button key={label} className={tone} onClick={() => go(route)}><Icon size={30} strokeWidth={2} aria-hidden="true" /><span>{label}</span></button>)}</div>;
 }
 
 const activityLooks: [string, LucideIcon, string][] = [

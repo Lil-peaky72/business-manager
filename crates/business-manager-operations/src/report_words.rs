@@ -99,7 +99,7 @@ pub fn note(code: &str) -> &'static str {
             "Some goods were recorded without a cost, so figures that depend on them are left empty."
         }
         "cash_is_not_sales" => {
-            "Money in is not the same as sales: it includes old debts paid, owner money and transfers."
+            "Sales and money received are different: a sale on credit counts as a sale before it is paid."
         }
         "not_full_accounts" => {
             "This is not a full set of accounts. It leaves out loans, the wear of equipment and unpaid expenses."

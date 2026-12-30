@@ -119,6 +119,8 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
   const scroller = useRef<HTMLElement>(null);
   const go = useCallback((route: Route) => { setMessage(null); setPlace((old) => ({ route, visit: old.visit + 1 })); scroller.current?.scrollTo?.(0, 0); }, []);
   const notify = useCallback((text: string) => { setMessage({ kind: "success", text }); scroller.current?.scrollTo?.({ top: 0, behavior: "smooth" }); }, []);
+  // A success message has done its job after a while; a problem stays until it is closed.
+  useEffect(() => { if (message?.kind !== "success") return; const timer = setTimeout(() => setMessage(null), 12_000); return () => clearTimeout(timer); }, [message]);
   const fail = (error: unknown) => setMessage({ kind: "error", text: messageOf(error) });
   const closeNotice = () => { onNoticeSeen().catch(fail); };
 
@@ -126,6 +128,7 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
     const { route, visit } = place;
     const visible = pages.filter((page) => !page.needs.length || page.needs.some(access.can));
     const page = visible.find((item) => item.id === route.page) ?? visible[0] ?? pages[0];
+    const roleText = access.me.roles.join(", ") || "Staff";
     return <Letterhead.Provider value={{ business, today: access.me.today }}><div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><LogoMark size={46} /><div><strong>Business Manager</strong><small>Smarter Business. Greater Control.</small></div></div>
@@ -133,11 +136,11 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
           const Icon = icons[item.id];
           return <button key={item.id} title={item.name} className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={24} strokeWidth={1.9} aria-hidden="true" /><span>{item.name}</span></button>;
         })}</nav>
-        <div className="sidebar-business"><span className="shop-tile"><Store size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>{business.name}</strong>{business.address && <small>{business.address}</small>}<em>{access.me.isOwner ? "Owner" : "Staff"}</em></div></div>
+        <div className="sidebar-business"><span className="shop-tile"><Store size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>{business.name}</strong>{business.address && <small>{business.address}</small>}<em>{access.me.isOwner ? "Owner" : roleText}</em></div></div>
         <div className="sidebar-foot"><span className="online-dot" /> v{appVersion} • Offline Ready</div>
       </aside>
       <section className="workspace" ref={scroller}>
-        <TopBar session={session} isOwner={access.me.isOwner} visit={visit} go={go} onSignOut={() => { onSignOut().catch(fail); }} onLock={onLock} onChangePassword={() => setChanging(true)} />
+        <TopBar session={session} role={access.me.isOwner ? "Business Owner" : roleText} visit={visit} go={go} onSignOut={() => { onSignOut().catch(fail); }} onLock={onLock} onChangePassword={() => setChanging(true)} />
         {message && <div className={`notice-bar ${message.kind}`} role="status"><span>{message.text}</span><button onClick={() => setMessage(null)} aria-label="Dismiss">×</button></div>}
         <main className="page-content"><PrintHeader /><h1 className="visually-hidden">{page.name}</h1>
           <Page key={visit} page={page.id} route={route} session={session} business={business} appVersion={appVersion} access={access} notify={notify} go={go} onBusinessChanged={start.reload} onSignedOut={onSignedOut} />

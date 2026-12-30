@@ -2,7 +2,7 @@
  *  Quantities and money cross as exact text; Rust owns all arithmetic. */
 import { invoke } from "@tauri-apps/api/core";
 
-export type MyPermissions = { isOwner: boolean; any: string[]; businessWide: string[]; currency: string; today: string };
+export type MyPermissions = { isOwner: boolean; any: string[]; businessWide: string[]; currency: string; today: string; roles: string[] };
 
 export type Category = { id: string; name: string; parentId: string | null; isActive: boolean; version: number; path: string; depth: number; productCount: number };
 export type CategoryInput = { name: string; parentId: string | null };

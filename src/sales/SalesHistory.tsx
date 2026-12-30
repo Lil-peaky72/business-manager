@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Empty, Loaded, PageIntro, useLoad } from "../ui";
+import { Empty, Loaded, PageIntro, longDate, useLoad } from "../ui";
 import { listSales } from "./api";
 import { SaleState } from "./shared";
 
@@ -21,7 +21,7 @@ export function SalesHistory({ currency, onOpen }: { currency: string; onOpen: (
         <input className="search-input" type="date" aria-label="To date" value={filter.dateTo} onChange={(event) => change({ dateTo: event.target.value })} />
       </div>
       <Loaded from={sales}>{(page) => page.items.length ? <><div className="table-wrap"><table><thead><tr><th>Sale</th><th>Customer</th><th>Date</th><th>Location</th><th className="number">Total ({currency})</th><th className="number">Still owed</th><th>Status</th><th /></tr></thead><tbody>{page.items.map((sale) => <tr key={sale.id}>
-        <td><strong>{sale.number ?? "Draft"}</strong><small>by {sale.postedByName ?? sale.createdByName}</small></td><td>{sale.customerName ?? "Walk-in customer"}</td><td>{sale.businessDate}</td><td>{sale.locationName}<small>{sale.branchName}</small></td>
+        <td><strong>{sale.number ?? "Draft"}</strong><small>by {sale.postedByName ?? sale.createdByName}</small></td><td>{sale.customerName ?? "Walk-in customer"}</td><td>{longDate(sale.businessDate)}</td><td>{sale.locationName}<small>{sale.branchName}</small></td>
         <td className="number"><strong>{sale.total}</strong>{sale.returned !== "0" && <small>{sale.returned} returned</small>}</td><td className="number">{sale.status === "posted" ? sale.outstanding : "—"}</td><td><SaleState sale={sale} /></td>
         <td className="row-actions"><button className="table-action" aria-label={`Open ${sale.number ?? "draft"}`} onClick={() => onOpen(sale.id)}>Open</button></td>
       </tr>)}</tbody></table></div>

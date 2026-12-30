@@ -23,7 +23,7 @@ beforeEach(() => {
     business_registered: true, logout: null,
     current_session: { userId: "owner-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false },
     licence_notice: { closed: false, closesOn: null, daysLeft: null, show: false },
-    my_permissions: { isOwner: true, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-07" },
+    my_permissions: { isOwner: true, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-07", roles: ["Owner"] },
     business_details: { name: "Test Wholesale", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "Arusha", phone: "", email: "", isActive: true, costingMethod: "moving_average" },
     dashboard: { today: "2026-12-07", currency: "TZS", salesThisMonth: figure("8,450,000", "12.5"), productsInStock: figure("2,340", "-3.2"), team: figure("3", null), roles: [{ role: "Owner", count: 1 }, { role: "Driver", count: 1 }, { role: "Seller", count: 1 }], staffRoles: 4, staffRolesWithPermissions: 4 },
     system_health: { percent: "100", checkedAt: "2026-12-07T08:00:00Z", checks: ["database_file", "linked_records", "stock_ledger", "customer_balances", "audit_history"].map((code) => ({ code, ok: true })) },
@@ -112,7 +112,7 @@ describe("navigation", () => {
   });
 
   it("hides pages the role does not include", async () => {
-    answers.my_permissions = { isOwner: false, any: ["product.view"], businessWide: ["product.view"], currency: "TZS", today: "2026-12-07" };
+    answers.my_permissions = { isOwner: false, any: ["product.view"], businessWide: ["product.view"], currency: "TZS", today: "2026-12-07", roles: ["Seller"] };
     render(<App start={async () => started()} />);
     const navigation = await screen.findByRole("navigation");
     expect(within(navigation).getAllByRole("button").map((button) => button.textContent)).toEqual(["Dashboard", "Sales & Products", "Business Settings", "Help & Support"]);
@@ -152,11 +152,13 @@ describe("dashboard", () => {
     render(<App start={async () => started()} />);
     await screen.findByText("Products in Stock");
     expect(screen.queryByText("Total Sales (This Month)")).toBeNull();
-    expect(screen.getAllByText("Your role does not include employee records.")).toHaveLength(2);
+    expect(screen.queryByText("Employee Overview")).toBeNull();
   });
 
   it("opens the page and form behind each quick action", async () => {
     await open();
+    const quick = within(screen.getByRole("region", { name: "Quick Actions" })).getAllByRole("button");
+    expect(quick.map((button) => button.textContent)).toEqual(["Add Employee", "Manage Roles", "Set Permissions", "Add Product", "View Reports", "Business Settings"]);
     fireEvent.click(screen.getByRole("button", { name: "Add Employee" }));
     expect(await screen.findByRole("heading", { name: "New employee" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Dashboard" }));

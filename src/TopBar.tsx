@@ -28,14 +28,14 @@ const hitNames: Record<Hit["kind"], string> = { product: "Product", customer: "C
 
 export const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("") || "?";
 
-export function TopBar({ session, isOwner, visit, go, onSignOut, onLock, onChangePassword }: { session: SessionInfo; isOwner: boolean; visit: number; go: (route: Route) => void; onSignOut: () => void; onLock: () => void; onChangePassword: () => void }) {
+export function TopBar({ session, role, visit, go, onSignOut, onLock, onChangePassword }: { session: SessionInfo; role: string; visit: number; go: (route: Route) => void; onSignOut: () => void; onLock: () => void; onChangePassword: () => void }) {
   const alerts = useLoad(listAlerts, [visit]);
   const waiting = (alerts.data ?? []).filter((alert) => alert.kind in alertText);
   return <header className="topbar">
     <GlobalSearch go={go} />
     <div className="topbar-right">
       <Popover label={waiting.length ? `Notifications, ${waiting.length} need attention` : "Notifications"} className="bell" onOpen={() => void alerts.reload()} button={<><Bell size={26} strokeWidth={1.8} aria-hidden="true" />{waiting.length > 0 && <span className="bell-count">{waiting.length}</span>}</>}>{(close) => <Notifications alerts={waiting} error={alerts.error} open={(route) => { close(); go(route); }} />}</Popover>
-      <Popover label="Your account" className="account" button={<><span className="avatar">{initials(session.displayName)}</span><span className="account-name"><strong>{session.displayName}</strong><small>{isOwner ? "Business Owner" : "Staff"}</small></span><ChevronDown size={18} aria-hidden="true" /></>}>{(close) => <div className="menu">
+      <Popover label="Your account" className="account" button={<><span className="avatar">{initials(session.displayName)}</span><span className="account-name"><strong>{session.displayName}</strong><small>{role}</small></span><ChevronDown size={18} aria-hidden="true" /></>}>{(close) => <div className="menu">
         <button onClick={() => { close(); go({ page: "settings" }); }}><Settings size={17} aria-hidden="true" /> Business settings</button>
         <button onClick={() => { close(); onChangePassword(); }}><KeyRound size={17} aria-hidden="true" /> Change password</button>
         <button onClick={() => { close(); onLock(); }}><LockKeyhole size={17} aria-hidden="true" /> Lock this screen</button>

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Pill, textOf, optionalOf, useLoad, useSubmit, type Ask, type Tone } from "../ui";
+import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, longDate, Pill, textOf, optionalOf, useLoad, useSubmit, type Ask, type Tone } from "../ui";
 import { applicablePrice, listPrices, newRequestId, productOptions, removePrice, setPrice, type AppliedPrice, type Price, type ProductOption } from "./api";
 import type { ScreenProps } from "../access";
 import { ProductPicker } from "./ProductPicker";
@@ -20,6 +20,7 @@ export function PricesScreen({ access, notify }: ScreenProps) {
     <PageIntro title="Prices" subtitle={`Wholesale prices in ${access.me.currency}, per selling unit, with quantity breaks and effective dates.`} />
     <div className="panel"><Loaded from={options}>{(rows) => rows.length ? <div className="picker-row"><Field label="Product"><ProductPicker label="Product" options={rows} value={product} onChange={(next) => { setProduct(next); setAdding(false); }} /></Field></div>
       : <Empty title="No products yet" text="Add a product before setting prices." />}</Loaded></div>
+    {!product && Boolean(options.data?.length) && <div className="panel"><Empty title="Choose a product" text="Its prices for each selling unit appear here, and you can set new ones." /></div>}
     {product && <>
       {adding && <PriceForm key={product.id} product={product} today={access.me.today} currency={access.me.currency} onClose={() => setAdding(false)} onSaved={async () => { setAdding(false); await prices.reload(); notify("Price saved."); }} />}
       <div className="panel"><div className="table-toolbar"><div><h3>{product.name}</h3><p>Amounts are never edited; a new price replaces the old one from its start date</p></div>
@@ -37,7 +38,7 @@ export function PriceTable({ prices, editable, onChanged }: { prices: Price[]; e
   return <><div className="table-wrap"><table><thead><tr><th>Unit</th><th>From quantity</th><th className="number">Price per unit</th><th>Applies</th><th>Status</th><th>Set by</th><th /></tr></thead><tbody>{prices.map((price) => {
     const [tone, label] = states[price.state];
     return <tr key={price.id}><td><strong>{price.unitName}</strong></td><td>{price.isDefault ? "Default price" : `${price.minQuantity} or more`}</td><td className="number"><strong>{price.currency} {price.unitPrice}</strong></td>
-      <td>{price.validFrom}<small>{price.validTo ? `to ${price.validTo}` : "until changed"}</small></td><td><Pill tone={tone}>{label}</Pill>{price.cancelReason && <small>{price.cancelReason}</small>}</td><td>{price.createdByName}</td>
+      <td>{longDate(price.validFrom)}<small>{price.validTo ? `to ${longDate(price.validTo)}` : "until changed"}</small></td><td><Pill tone={tone}>{label}</Pill>{price.cancelReason && <small>{price.cancelReason}</small>}</td><td>{price.createdByName}</td>
       <td className="row-actions">{editable && (price.state === "current" || price.state === "scheduled") && <button className="table-action" onClick={() => setAsk({
         title: `Remove this ${price.unitName} price?`, text: price.state === "current" ? "It stops applying from today. Its history is kept." : "It will not take effect. Its history is kept.", confirm: "Remove price", reason: "required",
         run: async (reason) => { await removePrice(price.id, reason); await onChanged("Price removed."); },

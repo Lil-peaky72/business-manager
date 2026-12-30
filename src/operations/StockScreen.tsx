@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ConfirmDialog, Empty, Loaded, PageIntro, Pager, Pill, useLoad, type Ask, type Tone } from "../ui";
+import { ConfirmDialog, Empty, Loaded, PageIntro, longDate, Pager, Pill, useLoad, type Ask, type Tone } from "../ui";
 import {
   approveStockDocument, cancelTransfer, getStockDocument, listBalances, listLocations, listMovements, listStockDocuments, listTransfers, lowStock,
   productOptions, rejectStockDocument, reverseStockDocument, type Location, type ProductOption, type StockDocument, type Transfer,
@@ -121,7 +121,7 @@ function Entries({ locations, access, changed }: { locations: Location[]; access
     <Loaded from={documents}>{(rows) => rows.length ? <div className="table-wrap"><table><thead><tr><th>Entry</th><th>Location</th><th>Date</th><th>Recorded by</th><th>Status</th><th /></tr></thead><tbody>{rows.map((row) => {
       const [tone, label] = documentStates[row.status];
       return <Fragment key={row.id}><tr>
-        <td><strong>{row.number}</strong><small>{documentNames[row.docType]} · {row.lineCount} {row.lineCount === 1 ? "line" : "lines"}</small></td><td>{row.locationName}</td><td>{row.businessDate}</td><td>{row.createdByName}</td><td><Pill tone={tone}>{label}</Pill></td>
+        <td><strong>{row.number}</strong><small>{documentNames[row.docType]} · {row.lineCount} {row.lineCount === 1 ? "line" : "lines"}</small></td><td>{row.locationName}</td><td>{longDate(row.businessDate)}</td><td>{row.createdByName}</td><td><Pill tone={tone}>{label}</Pill></td>
         <td className="row-actions"><button className="table-action" aria-expanded={openId === row.id} aria-label={`${openId === row.id ? "Close" : "Details"} ${row.number}`} onClick={() => setOpenId(openId === row.id ? null : row.id)}>{openId === row.id ? "Close" : "Details"}</button>
           {row.canApprove && <button className="table-action" onClick={() => setAsk({ title: `Approve ${row.number}?`, text: "The change posts to stock now.", confirm: "Approve and post", reason: "optional", run: async (note) => { await approveStockDocument(row.id, note || null); changed(`${row.number} approved and posted.`); } })}>Approve</button>}
           {row.canReject && <button className="table-action" onClick={() => setAsk({ title: `Reject ${row.number}?`, text: "Stock does not change. The request stays in history.", confirm: "Reject", reason: "required", run: async (note) => { await rejectStockDocument(row.id, note); changed(`${row.number} rejected.`); } })}>Reject</button>}
@@ -158,7 +158,7 @@ function Transfers({ changed }: { changed: (text: string) => void }) {
     const [tone, label] = transferStates[row.status];
     const shown = open?.id === row.id ? open : null;
     return <Fragment key={row.id}><tr>
-      <td><strong>{row.number}</strong><small>{row.lines.length} {row.lines.length === 1 ? "line" : "lines"}</small></td><td>{row.fromLocationName} → {row.toLocationName}</td><td>{row.businessDate}</td><td>{row.createdByName}</td><td><Pill tone={tone}>{label}</Pill>{row.hasDiscrepancy && <small>With discrepancy</small>}</td>
+      <td><strong>{row.number}</strong><small>{row.lines.length} {row.lines.length === 1 ? "line" : "lines"}</small></td><td>{row.fromLocationName} → {row.toLocationName}</td><td>{longDate(row.businessDate)}</td><td>{row.createdByName}</td><td><Pill tone={tone}>{label}</Pill>{row.hasDiscrepancy && <small>With discrepancy</small>}</td>
       <td className="row-actions"><button className="table-action" aria-expanded={!!shown && !shown.receiving} onClick={() => setOpen(shown && !shown.receiving ? null : { id: row.id, receiving: false })}>{shown && !shown.receiving ? "Close" : "Details"}</button>
         {row.canReceive && <button className="table-action" onClick={() => setOpen({ id: row.id, receiving: true })}>Receive</button>}
         {row.canCancel && <button className="table-action" onClick={() => setAsk({ title: `Cancel ${row.number}?`, text: `The stock returns to ${row.fromLocationName}.`, confirm: "Cancel transfer", reason: "required", run: async (reason) => { await cancelTransfer(row.id, reason); changed(`${row.number} cancelled.`); } })}>Cancel</button>}</td>
