@@ -9,7 +9,8 @@ import { CustomersScreen } from "./CustomersScreen";
 import { SalesModule } from "./SalesModule";
 
 const ALL = ["product.view", "sale.view", "sale.create", "sale.post", "sale.discount.override", "payment.receive", "payment.allocate", "payment.reverse", "customer.view", "customer.create", "customer.update", "customer.credit.configure", "return.create", "refund.issue"];
-const unit = { id: "pu-1", unitId: "u-1", unitName: "Piece", symbol: "pc", factorNum: 1, factorDen: 1, forSale: true, forPurchase: true, isBase: true };
+const unit = { id: "pu-1", unitId: "u-1", unitName: "Piece", symbol: "pc", factorNum: 1, factorDen: 1, forSale: true, forPurchase: true, isBase: true, barcode: "600100" };
+const crate = { ...unit, id: "pu-2", unitId: "u-2", unitName: "Crate", factorNum: 24, isBase: false, barcode: "600124" };
 const product = { id: "p-1", sku: "S-1", name: "Soda", isActive: true, baseUnitSymbol: "pc", qtyScale: 0, units: [unit] };
 const juma = { id: "c-1", name: "Juma", phone: "0754", note: "", isActive: true, version: 3, creditAllowed: true, creditLimit: null, owed: "20,000", credit: "500", balance: "19,500" };
 const line = { id: "l-1", productId: "p-1", productUnitId: "pu-1", sku: "S-1", productName: "Soda", unitName: "Piece", quantity: "20", listPrice: "1,000", unitPrice: "1,000", discount: "0", total: "20,000", isOverride: false, overrideByName: null, baseUnit: "pc", baseQuantity: "20", returned: "0", returnable: "20", returnableInUnit: "20" };
@@ -31,7 +32,7 @@ beforeEach(() => {
     list_locations: () => [{ id: "w-1", branchId: "b-1", branchName: "Main", kind: "warehouse", name: "Store", address: "", notes: "", isActive: true, version: 1, stockedProducts: 1 }],
     product_options: () => [product], list_customers: () => ({ items: [juma], hasMore: false }), get_customer: () => juma, list_branches: () => [{ id: "b-1", code: "MAIN", name: "Main", isActive: true }],
     quote_sale: () => quote("20,000"), get_sale: () => sale, post_sale: () => ({ ...sale, paymentState: "paid", outstanding: "0" }),
-    customer_statement: () => ({ customer: juma, currency: "TZS", dateFrom: null, dateTo: null, openingBalance: "0", closingBalance: "19,500", entries: [{ kind: "sale", sourceId: "s-1", number: "MAIN-SAL-000001", businessDate: "2026-12-29", branchName: "Main", change: "20,000", balance: "20,000" }] }),
+    customer_openings: () => [], customer_statement: () => ({ customer: juma, currency: "TZS", dateFrom: null, dateTo: null, openingBalance: "0", closingBalance: "19,500", entries: [{ kind: "sale", sourceId: "s-1", number: "MAIN-SAL-000001", businessDate: "2026-12-29", branchName: "Main", change: "20,000", balance: "20,000" }] }),
   };
   invokeMock.mockImplementation(async (command: string, args: unknown) => {
     const handler = handlers[command];
@@ -57,6 +58,21 @@ describe("new sale", () => {
       sale: { locationId: "w-1", customerId: null, note: null, lines: [{ productUnitId: "pu-1", quantity: "20", unitPrice: null, discount: null }] },
     } });
     expect(await screen.findByRole("heading", { name: "MAIN-SAL-000001" })).toBeTruthy();
+  });
+
+  it("counts what a scanner reads, one pack at a time", async () => {
+    handlers.product_options = () => [{ ...product, units: [unit, crate] }];
+    render(<SalesModule {...props()} tab="new" />);
+    const box = await screen.findByLabelText("Scan barcode");
+    const scan = (code: string) => { fireEvent.change(box, { target: { value: code } }); fireEvent.keyDown(box, { key: "Enter" }); };
+    scan("600100"); scan("600100"); scan("600124");
+    expect(await screen.findByText("Soda, 1 Crate added.")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Quantity, line 1").value).toBe("2");
+    expect(screen.getByLabelText<HTMLInputElement>("Product, line 2").value).toBe("S-1 · Soda");
+    await waitFor(() => expect(calls("quote_sale").at(-1)?.input.lines).toEqual([{ productUnitId: "pu-1", quantity: "2", unitPrice: null, discount: null }, { productUnitId: "pu-2", quantity: "1", unitPrice: null, discount: null }]));
+    scan("999");
+    expect((await screen.findByRole("alert")).textContent).toContain("No product has the code 999.");
+    expect(screen.queryByLabelText("Product, line 3")).toBeNull();
   });
 
   it("sells on credit to a chosen customer", async () => {
@@ -140,7 +156,42 @@ describe("a completed sale", () => {
   });
 });
 
+describe("receipt", () => {
+  it("prints a narrow slip that says what it is", async () => {
+    const printed = vi.spyOn(window, "print").mockImplementation(() => { expect(document.body.classList.contains("printing-receipt")).toBe(true); });
+    vi.stubGlobal("CSSStyleSheet", class { replaceSync(text: string) { expect(text).toContain("size: 58mm"); } });
+    Object.defineProperty(document, "adoptedStyleSheets", { value: [], writable: true, configurable: true });
+    render(<SalesModule {...props()} tab="history" id="s-1" />);
+    await click("Receipt");
+    const dialog = within(await screen.findByRole("dialog", { name: "Print receipt" }));
+    expect(dialog.getByText("Internal record. Not a fiscal receipt or a tax invoice.")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("radio", { name: "58 mm paper" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Print" }));
+    expect(printed).toHaveBeenCalledOnce();
+    expect(document.body.classList.contains("printing-receipt")).toBe(false);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("customers", () => {
+  it("records what was owed from before, and removes a mistake with a reason", async () => {
+    const opening = { id: "o-1", number: "MAIN-OWE-000001", branchId: "b-1", branchName: "Main", owedSince: "2026-03-01", amount: "120,000", outstanding: "120,000", note: "Old book", createdByName: "Owner", removedReason: null, canRemove: true };
+    handlers.record_customer_opening = () => opening;
+    handlers.remove_customer_opening = () => opening;
+    render(<CustomersScreen {...props()} id="c-1" />);
+    await click("Add opening debt");
+    await type("Amount owed (TZS)", "120,000");
+    await type("Owed since", "2026-03-01");
+    handlers.customer_openings = () => [opening];
+    await click("Record debt");
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("MAIN-OWE-000001 recorded."));
+    expect(calls("record_customer_opening")[0]).toEqual({ requestId: expect.stringMatching(/^[0-9a-f]{32}$/), input: { customerId: "c-1", branchId: "b-1", amount: "120,000", owedSince: "2026-03-01", note: null } });
+    await click("Remove");
+    await type("Reason", "Wrong customer");
+    await click("Remove debt");
+    await waitFor(() => expect(calls("remove_customer_opening")).toEqual([{ id: "o-1", reason: "Wrong customer" }]));
+  });
+
   it("shows the statement and opens the sale behind it", async () => {
     render(<CustomersScreen {...props()} id="c-1" />);
     expect(await screen.findByText("+20,000")).toBeTruthy();

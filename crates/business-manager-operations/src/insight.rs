@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 
 use bm_core::actor::Actor;
-use business_manager_db::Database;
-use rusqlite::params;
-use serde::Serialize;
+use business_manager_db::{Database, FOUND_SOUND};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::amounts::format_money;
 use crate::context::{self, Scope, Session};
@@ -122,29 +122,46 @@ fn sales_figure(session: &Session<'_>, days: &[String]) -> Result<Figure> {
 
 fn stock_figure(session: &Session<'_>, days: &[String]) -> Result<Figure> {
     let (all, branches) = session.branches_with(&["stock.view"]);
+    // From what is held now, back through the last days, so years of earlier
+    // movements are not read.
+    let mut held: HashMap<String, i64> = session
+        .connection()
+        .prepare(
+            "SELECT s.product_id,sum(s.on_hand_base) FROM stock_balance s
+             JOIN location l ON l.business_id=s.business_id AND l.id=s.location_id
+             WHERE s.business_id=?1 AND (?2 OR l.branch_id IN (SELECT value FROM json_each(?3)))
+             GROUP BY s.product_id",
+        )?
+        .query_map(params![session.business_id, all, branches], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     let mut statement = session.connection().prepare(
         "SELECT business_date,product_id,sum(qty_base) FROM stock_movement
-         WHERE business_id=?1 AND (?2 OR branch_id IN (SELECT value FROM json_each(?3)))
-         GROUP BY business_date,product_id ORDER BY business_date",
+         WHERE business_id=?1 AND business_date>?4 AND (?2 OR branch_id IN (SELECT value FROM json_each(?3)))
+         GROUP BY business_date,product_id ORDER BY business_date DESC",
     )?;
     let changes = statement
-        .query_map(params![session.business_id, all, branches], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?
+        .query_map(
+            params![session.business_id, all, branches, days[0]],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut held: HashMap<String, i64> = HashMap::new();
     let mut changes = changes.into_iter().peekable();
     let mut trend = Vec::with_capacity(days.len());
-    for day in days {
-        while let Some((_, product, quantity)) = changes.next_if(|(date, _, _)| date <= day) {
-            *held.entry(product).or_default() += quantity;
+    for day in days.iter().rev() {
+        while let Some((_, product, quantity)) = changes.next_if(|(date, _, _)| date > day) {
+            *held.entry(product).or_default() -= quantity;
         }
         trend.push(held.values().filter(|q| **q > 0).count() as i64);
     }
+    trend.reverse();
     let now = trend.last().copied().unwrap_or(0);
     Ok(Figure {
         value: now.to_string(),
@@ -232,7 +249,7 @@ pub fn dashboard(db: &Database, actor: &Actor) -> Result<Dashboard> {
 
 // System health ------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Health {
     /// Share of the checks that passed.
@@ -242,27 +259,32 @@ pub struct Health {
     pub checked_at: String,
 }
 
-/// Runs the checks now. Nothing is remembered from an earlier run.
-pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
-    let (checked_at, records) = context::read(db, actor, |session| {
-        Ok((
-            session.now.clone(),
-            integrity::record_checks(session.connection(), &session.business_id)?,
-        ))
-    })?;
+const LAST_HEALTH: &str = "health.last";
+
+/// Runs the checks now. With years of records this takes a while, so the host
+/// gives it a second connection and keeps the outcome with [`save_health`].
+pub fn check_health(db: &Database) -> Result<Health> {
     let file = db.integrity_check()?;
     let file_ok =
         file.integrity_messages.len() == 1 && file.integrity_messages[0].eq_ignore_ascii_case("ok");
     let mut checks = vec![
         HealthCheck {
-            code: "database_file",
+            code: "database_file".into(),
             ok: file_ok,
         },
         HealthCheck {
-            code: "linked_records",
+            code: "linked_records".into(),
             ok: file.foreign_key_violations == 0,
         },
     ];
+    let (checked_at, records) = db.read(|c| {
+        let (now, business): (String, String) = c.query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now'),id FROM business LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((now, integrity::record_checks(c, &business)?))
+    })?;
     checks.extend(records);
     let passed = checks.iter().filter(|c| c.ok).count();
     Ok(Health {
@@ -270,6 +292,72 @@ pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
         checks,
         checked_at,
     })
+}
+
+/// The checks for anyone who is signed in, made now.
+pub fn system_health(db: &Database, actor: &Actor) -> Result<Health> {
+    context::read(db, actor, |_| Ok(()))?;
+    check_health(db)
+}
+
+/// Keeps the outcome for the dashboard.
+pub fn save_health(db: &mut Database, health: &Health) -> Result<()> {
+    let text = serde_json::to_string(health).map_err(|e| OpsError::Storage(e.to_string()))?;
+    db.replicate(|tx| {
+        tx.execute(
+            "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,?3)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![LAST_HEALTH, text, health.checked_at],
+        )?;
+        // A sound file need not be checked again at the next start. A damaged
+        // one must be, and then the program offers a backup.
+        let sound = health
+            .checks
+            .iter()
+            .filter(|c| ["database_file", "linked_records"].contains(&c.code.as_str()))
+            .all(|c| c.ok);
+        tx.execute(
+            "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,?3)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            params![
+                FOUND_SOUND,
+                if sound {
+                    health.checked_at.as_str()
+                } else {
+                    ""
+                },
+                health.checked_at
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// The last outcome, with the time it was found. `None` before the first check.
+pub fn last_health(db: &Database, actor: &Actor) -> Result<Option<Health>> {
+    context::read(db, actor, |session| {
+        let text: Option<String> = session
+            .connection()
+            .query_row(
+                "SELECT value FROM app_meta WHERE key=?1",
+                [LAST_HEALTH],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+    })
+}
+
+/// Whether a day has passed since the last check, or its time makes no sense.
+pub fn health_is_due(db: &Database) -> Result<bool> {
+    Ok(db.read(|c| {
+        c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM business) AND NOT EXISTS(SELECT 1 FROM app_meta WHERE key=?1
+               AND updated_at BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day') AND strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            [LAST_HEALTH],
+            |row| row.get(0),
+        )
+    })?)
 }
 
 // Notifications ------------------------------------------------------------------
@@ -324,7 +412,7 @@ pub fn alerts(db: &Database, actor: &Actor) -> Result<Vec<Alert>> {
             "over_credit_limit",
             &["customer.credit.configure"],
             "SELECT count(*) FROM customer c WHERE c.business_id=?1 AND (?2 OR ?3='[]') AND c.credit_limit_minor IS NOT NULL
-               AND c.credit_limit_minor<COALESCE((SELECT sum(outstanding_minor) FROM sale_balance b
+               AND c.credit_limit_minor<COALESCE((SELECT sum(outstanding_minor) FROM customer_debt b
                      WHERE b.business_id=c.business_id AND b.customer_id=c.id),0)
                    -COALESCE((SELECT sum(available_minor) FROM customer_credit_balance k
                      WHERE k.business_id=c.business_id AND k.customer_id=c.id),0)",

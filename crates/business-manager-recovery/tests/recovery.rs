@@ -571,15 +571,18 @@ fn every_record_can_be_taken_out_without_secrets() {
     let data = s.data().to_owned();
     let folder = s.drive.path().to_string_lossy().into_owned();
     let done = export_everything(&mut s.w.db, &s.w.owner, &data, &folder).unwrap();
-    assert_eq!(done.files, 52);
-    let read = |name: &str| fs::read_to_string(Path::new(&done.folder).join(name)).unwrap();
+    assert_eq!(done.files, 56);
+    let made = Path::new(&done.folder);
+    assert!(made.join(WORKBOOK).is_file());
+    let read = |name: &str| fs::read_to_string(made.join(COMPLETE_COPY).join(name)).unwrap();
     assert!(read("product.csv").contains("Product SODA"));
     assert_eq!(read("stock_movement.csv").lines().count(), 2);
     let users = read("app_user.csv");
     assert!(
         users.contains("Test Owner") && !users.contains("password") && !users.contains("argon2")
     );
-    assert!(read("READ ME.txt").contains("NOT ENCRYPTED"));
+    let about = fs::read_to_string(made.join("READ ME.txt")).unwrap();
+    assert!(about.contains("NOT LOCKED") && about.contains(WORKBOOK));
     assert_eq!(s.w.audit_count("backup.records_exported"), 1);
     let _ = context::my_permissions(&s.w.db, &s.w.owner).unwrap();
 }

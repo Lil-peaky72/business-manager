@@ -171,7 +171,7 @@ pub fn prepare_rotation(
     protector: &dyn KeyProtector,
 ) -> Result<Prepared> {
     context::read(db, actor, require_owner)?;
-    container::check_records(db)?;
+    container::check_file_and_records(db)?;
     let may_record: bool = db.read(|c| {
         c.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM sync_connection WHERE status<>'active')",

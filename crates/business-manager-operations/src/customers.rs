@@ -12,7 +12,8 @@ use serde_json::json;
 
 use crate::amounts::{format_money, parse_money};
 use crate::context::{self, Scope, Session, check_version, new_id, optional_text, text};
-use crate::{OpsError, Result};
+use crate::stock::next_number;
+use crate::{OpsError, Result, payables};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +27,7 @@ pub struct Customer {
     pub credit_allowed: bool,
     /// `None` means no limit has been set.
     pub credit_limit: Option<String>,
-    /// Unpaid on posted sales.
+    /// Unpaid on posted sales and opening debts.
     pub owed: String,
     /// Credit from returns that has not been used or refunded.
     pub credit: String,
@@ -64,7 +65,7 @@ pub struct CustomerPage {
 
 const COLUMNS: &str = "
   SELECT c.id,c.name,c.phone,c.note,c.is_active,c.version,c.credit_allowed,c.credit_limit_minor,
-    COALESCE((SELECT sum(b.outstanding_minor) FROM sale_balance b WHERE b.business_id=c.business_id
+    COALESCE((SELECT sum(b.outstanding_minor) FROM customer_debt b WHERE b.business_id=c.business_id
       AND b.customer_id=c.id AND (?2 OR b.branch_id IN (SELECT value FROM json_each(?3)))),0) AS owed,
     COALESCE((SELECT sum(k.available_minor) FROM customer_credit_balance k WHERE k.business_id=c.business_id
       AND k.customer_id=c.id AND (?2 OR k.branch_id IN (SELECT value FROM json_each(?3)))),0) AS credit
@@ -232,33 +233,38 @@ pub fn create_customer(
     input: &CustomerInput,
 ) -> Result<Customer> {
     context::write(db, actor, "Add customer", |session| {
-        session.require("customer.create", Scope::Any)?;
-        let clean = clean(session, input, None)?;
-        let id = new_id()?;
-        session.connection().execute(
-            "INSERT INTO customer(id,business_id,name,phone,note,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?6)",
-            params![
-                id,
-                session.business_id,
-                clean.name,
-                clean.phone,
-                clean.note,
-                session.now
-            ],
-        )?;
-        let created = load(session, &id)?;
-        session.audit(
-            "customer.created",
-            "customer",
-            Some(&id),
-            None,
-            None,
-            None,
-            Some(details(&created)),
-        )?;
-        Ok(created)
+        insert_customer(session, input)
     })
+}
+
+/// The same, inside the caller's transaction.
+pub(crate) fn insert_customer(session: &Session<'_>, input: &CustomerInput) -> Result<Customer> {
+    session.require("customer.create", Scope::Any)?;
+    let clean = clean(session, input, None)?;
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO customer(id,business_id,name,phone,note,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?6)",
+        params![
+            id,
+            session.business_id,
+            clean.name,
+            clean.phone,
+            clean.note,
+            session.now
+        ],
+    )?;
+    let created = load(session, &id)?;
+    session.audit(
+        "customer.created",
+        "customer",
+        Some(&id),
+        None,
+        None,
+        None,
+        Some(details(&created)),
+    )?;
+    Ok(created)
 }
 
 pub fn update_customer(
@@ -351,31 +357,251 @@ pub fn configure_credit(
     limit: Option<&str>,
 ) -> Result<Customer> {
     context::write(db, actor, "Set customer credit", |session| {
-        session.require("customer.credit.configure", Scope::Business)?;
-        let before = load(session, id)?;
-        check_version(version, before.version)?;
-        let limit = limit
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(|l| parse_money(l, &session.currency, "creditLimit"))
-            .transpose()?;
-        session.connection().execute(
+        set_credit(session, id, version, allowed, limit)
+    })
+}
+
+/// The same, inside the caller's transaction.
+pub(crate) fn set_credit(
+    session: &Session<'_>,
+    id: &str,
+    version: i64,
+    allowed: bool,
+    limit: Option<&str>,
+) -> Result<Customer> {
+    session.require("customer.credit.configure", Scope::Business)?;
+    let before = load(session, id)?;
+    check_version(version, before.version)?;
+    let limit = limit
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| parse_money(l, &session.currency, "creditLimit"))
+        .transpose()?;
+    session.connection().execute(
             "UPDATE customer SET credit_allowed=?3,credit_limit_minor=?4,version=version+1,updated_at=?5
              WHERE business_id=?1 AND id=?2",
             params![session.business_id, id, allowed, limit, session.now],
         )?;
-        let after = load(session, id)?;
-        let summary = |c: &Customer| json!({"creditAllowed": c.credit_allowed, "creditLimit": c.credit_limit});
-        session.audit(
-            "customer.credit_changed",
-            "customer",
-            Some(id),
-            None,
-            None,
-            Some(summary(&before)),
-            Some(summary(&after)),
+    let after = load(session, id)?;
+    let summary =
+        |c: &Customer| json!({"creditAllowed": c.credit_allowed, "creditLimit": c.credit_limit});
+    session.audit(
+        "customer.credit_changed",
+        "customer",
+        Some(id),
+        None,
+        None,
+        Some(summary(&before)),
+        Some(summary(&after)),
+    )?;
+    Ok(after)
+}
+
+// Opening debts ----------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpeningInput {
+    pub customer_id: String,
+    pub branch_id: String,
+    pub amount: String,
+    /// Since when it is owed. Today or earlier.
+    pub owed_since: String,
+    pub note: Option<String>,
+}
+
+/// What a customer already owed before the business used this program.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opening {
+    pub id: String,
+    pub number: String,
+    pub branch_id: String,
+    pub branch_name: String,
+    pub owed_since: String,
+    pub amount: String,
+    pub outstanding: String,
+    pub note: String,
+    pub created_by_name: String,
+    /// Why it was removed, if it was.
+    pub removed_reason: Option<String>,
+    /// Nothing was settled on it yet, and this person may.
+    pub can_remove: bool,
+}
+
+const OPENING: &str = "
+  SELECT o.id,o.doc_number,o.branch_id,b.name,o.business_date,o.amount_minor,COALESCE(d.outstanding_minor,0),o.note,
+         COALESCE(u.display_name,'Unknown'),v.reason,o.currency,o.customer_id
+  FROM customer_opening o JOIN branch b ON b.business_id=o.business_id AND b.id=o.branch_id
+  LEFT JOIN customer_debt d ON d.business_id=o.business_id AND d.kind='opening' AND d.debt_id=o.id
+  LEFT JOIN customer_opening_reversal v ON v.business_id=o.business_id AND v.opening_id=o.id
+  LEFT JOIN app_user u ON u.business_id=o.business_id AND u.id=o.created_by
+  WHERE o.business_id=?1";
+
+fn opening(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<Opening> {
+    let currency: String = row.get(10)?;
+    let (amount, outstanding): (i64, i64) = (row.get(5)?, row.get(6)?);
+    let removed_reason: Option<String> = row.get(9)?;
+    Ok(Opening {
+        id: row.get(0)?,
+        number: row.get(1)?,
+        branch_id: row.get(2)?,
+        branch_name: row.get(3)?,
+        owed_since: row.get(4)?,
+        amount: format_money(amount, &currency)?,
+        outstanding: format_money(outstanding, &currency)?,
+        note: row.get(7)?,
+        created_by_name: row.get(8)?,
+        can_remove: removed_reason.is_none()
+            && amount == outstanding
+            && session.allows("customer.credit.configure", Scope::Business),
+        removed_reason,
+    })
+}
+
+fn load_opening(session: &Session<'_>, id: &str) -> Result<(Opening, String)> {
+    let mut statement = session
+        .connection()
+        .prepare(&format!("{OPENING} AND o.id=?2"))?;
+    let mut rows = statement.query(params![session.business_id, id])?;
+    match rows.next()? {
+        Some(row) => Ok((opening(session, row)?, row.get(11)?)),
+        None => Err(OpsError::NotFound("opening debt")),
+    }
+}
+
+/// The opening debts of one customer, oldest first, removed ones included.
+pub fn customer_openings(db: &Database, actor: &Actor, customer_id: &str) -> Result<Vec<Opening>> {
+    context::read(db, actor, |session| {
+        session.require("customer.view", Scope::Any)?;
+        let (all, branches) = session.branches_with(&["customer.view"]);
+        let mut statement = session.connection().prepare(&format!(
+            "{OPENING} AND o.customer_id=?2 AND (?3 OR o.branch_id IN (SELECT value FROM json_each(?4)))
+             ORDER BY o.business_date,o.doc_number"
+        ))?;
+        let mut rows = statement.query(params![session.business_id, customer_id, all, branches])?;
+        let mut openings = Vec::new();
+        while let Some(row) = rows.next()? {
+            openings.push(opening(session, row)?);
+        }
+        Ok(openings)
+    })
+}
+
+/// Writes an opening debt inside the caller's transaction, which must have
+/// checked the permission.
+pub(crate) fn insert_opening(session: &Session<'_>, input: &OpeningInput) -> Result<String> {
+    let known: bool = session.connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM customer WHERE business_id=?1 AND id=?2)",
+        params![session.business_id, input.customer_id],
+        |row| row.get(0),
+    )?;
+    if !known {
+        return Err(OpsError::NotFound("customer"));
+    }
+    payables::require_branch(session, &input.branch_id)?;
+    let amount = parse_money(&input.amount, &session.currency, "amount")?;
+    if amount == 0 {
+        return Err(OpsError::invalid(
+            "amount",
+            "The amount must be above zero.",
+        ));
+    }
+    let since = session.past_date("owedSince", &input.owed_since)?;
+    let note = optional_text(
+        input.note.as_deref().unwrap_or_default(),
+        "note",
+        "Note",
+        240,
+    )?;
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO customer_opening(id,business_id,branch_id,device_id,customer_id,doc_number,note,currency,
+             amount_minor,created_by,created_at,business_date)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            id,
+            session.business_id,
+            input.branch_id,
+            session.device_id,
+            input.customer_id,
+            next_number(session, "customer_opening", "1=1", "OWE")?,
+            note,
+            session.currency,
+            amount,
+            session.user_id,
+            session.now,
+            since
+        ],
+    )?;
+    let (done, _) = load_opening(session, &id)?;
+    let customer = load(session, &input.customer_id)?;
+    session.audit(
+        "customer.opening_recorded",
+        "customer",
+        Some(&input.customer_id),
+        Some(&input.branch_id),
+        Some(&note),
+        None,
+        Some(
+            json!({"number": done.number, "customer": customer.name, "owedSince": done.owed_since,
+            "amount": format!("{} {}", session.currency, done.amount)}),
+        ),
+    )?;
+    Ok(id)
+}
+
+/// Records what a customer already owed. It raises what they owe; it is not a
+/// sale, moves no stock or money, and appears in no sales report.
+pub fn record_opening(
+    db: &mut Database,
+    actor: &Actor,
+    request_id: &str,
+    input: &OpeningInput,
+) -> Result<Opening> {
+    context::write(db, actor, "Record opening debt", |session| {
+        session.require("customer.credit.configure", Scope::Business)?;
+        let id = match session.replay(request_id, input)? {
+            Some(id) => id,
+            None => {
+                let id = insert_opening(session, input)?;
+                session.remember(request_id, input, &id)?;
+                id
+            }
+        };
+        Ok(load_opening(session, &id)?.0)
+    })
+}
+
+/// Undoes an opening debt entered by mistake, while nothing was settled on it.
+pub fn remove_opening(db: &mut Database, actor: &Actor, id: &str, reason: &str) -> Result<Opening> {
+    context::write(db, actor, "Remove opening debt", |session| {
+        session.require("customer.credit.configure", Scope::Business)?;
+        let (before, customer_id) = load_opening(session, id)?;
+        let reason = text(reason, "reason", "Reason", 240)?;
+        if before.removed_reason.is_some() {
+            return Err(OpsError::conflict("This opening debt was already removed."));
+        }
+        if !before.can_remove {
+            return Err(OpsError::conflict(
+                "Something was already paid on this opening debt. Reverse the payment first.",
+            ));
+        }
+        session.connection().execute(
+            "INSERT INTO customer_opening_reversal(id,business_id,opening_id,reason,created_by,created_at,business_date)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![new_id()?, session.business_id, id, reason, session.user_id, session.now, session.today],
         )?;
-        Ok(after)
+        session.audit(
+            "customer.opening_removed",
+            "customer",
+            Some(&customer_id),
+            Some(&before.branch_id),
+            Some(&reason),
+            Some(json!({"number": before.number, "amount": format!("{} {}", session.currency, before.amount)})),
+            None,
+        )?;
+        Ok(load_opening(session, id)?.0)
     })
 }
 
@@ -384,7 +610,7 @@ pub fn configure_credit(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatementEntry {
-    /// `sale`, `payment`, `payment_reversal`, `return` or `refund`.
+    /// `opening`, `opening_reversal`, `sale`, `payment`, `payment_reversal`, `return` or `refund`.
     pub kind: String,
     /// The sale, payment or return this entry came from.
     pub source_id: String,
@@ -432,6 +658,13 @@ pub fn customer_statement(
             "SELECT e.kind,e.id,e.number,e.business_date,b.name,e.change FROM (
                SELECT 'sale' AS kind,1 AS step,id,doc_number AS number,business_date,closed_at AS at,branch_id,total_minor AS change
                  FROM sale WHERE business_id=?1 AND customer_id=?2 AND status='posted'
+               UNION ALL
+               SELECT 'opening',0,id,doc_number,business_date,business_date,branch_id,amount_minor
+                 FROM customer_opening WHERE business_id=?1 AND customer_id=?2
+               UNION ALL
+               SELECT 'opening_reversal',0,o.id,o.doc_number,o.business_date,o.business_date||'Z',o.branch_id,-o.amount_minor
+                 FROM customer_opening_reversal v JOIN customer_opening o ON o.business_id=v.business_id AND o.id=v.opening_id
+                 WHERE v.business_id=?1 AND o.customer_id=?2
                UNION ALL
                SELECT 'return',2,r.id,r.doc_number,r.business_date,r.created_at,r.branch_id,-r.total_minor
                  FROM sale_return r JOIN sale s ON s.business_id=r.business_id AND s.id=r.sale_id

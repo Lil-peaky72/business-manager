@@ -255,7 +255,7 @@ fn details(s: &Supplier) -> serde_json::Value {
 }
 
 /// Adds a supplier (`existing` is `None`) or replaces its details.
-fn save(
+pub(crate) fn save(
     session: &Session<'_>,
     existing: Option<(&str, i64)>,
     input: &SupplierInput,
@@ -447,7 +447,7 @@ pub fn save_supplier_contact(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupplierStatementEntry {
-    /// `invoice`, `invoice_reversal`, `payment`, `payment_reversal`, `credit` or `refund`.
+    /// `opening`, `invoice`, `invoice_reversal`, `payment`, `payment_reversal`, `credit` or `refund`.
     pub kind: String,
     pub source_id: String,
     pub number: String,
@@ -486,8 +486,9 @@ pub fn supplier_statement(
         let (all, branches) = session.branches_with(&["supplier.view"]);
         let mut statement = session.connection().prepare(
             "SELECT e.kind,e.id,e.number,e.reference,e.business_date,b.name,e.change FROM (
-               SELECT 'invoice' AS kind,1 AS step,id,doc_number AS number,supplier_reference AS reference,business_date,
-                      created_at AS at,branch_id,total_minor AS change
+               SELECT CASE WHEN is_opening THEN 'opening' ELSE 'invoice' END AS kind,CASE WHEN is_opening THEN 0 ELSE 1 END AS step,
+                      id,doc_number AS number,supplier_reference AS reference,business_date,
+                      CASE WHEN is_opening THEN business_date ELSE created_at END AS at,branch_id,total_minor AS change
                  FROM supplier_invoice WHERE business_id=?1 AND supplier_id=?2
                UNION ALL
                SELECT 'invoice_reversal',2,i.id,i.doc_number,i.supplier_reference,v.business_date,v.created_at,i.branch_id,-i.total_minor

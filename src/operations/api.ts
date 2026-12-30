@@ -12,12 +12,12 @@ export type Product = {
   id: string; sku: string; name: string; description: string; categoryId: string | null; categoryName: string | null;
   baseUnitId: string; baseUnitName: string; baseUnitSymbol: string; qtyScale: number; isActive: boolean; version: number; reorderLevel: string | null;
 };
-export type ProductUnit = { id: string; unitId: string; unitName: string; symbol: string; factorNum: number; factorDen: number; forSale: boolean; forPurchase: boolean; isBase: boolean };
+export type ProductUnit = { id: string; unitId: string; unitName: string; symbol: string; factorNum: number; factorDen: number; forSale: boolean; forPurchase: boolean; isBase: boolean; barcode: string | null };
 export type ProductDetail = Product & { baseLocked: boolean; units: ProductUnit[] };
 export type ProductPage = { items: Product[]; hasMore: boolean };
 export type ProductFilter = { search: string; categoryId: string; status: string };
-export type ProductInput = { sku: string; name: string; description: string | null; categoryId: string | null; baseUnitId: string; qtyScale: number; reorderLevel: string | null };
-export type ProductUnitInput = { unitId: string; factorNum: number; factorDen: number; forSale: boolean; forPurchase: boolean };
+export type ProductInput = { sku: string; name: string; description: string | null; categoryId: string | null; baseUnitId: string; qtyScale: number; reorderLevel: string | null; barcode?: string | null };
+export type ProductUnitInput = { unitId: string; factorNum: number; factorDen: number; forSale: boolean; forPurchase: boolean; barcode?: string | null };
 export type ProductOption = { id: string; sku: string; name: string; isActive: boolean; baseUnitSymbol: string; qtyScale: number; units: ProductUnit[] };
 
 export type Price = {
@@ -81,6 +81,7 @@ export const updateProduct = (id: string, version: number, input: ProductInput) 
 export const setProductActive = (id: string, version: number, active: boolean) => invoke<ProductDetail>("set_product_active", { id, version, active });
 export const addProductUnit = (productId: string, input: ProductUnitInput) => invoke<ProductDetail>("add_product_unit", { productId, input });
 export const setProductUnitUse = (id: string, forSale: boolean, forPurchase: boolean) => invoke<ProductDetail>("set_product_unit_use", { id, forSale, forPurchase });
+export const setProductBarcode = (id: string, barcode: string | null) => invoke<ProductDetail>("set_product_barcode", { id, barcode });
 export const retireProductUnit = (id: string) => invoke<ProductDetail>("retire_product_unit", { id });
 
 export const listPrices = (productId: string) => invoke<Price[]>("list_prices", { productId });
@@ -130,7 +131,8 @@ export type SalesReport = {
 export const businessDetails = () => invoke<BusinessDetails>("business_details");
 export const updateBusinessDetails = (input: BusinessDetailsInput) => invoke<BusinessDetails>("update_business_details", { input });
 export const loadDashboard = () => invoke<DashboardData>("dashboard");
-export const systemHealth = () => invoke<Health>("system_health");
+/** The last daily check, or a new one with `again`. */
+export const systemHealth = (again = false) => invoke<Health>("system_health", { again });
 export const listAlerts = () => invoke<Alert[]>("list_alerts");
 export const searchEverything = (query: string) => invoke<Hit[]>("search_everything", { query });
 export const salesReport = (dateFrom: string, dateTo: string) => invoke<SalesReport>("sales_report", { dateFrom, dateTo });

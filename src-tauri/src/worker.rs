@@ -1,4 +1,5 @@
-//! Quiet background work: scheduled backups and exchanging records.
+//! Quiet background work: scheduled backups, the daily check of all records,
+//! looking for a licence, and exchanging records.
 //!
 //! Nothing here is needed for daily work. A failure is logged and tried again
 //! later, and the screens show what is overdue.
@@ -6,13 +7,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use business_manager_operations::OpsError;
-use business_manager_recovery::run_scheduled;
+use business_manager_licensing::installed;
+use business_manager_operations::{insight, OpsError};
+use business_manager_recovery::plan_scheduled;
 use business_manager_sync::{is_due, service_address, sync_once, Client, HttpTransport, SyncError};
 
 use crate::database::EncryptedDatabase;
 use crate::licence_fetch;
-use crate::system_commands::{recovery_error, sync_error};
+use crate::system_commands::{make_backup, recovery_error, sync_error};
 
 const PAUSE: Duration = Duration::from_secs(15);
 /// How often to look for a renewed, paused or withdrawn licence.
@@ -20,6 +22,7 @@ const LICENCE_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 const RETRY_LICENCE: Duration = Duration::from_secs(15 * 60);
 /// After a failed backup, such as an unplugged drive.
 const RETRY_BACKUP: Duration = Duration::from_secs(60 * 60);
+const EVERY_HOUR: Duration = Duration::from_secs(60 * 60);
 
 pub fn start(database: Arc<EncryptedDatabase>) {
     let spawned = std::thread::Builder::new()
@@ -40,6 +43,8 @@ pub struct Worker {
     database: Arc<EncryptedDatabase>,
     backup_after: Option<Instant>,
     licence_after: Option<Instant>,
+    health_after: Option<Instant>,
+    day_after: Option<Instant>,
 }
 
 impl Worker {
@@ -48,6 +53,8 @@ impl Worker {
             database,
             backup_after: None,
             licence_after: None,
+            health_after: None,
+            day_after: None,
         }
     }
 
@@ -56,6 +63,8 @@ impl Worker {
             return;
         }
         self.back_up();
+        self.check_health();
+        self.note_day();
         self.look_for_licence();
         if let Err(error) = self.exchange() {
             log::warn!("sync: {}", sync_error(error));
@@ -69,16 +78,57 @@ impl Worker {
         let Ok(data_dir) = self.database.data_dir() else {
             return;
         };
-        let made = self.database.with_operations(|db| {
-            run_scheduled(db, data_dir, env!("CARGO_PKG_VERSION")).map_err(recovery_error)
-        });
+        let made = self
+            .database
+            .with_operations(|db| plan_scheduled(db).map_err(recovery_error))
+            .and_then(|planned| {
+                planned.map_or(Ok(()), |planned| {
+                    make_backup(&self.database, planned, data_dir).map(|_| ())
+                })
+            });
         self.backup_after = match made {
-            Ok(_) => None,
+            Ok(()) => None,
             Err(error) => {
                 log::error!("scheduled backup: {error}");
                 Some(Instant::now() + RETRY_BACKUP)
             }
         };
+    }
+
+    /// Once a day, beside the daily work.
+    fn check_health(&mut self) {
+        if self.health_after.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        let checked = self
+            .database
+            .with_operations(|db| insight::health_is_due(db))
+            .and_then(|due| {
+                if due {
+                    self.database.check_health().map(|_| ())
+                } else {
+                    Ok(())
+                }
+            });
+        self.health_after = checked.err().map(|error| {
+            log::error!("daily check: {error}");
+            Instant::now() + RETRY_BACKUP
+        });
+    }
+
+    /// Notes the day, for a program that stays open for weeks.
+    fn note_day(&mut self) {
+        if self.day_after.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        let trusted = self.database.licence_keys();
+        if let Err(error) = self
+            .database
+            .with_licence(|db| installed::note_today(db, trusted))
+        {
+            log::warn!("licence: {error}");
+        }
+        self.day_after = Some(Instant::now() + EVERY_HOUR);
     }
 
     fn look_for_licence(&mut self) {

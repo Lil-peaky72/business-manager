@@ -4,10 +4,11 @@ import { PageIntro } from "./ui";
 
 const steps: [string, string, string, Route][] = [
   ["Fill in your business profile", "Your location, phone and email appear on the dashboard.", "Open settings", { page: "settings" }],
-  ["Add units and products", "Units come first, for example Piece and Carton. Then add products and how many pieces a carton holds.", "Open products", { page: "sales", tab: "products" }],
+  ["Add units and products", "Have a list already? Choose Import from Excel. Otherwise add units first, for example Piece and Carton, then products and how many pieces a carton holds.", "Open products", { page: "sales", tab: "products" }],
   ["Set your prices", "Each selling unit has a default price. You can add a lower price from a larger quantity.", "Open prices", { page: "sales", tab: "prices" }],
   ["Add a warehouse or shop", "Stock is always kept at a location.", "Open locations", { page: "inventory", tab: "locations" }],
   ["Record opening stock", "Enter what you have today, once for each product and location.", "Open stock", { page: "inventory" }],
+  ["Enter old debts", "Open a customer or supplier and choose Add opening debt, or import them all from Excel.", "Open customers", { page: "customers" }],
   ["Set up backups", "Make your recovery code and choose a USB drive. Then a lost computer does not mean lost records.", "Set up backups", { page: "settings", tab: "backup" }],
   ["Make a sale", "Choose products and how the customer pays. Stock goes down by itself.", "New sale", { page: "sales", tab: "new" }],
 ];
@@ -24,7 +25,8 @@ const answers: [string, string][] = [
   ["Does it need the internet?", "No. Everything is stored on this computer in an encrypted database. The internet is only used to exchange records with your other branches, if you connect them, and to receive a renewed licence."],
   ["How do I back up?", "Business Settings, Backup & recovery. Make your recovery code and write it on paper, then choose a USB drive or another disk. After that a backup is made by itself every day. The backup and the code together bring everything back on any computer."],
   ["What happens when the licence ends?", "During the last month a notice appears every day when the program is opened, so the owner can download all information. After the last day the program closes for daily work. Nothing is deleted: the owner can still download everything, make a backup and enter a new licence."],
-  ["Can I print a receipt?", "You can print sales, orders, statements and reports. They are your internal records. They are not fiscal receipts or tax invoices."],
+  ["How do I use a barcode scanner?", "Open a product and scan its code into the Barcode column, once for the piece and once for the carton. On New sale, scan into the box at the top: each scan adds one."],
+  ["Can I print a receipt?", "Open the sale and choose Receipt for a small 80 mm or 58 mm printer. You can also print sales, orders, statements and reports. They are your internal records. They are not fiscal receipts or tax invoices."],
 ];
 
 export function HelpScreen({ go, appVersion }: ScreenProps & { appVersion: string }) {

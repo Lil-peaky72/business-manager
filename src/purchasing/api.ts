@@ -45,7 +45,7 @@ export type ReceiptInput = {
 
 export type Invoice = {
   id: string; number: string; supplierId: string; supplierName: string; branchId: string; branchName: string; supplierReference: string; invoiceDate: string; dueDate: string | null; isOverdue: boolean;
-  note: string; currency: string; total: string; outstanding: string; paymentState: "unpaid" | "part_paid" | "paid" | "reversed"; businessDate: string; createdByName: string; reversalReason: string | null; reversedByName: string | null;
+  note: string; currency: string; total: string; outstanding: string; isOpening: boolean; paymentState: "unpaid" | "part_paid" | "paid" | "reversed"; businessDate: string; createdByName: string; reversalReason: string | null; reversedByName: string | null;
   lines: { receiptLineId: string | null; receiptNumber: string | null; sku: string | null; description: string; quantity: string | null; baseUnit: string | null; amount: string; expectedAmount: string | null }[];
   canPay: boolean; canReverse: boolean;
 };
@@ -84,6 +84,8 @@ export const returnToSupplier = (requestId: string, input: { receiptId: string; 
 export const listInvoices = (filter: Filter) => invoke<Page<Invoice>>("list_supplier_invoices", { filter });
 export const getInvoice = (id: string) => invoke<Invoice>("get_supplier_invoice", { id });
 export const recordInvoice = (requestId: string, input: InvoiceInput) => invoke<Invoice>("record_supplier_invoice", { requestId, input });
+export type SupplierOpeningInput = { supplierId: string; branchId: string; amount: string; owedSince: string; dueDate: string | null; note: string | null };
+export const recordSupplierOpening = (requestId: string, input: SupplierOpeningInput) => invoke<Invoice>("record_supplier_opening", { requestId, input });
 export const reverseInvoice = (id: string, reason: string) => invoke<Invoice>("reverse_supplier_invoice", { id, reason });
 
 export const listSupplierPayments = (filter: Filter) => invoke<Page<SupplierPayment>>("list_supplier_payments", { filter });

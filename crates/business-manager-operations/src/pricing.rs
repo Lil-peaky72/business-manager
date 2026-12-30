@@ -203,160 +203,166 @@ pub fn set_price(
         if let Some(id) = session.replay(request_id, input)? {
             return price_by_id(session, &id);
         }
-        let unit = unit_ref(session, &input.product_unit_id)?;
-        if !unit.product_active {
-            return Err(OpsError::conflict(
-                "Activate the product before pricing it.",
-            ));
-        }
-        if !unit.for_sale {
-            return Err(OpsError::invalid(
-                "productUnitId",
-                "This unit is not marked for selling.",
-            ));
-        }
-        let minor = amounts::parse_money(&input.unit_price, &session.currency, "unitPrice")?;
-        let min_base = match input
-            .min_quantity
-            .as_deref()
-            .map(str::trim)
-            .filter(|q| !q.is_empty())
-        {
-            None => 1,
-            Some(quantity) => {
-                let base = amounts::to_base(
-                    quantity,
-                    unit.factor_num,
-                    unit.factor_den,
-                    unit.qty_scale,
-                    "minQuantity",
-                )?;
-                if base <= 0 {
-                    return Err(OpsError::invalid(
-                        "minQuantity",
-                        "Minimum quantity must be above zero.",
-                    ));
-                }
-                base
-            }
-        };
-        let from = input.valid_from.trim();
-        session.check_date("validFrom", from)?;
-        if from < session.today.as_str() {
-            return Err(OpsError::invalid(
-                "validFrom",
-                "A price cannot start in the past.",
-            ));
-        }
-        let to = input
-            .valid_to
-            .as_deref()
-            .map(str::trim)
-            .filter(|d| !d.is_empty());
-        if let Some(to) = to {
-            session.check_date("validTo", to)?;
-            if to < from {
+        let price = apply_price(session, input)?;
+        session.remember(request_id, input, &price.id)?;
+        Ok(price)
+    })
+}
+
+/// The same, inside the caller's transaction, which must have checked the permission.
+pub(crate) fn apply_price(session: &Session<'_>, input: &PriceInput) -> Result<Price> {
+    let unit = unit_ref(session, &input.product_unit_id)?;
+    if !unit.product_active {
+        return Err(OpsError::conflict(
+            "Activate the product before pricing it.",
+        ));
+    }
+    if !unit.for_sale {
+        return Err(OpsError::invalid(
+            "productUnitId",
+            "This unit is not marked for selling.",
+        ));
+    }
+    let minor = amounts::parse_money(&input.unit_price, &session.currency, "unitPrice")?;
+    let min_base = match input
+        .min_quantity
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        None => 1,
+        Some(quantity) => {
+            let base = amounts::to_base(
+                quantity,
+                unit.factor_num,
+                unit.factor_den,
+                unit.qty_scale,
+                "minQuantity",
+            )?;
+            if base <= 0 {
                 return Err(OpsError::invalid(
-                    "validTo",
-                    "The end date is before the start date.",
+                    "minQuantity",
+                    "Minimum quantity must be above zero.",
                 ));
             }
+            base
         }
+    };
+    let from = input.valid_from.trim();
+    session.check_date("validFrom", from)?;
+    if from < session.today.as_str() {
+        return Err(OpsError::invalid(
+            "validFrom",
+            "A price cannot start in the past.",
+        ));
+    }
+    let to = input
+        .valid_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    if let Some(to) = to {
+        session.check_date("validTo", to)?;
+        if to < from {
+            return Err(OpsError::invalid(
+                "validTo",
+                "The end date is before the start date.",
+            ));
+        }
+    }
 
-        let overlapping: Vec<Existing> = {
-            let mut statement = session.connection().prepare(
-                "SELECT id,valid_from,valid_to,unit_price_minor FROM price
+    let overlapping: Vec<Existing> = {
+        let mut statement = session.connection().prepare(
+            "SELECT id,valid_from,valid_to,unit_price_minor FROM price
                  WHERE business_id=?1 AND product_unit_id=?2 AND min_qty_base=?3 AND status='active'
                    AND valid_from<=COALESCE(?5,'9999-12-31') AND COALESCE(valid_to,'9999-12-31')>=?4
                  ORDER BY valid_from",
-            )?;
-            let rows = statement.query_map(
-                params![
-                    session.business_id,
-                    unit.product_unit_id,
-                    min_base,
-                    from,
-                    to
-                ],
-                |row| {
-                    Ok(Existing {
-                        id: row.get(0)?,
-                        valid_from: row.get(1)?,
-                        valid_to: row.get(2)?,
-                        unit_price_minor: row.get(3)?,
-                    })
-                },
-            )?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        if let Some(later) = overlapping.iter().find(|e| e.valid_from.as_str() > from) {
-            return Err(OpsError::conflict(format!(
-                "A price is already scheduled from {}. Choose an end date before it, or remove it first.",
-                later.valid_from
-            )));
-        }
+        )?;
+        let rows = statement.query_map(
+            params![
+                session.business_id,
+                unit.product_unit_id,
+                min_base,
+                from,
+                to
+            ],
+            |row| {
+                Ok(Existing {
+                    id: row.get(0)?,
+                    valid_from: row.get(1)?,
+                    valid_to: row.get(2)?,
+                    unit_price_minor: row.get(3)?,
+                })
+            },
+        )?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if let Some(later) = overlapping.iter().find(|e| e.valid_from.as_str() > from) {
+        return Err(OpsError::conflict(format!(
+            "A price is already scheduled from {}. Choose an end date before it, or remove it first.",
+            later.valid_from
+        )));
+    }
 
-        let mut resume = None;
-        for existing in overlapping {
-            let before = price_by_id(session, &existing.id)?;
-            if existing.valid_from == from {
-                session.connection().execute(
+    let mut resume = None;
+    for existing in overlapping {
+        let before = price_by_id(session, &existing.id)?;
+        if existing.valid_from == from {
+            session.connection().execute(
                     "UPDATE price SET status='cancelled',cancelled_by=?3,cancelled_at=?4,cancel_reason='Replaced'
                      WHERE business_id=?1 AND id=?2",
                     params![session.business_id, existing.id, session.user_id, session.now],
                 )?;
-                session.audit(
-                    "price.cancelled",
-                    "price",
-                    Some(&existing.id),
-                    None,
-                    Some("Replaced"),
-                    Some(price_json(&before, &unit)),
-                    None,
-                )?;
-            } else {
-                let end = session.day_before(from)?;
-                session.connection().execute(
-                    "UPDATE price SET valid_to=?3 WHERE business_id=?1 AND id=?2",
-                    params![session.business_id, existing.id, end],
-                )?;
-                let after = price_by_id(session, &existing.id)?;
-                session.audit(
-                    "price.superseded",
-                    "price",
-                    Some(&existing.id),
-                    None,
-                    None,
-                    Some(price_json(&before, &unit)),
-                    Some(price_json(&after, &unit)),
-                )?;
-            }
-            if let Some(to) = to
-                && existing.valid_to.as_deref().is_none_or(|end| end > to)
-            {
-                resume = Some((
-                    session.day_after(to)?,
-                    existing.valid_to,
-                    existing.unit_price_minor,
-                ));
-            }
-        }
-
-        let id = insert_price(session, &unit, min_base, minor, from, to, None)?;
-        if let Some((resume_from, resume_to, resume_minor)) = resume {
-            insert_price(
-                session,
-                &unit,
-                min_base,
-                resume_minor,
-                &resume_from,
-                resume_to.as_deref(),
-                Some("Earlier price resumes"),
+            session.audit(
+                "price.cancelled",
+                "price",
+                Some(&existing.id),
+                None,
+                Some("Replaced"),
+                Some(price_json(&before, &unit)),
+                None,
+            )?;
+        } else {
+            let end = session.day_before(from)?;
+            session.connection().execute(
+                "UPDATE price SET valid_to=?3 WHERE business_id=?1 AND id=?2",
+                params![session.business_id, existing.id, end],
+            )?;
+            let after = price_by_id(session, &existing.id)?;
+            session.audit(
+                "price.superseded",
+                "price",
+                Some(&existing.id),
+                None,
+                None,
+                Some(price_json(&before, &unit)),
+                Some(price_json(&after, &unit)),
             )?;
         }
-        session.remember(request_id, input, &id)?;
-        price_by_id(session, &id)
-    })
+        if let Some(to) = to
+            && existing.valid_to.as_deref().is_none_or(|end| end > to)
+        {
+            resume = Some((
+                session.day_after(to)?,
+                existing.valid_to,
+                existing.unit_price_minor,
+            ));
+        }
+    }
+
+    let id = insert_price(session, &unit, min_base, minor, from, to, None)?;
+    if let Some((resume_from, resume_to, resume_minor)) = resume {
+        insert_price(
+            session,
+            &unit,
+            min_base,
+            resume_minor,
+            &resume_from,
+            resume_to.as_deref(),
+            Some("Earlier price resumes"),
+        )?;
+    }
+    price_by_id(session, &id)
 }
 
 /// Removes a price without rewriting the past: one not yet in force before

@@ -6,7 +6,7 @@ use business_manager_operations::context::{self, Session};
 use business_manager_operations::{OpsError, Result, audit};
 use ed25519_dalek::SigningKey;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
@@ -517,6 +517,95 @@ pub fn parcel_name(db: &Database) -> Result<Option<String>> {
     Ok(db
         .read(business_id)?
         .map(|business| crate::parcel::name(&business)))
+}
+
+/// What this computer remembers about the licence outside the records, so an
+/// older backup cannot bring back a licence that has since been paused, a trial
+/// that has run out, or an earlier day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Memory {
+    pub business_id: String,
+    trial_from: Option<String>,
+    latest_seen: Option<String>,
+    licence: Option<String>,
+}
+
+fn meta(connection: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row("SELECT value FROM app_meta WHERE key=?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()
+}
+
+/// `None` before there is a business, and while this build asks for no licence.
+pub fn memory(db: &Database, trusted: &TrustedKeys) -> Result<Option<Memory>> {
+    if trusted.is_empty() {
+        return Ok(None);
+    }
+    Ok(db.read(|connection| {
+        let Some(business_id) = business_id(connection)? else {
+            return Ok(None);
+        };
+        Ok(Some(Memory {
+            trial_from: meta(connection, TRIAL_FROM)?,
+            latest_seen: meta(connection, LATEST_SEEN)?,
+            licence: current(connection, &business_id)?,
+            business_id,
+        }))
+    })?)
+}
+
+/// Brings back what this computer remembers after records were put in place.
+/// Only a licence that the vendor signed, and that is newer, is taken.
+pub fn recall(db: &mut Database, trusted: &TrustedKeys, known: &[Memory]) -> Result<()> {
+    if trusted.is_empty() {
+        return Ok(());
+    }
+    // Not something a person did, and it must also work while this computer is
+    // still catching up after a restore, so no event is recorded.
+    db.replicate(|tx| {
+        let Some(business) = business_id(tx)? else {
+            return Ok(());
+        };
+        let Some(memory) = known.iter().find(|m| m.business_id == business) else {
+            return Ok(());
+        };
+        for (key, value, earliest) in [
+            (TRIAL_FROM, &memory.trial_from, true),
+            (LATEST_SEEN, &memory.latest_seen, false),
+        ] {
+            if let Some(value) = value.as_ref().filter(|v| crate::days(v).is_some()) {
+                tx.execute(
+                    "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                     ON CONFLICT(key) DO UPDATE SET value=CASE WHEN ?3 THEN min(value,excluded.value) ELSE max(value,excluded.value) END",
+                    params![key, value, earliest],
+                )?;
+            }
+        }
+        let Some(text) = &memory.licence else {
+            return Ok(());
+        };
+        let Ok(Some(licence)) = newer(tx, &business, trusted, text) else {
+            return Ok(());
+        };
+        let held = genuine(tx, &business, trusted)?;
+        if held.is_some_and(|held| held.issued_on > licence.issued_on) {
+            return Ok(());
+        }
+        let (owner, now): (String, String) = tx.query_row(
+            "SELECT owner_user_id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM business WHERE id=?1",
+            [&business],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        tx.execute(
+            "INSERT INTO licence_file(id,business_id,licence_id,serial,content,imported_by,imported_at)
+             VALUES (lower(hex(randomblob(16))),?1,?2,?3,?4,?5,?6)",
+            params![business, licence.licence_id, licence.serial, text.trim(), owner, now],
+        )?;
+        Ok(())
+    })
 }
 
 /// Stores a licence that was fetched, with nobody signed in. Answers whether it

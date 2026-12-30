@@ -160,3 +160,10 @@ Call `preview_return` first:
 `my_permissions` (what to show), `product_options` (product and unit search), `applicable_price`, `list_locations`, `list_branches` and `search_audit` (categories `customers`, `sales`, `payments`, `returns`). Sales and returns already appear in `list_movements`.
 
 `list_locations` needs a warehouse or stock permission. Cashiers have neither by default, but they complete drafts, which already carry a location.
+
+## 8. Opening debts, barcodes and import
+
+- What a customer owed before the program was used is a `customer_opening`, not a sale. Payments and credits settle it; it counts for the credit limit and the age of debts; no sales report includes it. The view `customer_debt` lists everything customers owe. One entered by mistake can be removed, as a reversal, while nothing was settled on it.
+- A supplier's opening debt is a `supplier_invoice` with `is_opening = 1`, left out of purchase reports.
+- `set_product_barcode` gives one code to one pack of one product. The same code cannot be on two.
+- `import_list` first answers with a preview and saves nothing. It saves all rows in one transaction, or none. It adds records and never changes ones that exist.

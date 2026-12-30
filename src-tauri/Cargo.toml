@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "business-manager"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
 
@@ -23,6 +23,7 @@ business-manager-licensing = { path = "../crates/business-manager-licensing" }
 business-manager-operations = { path = "../crates/business-manager-operations" }
 business-manager-recovery = { path = "../crates/business-manager-recovery" }
 business-manager-sync = { path = "../crates/business-manager-sync" }
+business-manager-workbook = { path = "../crates/business-manager-workbook" }
 ed25519-dalek = "2"
 # Only to read error codes; keep on the same version as the database crate.
 rusqlite = { version = "0.44", default-features = false }

@@ -34,7 +34,7 @@ pub fn fetch(database: &EncryptedDatabase) -> Result<bool, OpsError> {
             OpsError::conflict("The internet or your vendor's address cannot be reached. Try again later, or paste the licence text.")
         })?;
     match answer.status {
-        200 => database.with_operations(|db| installed::receive(db, trusted, &answer.body)),
+        200 => database.with_licence(|db| installed::receive(db, trusted, &answer.body)),
         404 => Err(OpsError::NotFound("licence")),
         status => {
             log::warn!("licence: the vendor's address answered {status}");

@@ -65,6 +65,12 @@ jobs:
         run: cargo test --manifest-path crates/business-manager-vendor/Cargo.toml --all-targets
       - name: Developer's register Clippy
         run: cargo clippy --manifest-path crates/business-manager-vendor/Cargo.toml --all-targets -- -D warnings
+      - name: Excel files format
+        run: cargo fmt --manifest-path crates/business-manager-workbook/Cargo.toml -p business-manager-workbook -- --check
+      - name: Excel files tests
+        run: cargo test --manifest-path crates/business-manager-workbook/Cargo.toml --all-targets
+      - name: Excel files Clippy
+        run: cargo clippy --manifest-path crates/business-manager-workbook/Cargo.toml --all-targets -- -D warnings
       - name: Recovery format
         run: cargo fmt --manifest-path crates/business-manager-recovery/Cargo.toml -p business-manager-recovery -- --check
       - name: Recovery tests

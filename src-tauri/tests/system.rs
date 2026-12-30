@@ -202,7 +202,7 @@ fn a_business_survives_its_computer() {
         .unwrap();
     app.sign_in(PASSWORD).unwrap();
     assert_eq!(
-        app.call("system_health", json!({})).unwrap()["percent"],
+        app.call("system_health", json!({"again": true})).unwrap()["percent"],
         "100"
     );
 
@@ -219,7 +219,7 @@ fn a_business_survives_its_computer() {
         .call("export_all_records", json!({"folder": drive.path()}))
         .unwrap();
     assert!(Path::new(out["folder"].as_str().unwrap())
-        .join("sale.csv")
+        .join("All records.xlsx")
         .is_file());
     drop(app);
     assert!(start(pc.path()).started);
@@ -310,8 +310,10 @@ fn an_ended_licence_closes_work_but_never_the_way_out() {
     let out = app
         .call("export_all_records", json!({"folder": drive.path()}))
         .unwrap();
-    let staff = fs::read_to_string(Path::new(out["folder"].as_str().unwrap()).join("employee.csv"))
-        .unwrap();
+    let staff = fs::read_to_string(
+        Path::new(out["folder"].as_str().unwrap()).join("Complete copy/employee.csv"),
+    )
+    .unwrap();
     assert!(staff.contains("Amina"));
     let code = app.call("new_recovery_code", json!({})).unwrap();
     app.call(
@@ -455,4 +457,115 @@ fn the_developers_decision_arrives_without_anyone_pasting_it() {
     put_online(&mut vault);
     app.call("fetch_licence", json!({})).unwrap();
     app.call("dashboard", json!({})).unwrap();
+}
+
+/// An older backup must not bring back a licence that was paused since, on the
+/// computer that already knows about the pause.
+#[test]
+fn an_older_backup_does_not_undo_a_paused_licence() {
+    let vendor = SigningKey::from_bytes(&[9; 32]);
+    let public = vendor.verifying_key().to_bytes();
+    let keys = || {
+        TrustedKeys::from_json(&format!(
+            r#"{{"keys":[{{"id":"{}","publicKey":"{}"}}],"trialDays":14}}"#,
+            licensing::key_id(&public),
+            hex(&public)
+        ))
+        .unwrap()
+    };
+    let pc = tempfile::tempdir().unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let app = start_trusting(pc.path(), keys());
+    app.call(
+        "register_business",
+        json!({"registration": {"businessName": "Test Traders", "ownerName": "Owner", "login": "owner", "password": PASSWORD}}),
+    )
+    .unwrap();
+    app.sign_in(PASSWORD).unwrap();
+    let request = app.call("licence_request", json!({})).unwrap();
+    let request = licensing::read_request(request.as_str().unwrap()).unwrap();
+    let licence = |serial, standing, issued: &str| {
+        licensing::sign_licence(
+            &licensing::Licence {
+                licence_id: "L-1".into(),
+                serial,
+                key_id: licensing::key_id(&public),
+                business_id: request.business_id.clone(),
+                business_name: request.business_name.clone(),
+                edition: "standard".into(),
+                modules: vec![],
+                limits: Default::default(),
+                installations: vec![],
+                standing,
+                issued_on: issued.into(),
+                starts_on: "2026-01-01".into(),
+                ends_on: Some("2099-01-31".into()),
+                refresh_by: None,
+                grace_days: 0,
+                message: String::new(),
+            },
+            &vendor,
+        )
+    };
+    let give = |app: &App, text: String| {
+        app.call("import_licence", json!({"text": text})).unwrap()["closed"].clone()
+    };
+    assert_eq!(
+        give(&app, licence(1, licensing::Standing::Active, "2026-01-01")),
+        false
+    );
+    let code = app.call("new_recovery_code", json!({})).unwrap();
+    app.call(
+        "confirm_recovery_code",
+        json!({"id": code["id"], "code": code["code"]}),
+    )
+    .unwrap();
+    app.call(
+        "set_backup_settings",
+        json!({"input": {"folder": drive.path(), "everyDays": null, "keepLast": null}}),
+    )
+    .unwrap();
+    let made = app.call("back_up_now", json!({})).unwrap();
+    let file = drive.path().join(made["fileName"].as_str().unwrap());
+
+    assert_eq!(
+        give(
+            &app,
+            licence(2, licensing::Standing::Suspended, "2026-01-02")
+        ),
+        true
+    );
+    assert_eq!(app.code("dashboard", json!({})), "licence_ended");
+    app.call(
+        "restore_backup",
+        json!({"path": file, "code": code["code"]}),
+    )
+    .unwrap();
+    app.sign_in(PASSWORD).unwrap();
+    assert_eq!(app.code("dashboard", json!({})), "licence_ended");
+    assert_eq!(
+        app.call("licence_status", json!({})).unwrap()["state"],
+        "suspended"
+    );
+    // It is remembered after closing the program as well, and a real renewal
+    // still opens it.
+    drop(app);
+    let app = start_trusting(pc.path(), keys());
+    app.sign_in(PASSWORD).unwrap();
+    assert_eq!(app.code("dashboard", json!({})), "licence_ended");
+    assert_eq!(
+        give(&app, licence(3, licensing::Standing::Active, "2026-01-03")),
+        false
+    );
+    app.call("dashboard", json!({})).unwrap();
+    // The records were checked in the background work and by request.
+    Worker::new(app.database.clone()).round();
+    let health = app.call("system_health", json!({"again": false})).unwrap();
+    assert_eq!(health["percent"], "100");
+    let again = app.call("system_health", json!({"again": true})).unwrap();
+    assert!(again["checkedAt"].as_str() >= health["checkedAt"].as_str());
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

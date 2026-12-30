@@ -752,7 +752,7 @@ pub fn discard_draft(db: &mut Database, actor: &Actor, draft: &DraftRef) -> Resu
 fn check_credit(session: &Session<'_>, customer_id: &str, name: &str) -> Result<()> {
     let (allowed, limit, balance): (bool, Option<i64>, i64) = session.connection().query_row(
         "SELECT credit_allowed,credit_limit_minor,
-           COALESCE((SELECT sum(outstanding_minor) FROM sale_balance WHERE business_id=?1 AND customer_id=?2),0)
+           COALESCE((SELECT sum(outstanding_minor) FROM customer_debt WHERE business_id=?1 AND customer_id=?2),0)
            -COALESCE((SELECT sum(available_minor) FROM customer_credit_balance WHERE business_id=?1 AND customer_id=?2),0)
          FROM customer WHERE business_id=?1 AND id=?2",
         params![session.business_id, customer_id],

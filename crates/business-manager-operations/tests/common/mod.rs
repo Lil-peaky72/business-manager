@@ -166,6 +166,7 @@ impl World {
                 base_unit_id: piece,
                 qty_scale: 0,
                 reorder_level: None,
+                barcode: None,
             },
         )
         .unwrap();
@@ -179,6 +180,7 @@ impl World {
                 factor_den: 1,
                 for_sale: true,
                 for_purchase: true,
+                barcode: None,
             },
         )
         .unwrap();

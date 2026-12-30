@@ -1,4 +1,6 @@
-import { Field, Pill, RecordPicker, type Tone } from "../ui";
+import { useState, type FormEvent } from "react";
+import { newRequestId } from "../operations/api";
+import { Field, FormError, FormPanel, Pill, RecordPicker, optionalOf, textOf, useSubmit, type Tone } from "../ui";
 import { listCustomers, type Customer, type Method, type SaleSummary, type Tender } from "./api";
 
 export const methods: [Method, string][] = [["cash", "Cash"], ["mobile_money", "Mobile money"], ["bank", "Bank"]];
@@ -31,4 +33,24 @@ const findCustomers = async (search: string) => (await listCustomers({ search, s
 /** Empty means a walk-in customer. */
 export function CustomerPicker({ value, onChange }: { value: Customer | null; onChange: (customer: Customer | null) => void }) {
   return <RecordPicker label="Customer" value={value} onChange={onChange} search={findCustomers} labelOf={labelOf} placeholder="Walk-in customer" hint="Choose a name from the list, or clear this for a walk-in customer." />;
+}
+
+/** What was already owed on the day the business began with this program. */
+export function OpeningForm({ today, currency, branches, text, askDue = false, onClose, save }: { today: string; currency: string; branches: { id: string; name: string }[]; text: string; askDue?: boolean; onClose: () => void; save: (requestId: string, input: { branchId: string; amount: string; owedSince: string; note: string | null }, dueDate: string | null) => Promise<void> }) {
+  const { busy, failure, submit, errorFor } = useSubmit();
+  const [requestId] = useState(newRequestId);
+  function record(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void submit(() => save(requestId, { branchId: textOf(data, "branchId") || (branches[0]?.id ?? ""), amount: textOf(data, "amount"), owedSince: textOf(data, "owedSince"), note: optionalOf(data, "note") }, optionalOf(data, "dueDate")));
+  }
+  return <FormPanel title="Add opening debt" text={text} onClose={onClose}><form className="employee-form" onSubmit={record}>
+    {branches.length > 1 && <Field label="Branch"><select name="branchId">{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
+    <Field label={`Amount owed (${currency})`} error={errorFor("amount")}><input name="amount" inputMode="decimal" required autoFocus /></Field>
+    <Field label="Owed since" error={errorFor("owedSince")} hint="So reports show how old the debt is."><input name="owedSince" type="date" required max={today} defaultValue={today} /></Field>
+    {askDue && <Field label="Pay before (optional)" error={errorFor("dueDate")}><input name="dueDate" type="date" /></Field>}
+    <Field label="Note (optional)" error={errorFor("note")}><input name="note" maxLength={240} placeholder="For example: from the old book, page 12" /></Field>
+    <FormError failure={failure} shown={["amount", "owedSince", "dueDate", "note"]} />
+    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={busy}>{busy ? "Saving…" : "Record debt"}</button></div>
+  </form></FormPanel>;
 }

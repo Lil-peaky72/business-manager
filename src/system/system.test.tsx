@@ -106,7 +106,7 @@ describe("licence", () => {
     render(<Shell appVersion="1" />);
     const dialog = within(await screen.findByRole("dialog", { name: "Your licence ends in 14 days" }));
     fireEvent.click(dialog.getByRole("button", { name: /Download my information/ }));
-    expect(await dialog.findByText(/40 files with 1,234 rows/)).toBeTruthy();
+    expect(await dialog.findByText(/Open “All records” there in Excel/)).toBeTruthy();
     fireEvent.click(dialog.getByRole("button", { name: "Remind me tomorrow" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

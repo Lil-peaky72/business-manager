@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { CircleAlert, CircleCheck } from "lucide-react";
 import type { ScreenProps } from "../access";
 import { systemHealth, updateBusinessDetails, type BusinessDetails, type CostingMethod } from "../operations/api";
@@ -86,8 +86,11 @@ const checkNames: Record<string, [string, string]> = {
   audit_history: ["Audit history", "No event has been changed or removed."],
 };
 function SystemHealth() {
-  const health = useLoad(systemHealth, []);
-  return <div className="panel"><div className="panel-heading"><div><h3>Checks {health.data && <span className="count">{health.data.percent}%</span>}</h3><p>{health.data ? `Checked ${timeAgo(health.data.checkedAt).toLowerCase()}` : "Checking your data now"}</p></div><button className="button secondary" disabled={health.loading} onClick={() => void health.reload()}>{health.loading ? "Checking…" : "Check again"}</button></div>
+  // The first look shows the daily check; the button makes a new one.
+  const asked = useRef(false);
+  const health = useLoad(() => systemHealth(asked.current), []);
+  const again = () => { asked.current = true; void health.reload(); };
+  return <div className="panel"><div className="panel-heading"><div><h3>Checks {health.data && <span className="count">{health.data.percent}%</span>}</h3><p>{health.data ? `Checked ${timeAgo(health.data.checkedAt).toLowerCase()}. This runs by itself once a day.` : "Checking your data now"}</p></div><button className="button secondary" disabled={health.loading} onClick={again}>{health.loading ? "Checking…" : "Check now"}</button></div>
     <Loaded from={health}>{(data) => <><ul className="health-list">{data.checks.map((check) => { const [name, text] = checkNames[check.code] ?? [check.code, ""]; return <li key={check.code} className={check.ok ? "" : "bad"}>{check.ok ? <CircleCheck size={22} aria-hidden="true" /> : <CircleAlert size={22} aria-hidden="true" />}<div><strong>{name}</strong><small>{text}</small></div><b>{check.ok ? "Passed" : "Failed"}</b></li>; })}</ul>
       {data.checks.some((check) => !check.ok) && <p className="form-error" role="alert">Stop recording new work. Restore your last good backup under Backup & recovery, or ask for help before you do anything else.</p>}</>}</Loaded></div>;
 }

@@ -8,6 +8,7 @@ const titles: Record<string, string> = {
   "category.created": "New category added", "category.deactivated": "Category deactivated", "category.reactivated": "Category reactivated", "category.updated": "Category changed",
   "customer.activated": "Customer reactivated", "customer.created": "New customer added", "customer.credit_changed": "Credit terms changed", "customer.deactivated": "Customer deactivated", "customer.updated": "Customer details updated",
   "employee.created": "New employee added", "employee.deactivated": "Employee deactivated", "employee.password_changed": "Password changed", "employee.reactivated": "Employee reactivated", "employee.sign_in_added": "Sign-in given", "employee.sign_in_changed": "Sign-in changed", "employee.updated": "Employee details updated",
+  "customer.opening_recorded": "Opening debt recorded", "customer.opening_removed": "Opening debt removed", "import.completed": "List imported from a file", "supplier.opening_recorded": "Opening debt to supplier recorded",
   "expense.category_saved": "Kind of expense saved", "expense.posted": "Expense paid", "expense.rejected": "Expense rejected", "expense.requested": "Expense waiting for approval",
   "goods_receipt.posted": "Goods received", "goods_receipt.reversed": "Delivery reversed", "licence.imported": "Licence saved", "licence.received": "Licence received from the vendor",
   "location.activated": "Location reactivated", "location.created": "New location added", "location.deactivated": "Location deactivated", "location.updated": "Location changed",

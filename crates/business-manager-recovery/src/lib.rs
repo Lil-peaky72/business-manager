@@ -21,12 +21,14 @@ use business_manager_operations::OpsError;
 use zeroize::Zeroizing;
 
 pub use backup::{
-    BackupFile, BackupSettings, BackupStatus, back_up, is_due, run_scheduled, set_backup_settings,
-    status,
+    BackupFile, BackupSettings, BackupStatus, Planned, Written, back_up, is_due, plan_now,
+    plan_scheduled, run_scheduled, set_backup_settings, status,
 };
 pub use code::{NewCode, confirm_code, new_code, reset_owner_password};
 pub use container::{Details, Manifest, inspect, open_backup};
-pub use export::{ExportResult, export_everything};
+pub use export::{
+    COMPLETE_COPY, ExportResult, WORKBOOK, export_everything, record_export, write_everything,
+};
 pub use restore::{RestoreReport, prepare_restore, prepare_rotation};
 pub use swap::{Prepared, WORK, finish_pending, remove_leftovers};
 

@@ -15,17 +15,18 @@ use business_manager_operations::catalog::{
 use business_manager_operations::context::{self, MyPermissions};
 use business_manager_operations::costing::Method;
 use business_manager_operations::customers::{
-    self, Customer, CustomerFilter, CustomerInput, CustomerPage, Statement,
+    self, Customer, CustomerFilter, CustomerInput, CustomerPage, Opening, OpeningInput, Statement,
 };
-use business_manager_operations::insight::{self, Alert, Dashboard, Health, Hit, SalesReport};
+use business_manager_operations::insight::{self, Alert, Dashboard, Hit, SalesReport};
 use business_manager_operations::locations::{self, Branch, Location, LocationInput};
 use business_manager_operations::money::{
     self, Account, AccountInput, CashEntry, CashPosition, Count, CountInput, ExpenseCategory,
     MoneyFilter, MoneyRecord, RecordInput, Shift,
 };
 use business_manager_operations::payables::{
-    self, CreditInput, Invoice, InvoiceInput, InvoiceShare, SupplierCredit, SupplierPayment,
-    SupplierPaymentInput, SupplierRefundInput, SupplierReturn, SupplierReturnInput,
+    self, CreditInput, Invoice, InvoiceInput, InvoiceShare, SupplierCredit, SupplierOpeningInput,
+    SupplierPayment, SupplierPaymentInput, SupplierRefundInput, SupplierReturn,
+    SupplierReturnInput,
 };
 use business_manager_operations::payments::{
     self, ApplyCreditInput, Payment, PaymentInput, RefundCreditInput,
@@ -101,8 +102,6 @@ commands! {
         settings::set_costing_method(db, actor, method);
     dashboard() -> Dashboard => |db, actor|
         insight::dashboard(db, actor);
-    system_health() -> Health => |db, actor|
-        insight::system_health(db, actor);
     list_alerts() -> Vec<Alert> => |db, actor|
         insight::alerts(db, actor);
     search_everything(query: String) -> Vec<Hit> => |db, actor|
@@ -139,6 +138,8 @@ commands! {
         catalog::add_product_unit(db, actor, &product_id, &input);
     set_product_unit_use(id: String, for_sale: bool, for_purchase: bool) -> ProductDetail => |db, actor|
         catalog::set_product_unit_use(db, actor, &id, for_sale, for_purchase);
+    set_product_barcode(id: String, barcode: Option<String>) -> ProductDetail => |db, actor|
+        catalog::set_barcode(db, actor, &id, barcode.as_deref());
     retire_product_unit(id: String) -> ProductDetail => |db, actor|
         catalog::retire_product_unit(db, actor, &id);
     list_prices(product_id: String) -> Vec<Price> => |db, actor|
@@ -201,6 +202,14 @@ commands! {
         customers::set_customer_active(db, actor, &id, version, active);
     configure_customer_credit(id: String, version: i64, allowed: bool, limit: Option<String>) -> Customer => |db, actor|
         customers::configure_credit(db, actor, &id, version, allowed, limit.as_deref());
+    customer_openings(customer_id: String) -> Vec<Opening> => |db, actor|
+        customers::customer_openings(db, actor, &customer_id);
+    record_customer_opening(request_id: String, input: OpeningInput) -> Opening => |db, actor|
+        customers::record_opening(db, actor, &request_id, &input);
+    remove_customer_opening(id: String, reason: String) -> Opening => |db, actor|
+        customers::remove_opening(db, actor, &id, &reason);
+    record_supplier_opening(request_id: String, input: SupplierOpeningInput) -> Invoice => |db, actor|
+        payables::record_supplier_opening(db, actor, &request_id, &input);
     customer_statement(id: String, date_from: Option<String>, date_to: Option<String>) -> Statement => |db, actor|
         customers::customer_statement(db, actor, &id, date_from.as_deref(), date_to.as_deref());
     quote_sale(input: SaleInput, draft_id: Option<String>) -> Quote => |db, actor|

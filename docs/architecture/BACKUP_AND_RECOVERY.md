@@ -56,7 +56,8 @@ A backup on the same drive as the records is allowed, and `sameDrive` reports it
 - **Change the database key** (`change_database_key`): same safe swap, for when the old key may be known. The old copy stays in `replaced-…` under the old key; remove it once a new backup exists.
 - **Reset the owner's password** with the recovery code. It ends open sessions and is audited.
 - **Copy before an upgrade:** before a new version changes the structure of an existing database, it writes a checked copy into `before-upgrade`. If that copy cannot be written, nothing is changed.
-- **Export all records** as CSV files, without passwords or keys. The files are **not** encrypted; the screen must say so.
+- **Export all records**: one Excel file with a sheet for each subject, in names, dates and shillings, and beside it a complete copy as CSV files. No passwords or keys. The files are **not** encrypted; the screen must say so.
+- **Daily check:** once a day all records are checked on a second, read-only connection, so work goes on. Backups are made the same way. After a good check in the last two days the program starts without repeating the full file check.
 
 ## 5. Recovery drill
 

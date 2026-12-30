@@ -15,7 +15,7 @@ import { Loaded, longDate, timeAgo, useLoad } from "./ui";
 
 export function Dashboard({ access, go, session, business }: ScreenProps & { session: SessionInfo; business: BusinessDetails }) {
   const data = useLoad(loadDashboard, []);
-  const health = useLoad(systemHealth, []);
+  const health = useLoad(() => systemHealth(), []);
   const activity = useLoad(async () => (access.can("audit.view") ? (await searchAudit({ limit: 4 })).events : []), []);
   const failing = health.data?.checks.filter((check) => !check.ok) ?? [];
   const firstName = session.displayName.trim().split(/\s+/)[0];

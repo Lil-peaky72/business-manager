@@ -26,6 +26,7 @@ fn product_input(d: &catalog::ProductDetail) -> ProductInput {
         base_unit_id: d.product.base_unit_id.clone(),
         qty_scale: d.product.qty_scale,
         reorder_level: None,
+        barcode: None,
     }
 }
 
@@ -132,6 +133,7 @@ fn a_new_product_may_change_its_base_until_something_depends_on_it() {
             base_unit_id: id("Piece"),
             qty_scale: 0,
             reorder_level: None,
+            barcode: None,
         },
     )
     .unwrap();
@@ -285,6 +287,7 @@ fn conversions_are_exact_and_history_keeps_its_meaning() {
         factor_den: den,
         for_sale: true,
         for_purchase: true,
+        barcode: None,
     };
     refused!(
         catalog::add_product_unit(&mut w.db, &owner, &product, &conversion(&half.id, 1, 3)),

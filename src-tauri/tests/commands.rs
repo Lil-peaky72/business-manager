@@ -420,7 +420,7 @@ fn milestone_5_operations_work_over_ipc() {
             (&json!("1"), &json!("1"))
         );
         assert_eq!(board["roles"], json!([{"role": "Owner", "count": 1}]));
-        let health = call(&w, "system_health", json!({})).unwrap();
+        let health = call(&w, "system_health", json!({"again": true})).unwrap();
         assert_eq!(
             (
                 &health["percent"],

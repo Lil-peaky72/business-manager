@@ -10,10 +10,11 @@ use std::sync::Arc;
 
 use bm_core::actor::{Actor, ActorProvider};
 use business_manager_licensing::installed::{self, LicenceStatus, Notice};
+use business_manager_operations::insight::{self, Health};
 use business_manager_operations::{context, OpsError};
 use business_manager_recovery::{
     self as recovery, BackupFile, BackupSettings, BackupStatus, Details, ExportResult, NewCode,
-    RecoveryError, RestoreReport,
+    Planned, RecoveryError, RestoreReport,
 };
 use business_manager_sync::{
     self as sync, Client, ConflictView, DeviceView, HttpTransport, Invitation, JoinRequest,
@@ -75,6 +76,20 @@ pub fn recovery_error(error: RecoveryError) -> OpsError {
             "This backup was made by a newer version of Business Manager. Install that version first.",
         ),
     }
+}
+
+/// Writes a backup beside the daily work, then lists it.
+pub(crate) fn make_backup(
+    database: &EncryptedDatabase,
+    planned: Planned,
+    data_dir: &Path,
+) -> Result<BackupFile, OpsError> {
+    let written = database.beside(|db| {
+        planned
+            .write(db, data_dir, APP_VERSION)
+            .map_err(recovery_error)
+    })?;
+    database.with_operations(|db| written.record(db).map_err(recovery_error))
 }
 
 struct Host {
@@ -235,7 +250,7 @@ commands! {
     };
     import_licence(text: String) -> LicenceStatus => |host| {
         let (actor, key) = (host.actor()?, host.signing_key()?);
-        host.database.with_operations(|db| installed::import_licence(db, &actor, host.database.licence_keys(), &key, &text))
+        host.database.with_licence(|db| installed::import_licence(db, &actor, host.database.licence_keys(), &key, &text))
     };
 
     /// Fetches the vendor's newest approval now instead of waiting.
@@ -249,6 +264,16 @@ commands! {
         };
         let (actor, key) = (host.actor()?, host.signing_key()?);
         host.database.with_operations(|db| installed::licence_status(db, &actor, host.database.licence_keys(), &key))
+    };
+
+    /// The last daily check, or a new one. It runs beside the daily work.
+    system_health(again: bool) -> Health => |host| {
+        let actor = host.actor()?;
+        let last = host.database.with_operations(|db| insight::last_health(db, &actor))?;
+        match last {
+            Some(health) if !again => Ok(health),
+            _ => host.database.check_health(),
+        }
     };
 
     backup_status() -> BackupStatus => |host| {
@@ -269,7 +294,8 @@ commands! {
     };
     back_up_now() -> BackupFile => |host| {
         let actor = host.actor()?;
-        host.recovery(|db, data| recovery::back_up(db, &actor, data, APP_VERSION))
+        let planned = host.recovery(|db, _| recovery::plan_now(db, &actor))?;
+        make_backup(&host.database, planned, host.data_dir()?)
     };
     /// Shows what a backup holds before it replaces anything.
     inspect_backup(path: String, code: Hidden) -> Details => |host| {
@@ -293,7 +319,10 @@ commands! {
     };
     export_all_records(folder: String) -> ExportResult => |host| {
         let actor = host.actor()?;
-        host.recovery(|db, data| recovery::export_everything(db, &actor, data, &folder))
+        let data = host.data_dir()?;
+        let done = host.database.beside(|db| recovery::write_everything(db, &actor, data, &folder).map_err(recovery_error))?;
+        host.recovery(|db, _| recovery::record_export(db, &actor, &done))?;
+        Ok(done)
     };
     reset_owner_password(code: Hidden, new_password: Hidden) -> () => |host| {
         host.recovery(|db, _| recovery::reset_owner_password(db, &code.0, &new_password.0))?;

@@ -1,6 +1,6 @@
 # Licensing Contract
 
-**Status:** Implemented and tested. Licensing is **off** until the developer's text is built into the app (`src-tauri/resources/trust/licence-keys.json` holds no key now).
+**Status:** Implemented and tested. Licensing is **on** from version 0.2.0: `src-tauri/resources/trust/licence-keys.json` holds the developer's public key. The private key is only in the developer's own file.
 
 ## 1. Parts
 
@@ -61,7 +61,7 @@ A licence holds: id, serial, key id, business id and name, edition, limits (bran
 
 When closed, the owner can still download all records, make and restore backups, send a request and enter a licence. Staff see that they should ask the owner. **No licence state deletes data.** Rust refuses the closed commands with `licence_ended`; the screens only follow.
 
-Setting the clock back does not reopen the app. A new licence repairs a clock that once ran ahead.
+Setting the clock back does not reopen the app, and neither does restoring an older backup on the same computer: the newest licence, the start of the trial and the latest day are also kept in `licence.memory`, protected by Windows, outside the records. A new licence repairs a clock that once ran ahead.
 
 ## 6. The developer's file
 
@@ -73,4 +73,5 @@ Setting the clock back does not reopen the app. A new licence repairs a clock th
 
 - A pause reaches a customer only when their computer is online. Without internet, the end date decides. Shorter licences give closer control.
 - The source is public and the app can be changed by someone determined. This keeps honest customers working; it is not strong copy protection.
+- An older backup restored on **another** computer can bring back an earlier licence until that computer is online.
 - A new trial starts if someone registers a new, empty business. It has none of their records.

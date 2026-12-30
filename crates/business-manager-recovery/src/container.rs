@@ -202,17 +202,23 @@ pub(crate) fn extract(
 }
 
 /// Confirms that the file is sound and its records agree with each other.
-pub(crate) fn check_records(db: &Database) -> Result<()> {
+pub(crate) fn check_file_and_records(db: &Database) -> Result<()> {
     let report = db.integrity_check()?;
     if !report.is_clean() {
         return Err(RecoveryError::Inconsistent("database_file".to_owned()));
     }
-    let failed: Vec<&str> = db.read(|c| {
+    check_records(db)
+}
+
+/// Confirms that the records agree with each other. Opening a database already
+/// checks the file itself, and a large one takes long to check twice.
+pub(crate) fn check_records(db: &Database) -> Result<()> {
+    let failed: Vec<String> = db.read(|c| {
         let business: Option<String> = c
             .query_row("SELECT id FROM business LIMIT 1", [], |row| row.get(0))
             .optional()?;
         let Some(business) = business else {
-            return Ok(vec!["business"]);
+            return Ok(vec!["business".to_owned()]);
         };
         Ok(integrity::record_checks(c, &business)?
             .into_iter()
