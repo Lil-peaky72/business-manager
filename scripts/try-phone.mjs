@@ -38,7 +38,7 @@ let socket;
 /** Opens the app and finds its page. Only a trial build lets anyone look inside. */
 async function open() {
   socket?.close();
-  shell(`monkey -p ${app} -c android.intent.category.LAUNCHER 1`);
+  shell(`am start -n ${app}/.MainActivity`);
   await until("the app to start", running, 60);
   const pages = await until("the app's page", async () => {
     adb("forward", "tcp:9223", `localabstract:webview_devtools_remote_${running()}`);
@@ -81,6 +81,7 @@ try {
 
   // A new business, by the form.
   const owner = { login: "owner", password: "correct horse battery" };
+  await page.run("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Set up a new business')).click()");
   await page.type("Business name", "Duka la Asha");
   await page.type("Owner full name", "Asha Ali");
   await page.type("Owner username", owner.login);
