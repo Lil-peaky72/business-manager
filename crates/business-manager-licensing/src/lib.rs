@@ -455,6 +455,31 @@ mod tests {
     }
 
     #[test]
+    fn each_key_in_the_list_counts_and_no_other() {
+        let list = |seeds: &[u8]| {
+            let keys: Vec<_> = seeds
+                .iter()
+                .map(|seed| key(*seed).verifying_key().to_bytes())
+                .map(|public| {
+                    serde_json::json!({ "id": key_id(&public), "publicKey": hex::encode(public) })
+                })
+                .collect();
+            TrustedKeys::from_json(&serde_json::json!({ "keys": keys }).to_string()).unwrap()
+        };
+        let both = list(&[1, 2]);
+        for (seed, counts) in [(1, true), (2, true), (3, false)] {
+            let text = sign_licence(&licence(&key(seed)), &key(seed));
+            assert_eq!(verify_licence(&text, &both).is_ok(), counts, "key {seed}");
+        }
+    }
+
+    #[test]
+    fn the_keys_that_are_built_in_can_be_read() {
+        let text = include_str!("../../../src-tauri/resources/trust/licence-keys.json");
+        assert!(!TrustedKeys::from_json(text).unwrap().is_empty());
+    }
+
+    #[test]
     fn only_the_vendors_signature_counts() {
         let vendor = key(1);
         let text = sign_licence(&licence(&vendor), &vendor);

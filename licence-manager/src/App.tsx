@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { FileCheck2, LogOut, Settings as SettingsIcon, UserRoundCog, Users, type LucideIcon } from "lucide-react";
 import { AuthLayout, NewPassword } from "../../src/auth/AuthLayout";
 import { LogoMark } from "../../src/Logo";
+import trust from "../../src-tauri/resources/trust/licence-keys.json";
 import { Field, FormError, Loaded, messageOf, rawOf, textOf, useLoad, useSubmit } from "../../src/ui";
-import { bringIn, chooseCopy, customers, deliver, owner, recover, setUp, signIn, signOut, type Settings } from "./api";
+import { bringIn, chooseCopy, customers, deliver, owner, recover, settings, setUp, signIn, signOut, type Settings } from "./api";
 import { ApprovePage } from "./Approve";
 import { CustomerPage, CustomersPage } from "./Customers";
 import { SettingsPage } from "./Settings";
@@ -59,10 +60,17 @@ type Page = "customers" | "approve" | "settings";
 export type PageProps = { notify: (text: string) => void; warn: (text: string) => void; open: (page: Page, id?: string) => void; /** Puts what changed online, and says how it went. */ send: (done: string) => Promise<void> };
 const pages: [Page, string, LucideIcon][] = [["customers", "Customers", Users], ["approve", "Approve a request", FileCheck2], ["settings", "Settings", SettingsIcon]];
 
+/** Whether the Business Manager of this version trusts the key in `text`, the text to build in. */
+function isBuiltIn(text: string) {
+  const mine = (JSON.parse(text) as Partial<typeof trust>).keys ?? [];
+  return mine.every((key) => trust.keys.some((known) => known.publicKey === key.publicKey));
+}
+
 function Workspace({ username, onSignOut }: { username: string; onSignOut: () => void }) {
   const [place, setPlace] = useState<{ page: Page; id: string | null; visit: number }>({ page: "customers", id: null, visit: 0 });
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const count = useLoad(async () => (await customers()).filter((row) => ["ending", "grace", "ended"].includes(row.state)).length, [place.visit]);
+  const unknownKey = useLoad(async () => !isBuiltIn((await settings()).buildText), []);
   const open = useCallback((page: Page, id: string | null = null) => { setMessage(null); setPlace((old) => ({ page, id, visit: old.visit + 1 })); }, []);
   const notify = useCallback((text: string) => setMessage({ kind: "success", text }), []);
   const warn = useCallback((text: string) => setMessage({ kind: "error", text }), []);
@@ -79,6 +87,7 @@ function Workspace({ username, onSignOut }: { username: string; onSignOut: () =>
       <div className="sidebar-business"><span className="shop-tile"><UserRoundCog size={30} strokeWidth={1.8} aria-hidden="true" /></span><div><strong>Developer</strong><small>{username}</small><button className="side-out" onClick={onSignOut}><LogOut size={14} aria-hidden="true" /> Sign out</button></div></div>
       <div className="sidebar-foot"><span className="online-dot" /> Your key stays here</div></aside>
     <section className="workspace">
+      {unknownKey.data && <div className="notice-bar top error" role="alert"><span>Business Manager does not know the key of this Licence Manager, so it refuses what you approve here. Copy the “Text to build into Business Manager” in Settings, and give it to whoever builds the program.</span></div>}
       {message && <div className={`notice-bar top ${message.kind}`} role="status"><span>{message.text}</span><button onClick={() => setMessage(null)} aria-label="Dismiss">×</button></div>}
       <main className="page-content"><div key={place.visit} className="module">
         {place.page === "customers" && (place.id ? <CustomerPage {...props} id={place.id} /> : <CustomersPage {...props} />)}
