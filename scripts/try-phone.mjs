@@ -1,12 +1,12 @@
 // Uses the app on an emulated Android phone, by the same buttons a person
 // presses. Used by `.github/workflows/android.yml`.
 //
-//   node scripts/try-phone.mjs <trial.apk> <folder for the pictures>
+//   node scripts/try-phone.mjs <trial.apk> <folder for the pictures> <notice channel of the trial build>
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [apk, folder] = process.argv.slice(2);
+const [apk, folder, channel] = process.argv.slice(2);
 const app = "com.businessmanager.mobile";
 mkdirSync(folder, { recursive: true });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -259,6 +259,17 @@ try {
   await page.run("[...document.querySelectorAll('button')].find((b) => /WhatsApp/.test(b.textContent)).click()");
   await until("WhatsApp's page outside the app", () => !inFront().includes(app), 30);
   await picture("whatsapp-page");
+
+  // The vendor hears that a business started, through the real ntfy.
+  shell(`am force-stop ${app}`);
+  await until("the app to close", () => !running());
+  page = await open();
+  const notices = await until("the notice for the vendor", async () => {
+    const answer = await (await fetch(`https://ntfy.sh/${channel}/json?poll=1`)).text();
+    return answer.trim() && answer.trim().split("\n").map((line) => JSON.parse(line));
+  }, 120);
+  need(notices.length === 1 && notices[0].title === "Started: Duka la Asha", "one notice arrived: the business started");
+  need(!notices[0].message.includes("13,500") && !notices[0].message.includes("Unga"), "the notice says nothing about sales or products");
   say("everything worked");
 } catch (error) {
   console.error(error.message);
