@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { sha256Hex } from "../src/crypto.ts";
-import { Computer, id, issue, world, type World } from "./helper.ts";
+import { inTransaction } from "../src/database.ts";
+import { acceptEvents, type Device } from "../src/events.ts";
+import { Computer, id, issue, keyId, world, type World } from "./helper.ts";
 
 let w: World;
 before(async () => { w = await world(); });
@@ -53,6 +55,67 @@ describe("delivery", () => {
       assert.equal((await a.send([event]))[0]!.reason, reason);
     }
     await a.accepted([a.event("change", [stockRow(a, 1)])]);
+  });
+});
+
+describe("long batches", () => {
+  it("answers in part when the time is up, and takes the rest later", async () => {
+    const a = await new Computer(w).enrol();
+    const events = [1, 2, 3].map(() => a.event("change", [stockRow(a, 1)]));
+    const device: Device = { businessId: a.businessId, deviceId: a.deviceId, branchId: a.branchId, publicKey: Buffer.from(a.publicKey, "hex"), numberPrefix: "MAIN", epoch: 1, status: "active" };
+    assert.deepEqual((await inTransaction(w.app, (c) => acceptEvents(c, device, events, -1), a.businessId)).map((v) => v.result), ["accepted"]);
+    assert.deepEqual((await a.send(events)).map((v) => v.result), ["duplicate", "accepted", "accepted"]);
+    assert.equal(await stockOf(a, "store", "soda"), 3);
+  });
+
+  it("writes nothing of an event it cannot trust, with or without a command", async () => {
+    const a = await new Computer(w).enrol();
+    const unit = (name: string) => a.row("unit", { id: id(), name });
+    const foreign = a.row("sale", { id: id(), branch_id: id() });
+    for (const extra of [{}, { command: { codeHash: "x" } }]) {
+      const bad = a.event("change", [unit("Box"), stockRow(a, 7), foreign], extra); a.seq -= 1;
+      assert.equal((await a.send([bad]))[0]!.reason, "another_branch");
+    }
+    const command = a.event("nonsense", [unit("Box"), stockRow(a, 7)], { command: { codeHash: "x" } }); a.seq -= 1;
+    assert.equal((await a.send([command]))[0]!.reason, "unknown_command");
+    await a.accepted([a.event("change", [unit("box"), stockRow(a, 2)])]);
+    assert.equal(await stockOf(a, "store", "soda"), 2);
+  });
+
+  it("lets one event swap names, and move the same product twice", async () => {
+    const a = await new Computer(w).enrol();
+    const product = (row: string, sku: string, version: number) => a.row("product", { id: row, sku, version });
+    const [one, two] = [id(), id()];
+    await a.accepted([a.event("product.created", [product(one, "A", 1), product(two, "B", 1)])]);
+    await a.accepted([a.event("change", [product(one, "C", 2), product(two, "A", 2), stockRow(a, 5), stockRow(a, -2)])]);
+    assert.equal(await stockOf(a, "store", "soda"), 3);
+    assert.deepEqual(kinds(await a.exceptions([a.event("product.created", [product(id(), "a", 1)])])), ["name_taken"]);
+    await a.accepted([a.event("product.created", [product(id(), "B", 1)])]);
+  });
+});
+
+describe("all branches", () => {
+  it("shows the first computer what every branch sold and holds, and no other computer", async () => {
+    const a = await new Computer(w).enrol(); const b = await a.second();
+    const [soda, shopA, shopB, cash, phone] = [id(), id(), id(), id(), id()];
+    const sale = (c: Computer, total: number, date: string, status = "posted") => c.row("sale", { id: id(), branch_id: c.branchId, status, total_minor: total, business_date: date, closed_at: `${date}T09:00:00.000Z` });
+    const entry = (c: Computer, account: string, amount: number) => c.row("cash_entry", { id: id(), branch_id: c.branchId, account_id: account, amount_minor: amount });
+    await a.accepted([a.event("change", [a.row("location", { id: shopA, branch_id: a.branchId, name: "Shop", version: 1 }), a.row("money_account", { id: cash, branch_id: a.branchId, kind: "cash" }),
+      sale(a, 500, "2026-12-30"), sale(a, 700, "2026-12-31"), sale(a, 9, "2026-12-31", "draft"), entry(a, cash, 1200), entry(a, cash, -200), stockRow(a, 8, shopA, soda)])]);
+    await b.accepted([b.event("change", [b.row("location", { id: shopB, branch_id: b.branchId, name: "Shop", version: 1 }), b.row("money_account", { id: phone, branch_id: b.branchId, kind: "mobile_money" }),
+      sale(b, 40, "2026-12-31"), b.row("sale_return", { id: id(), branch_id: b.branchId, total_minor: 10, business_date: "2026-12-31" }), entry(b, phone, 30), stockRow(b, 3, shopB, soda)])]);
+    const { status, body } = await a.call("GET", "/v1/branches?from=2026-12-31&to=2026-12-31");
+    assert.equal(status, 200);
+    const [main, second] = [body.find((row: any) => row.branchId === a.branchId), body.find((row: any) => row.branchId === b.branchId)];
+    assert.deepEqual([body.length, main.sales, main.soldMinor, main.returnedMinor, main.cashMinor, main.bankMinor], [2, 1, 700, 0, 1000, 0]);
+    assert.deepEqual([second.sales, second.soldMinor, second.returnedMinor, second.mobileMoneyMinor, second.lastSaleAt], [1, 40, 10, 30, "2026-12-31T09:00:00.000Z"]);
+    assert.ok(second.lastSeenAt);
+    const stock = (await a.call("GET", `/v1/stock?products=${soda}`)).body;
+    assert.deepEqual(stock.map((row: any) => [row.branchId, row.onHand]).sort(), [[a.branchId, 8], [b.branchId, 3]].sort());
+    for (const path of ["/v1/branches?from=2026-12-31&to=2026-12-31", `/v1/stock?products=${soda}`]) assert.deepEqual([(await b.call("GET", path)).body.code], ["first_computer_only"]);
+    for (const path of ["/v1/branches?from=x&to=2026-12-31", "/v1/stock?products=", "/v1/stock?products=1"]) assert.equal((await a.call("GET", path)).status, 400);
+    const other = await new Computer(w).enrol();
+    assert.deepEqual((await other.call("GET", `/v1/stock?products=${soda}`)).body, []);
   });
 });
 
@@ -202,6 +265,26 @@ describe("recovery", () => {
     await fresh.accepted([fresh.event("change", [stockRow(fresh, 1)], {}, { seq: 1 })]);
     assert.equal(await stockOf(fresh, "store", "soda"), 19);
   });
+});
+
+it("gives codes to whoever may use the SQL editor, and to nobody else", async () => {
+  const made = async (sql: string): Promise<string> => (await w.admin.query<{ code: string }>(sql)).rows[0]!.code;
+  const outside = !(await w.admin.query("SELECT 1 FROM service_key")).rowCount;
+  // The service has its key in a file here, so the database is told its name.
+  if (outside) { await assert.rejects(made("SELECT setup_code() AS code"), /Open the address/); await w.admin.query("INSERT INTO service_key(seed,key_id) VALUES ($1,$2)", [Buffer.alloc(32), keyId(w.key.publicKey)]); }
+  const [mark, secret, service] = (await made("SELECT setup_code() AS code")).split("-");
+  assert.deepEqual([mark, service], ["BM1", keyId(w.key.publicKey)]);
+  const a = new Computer(w); a.prefix = `P${id().slice(0, 8).toUpperCase()}`;
+  const enrol = { businessId: a.businessId, businessName: "Codes", deviceId: a.deviceId, branchId: a.branchId, numberPrefix: a.prefix, epoch: 1, publicKey: a.publicKey };
+  assert.equal((await a.call("POST", "/v1/enrol", { ...enrol, code: secret })).status, 200);
+  assert.equal((await a.call("POST", "/v1/enrol", { ...enrol, code: secret })).status, 403);
+  assert.equal((await w.admin.query("SELECT business FROM computers WHERE numbers_start_with=$1", [a.prefix])).rows[0].business, "Codes");
+  const again = (await made(`SELECT replacement_code('${a.prefix.toLowerCase()}') AS code`)).split("-")[1];
+  const fresh = new Computer(w, a);
+  assert.equal((await fresh.call("POST", "/v1/replace", { businessId: a.businessId, deviceId: a.deviceId, publicKey: fresh.publicKey, code: again })).body.epoch, 2);
+  await assert.rejects(made("SELECT replacement_code('NOBODY') AS code"), /No computer/);
+  const client = await w.app.connect();
+  try { for (const sql of ["SELECT seed FROM service_key", "SELECT setup_code()", "SELECT * FROM computers"]) await assert.rejects(client.query(sql), /permission denied/, sql); } finally { client.release(); }
 });
 
 it("logs nothing about the records", () => { assert.deepEqual(w.logs, []); });

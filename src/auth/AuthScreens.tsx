@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { currentSession, login, registerBusiness, type SessionInfo } from "../commands";
 import { changePassword, joinService, resetOwnerPassword, supportContact } from "../system/api";
+import { readInvitation } from "../system/invitation";
 import { RestoreForm } from "../system/RestoreForm";
 import { Dialog, Field, FormError, rawOf as raw, textOf, useLoad, useSubmit } from "../ui";
 import { AuthLayout, NewPassword } from "./AuthLayout";
@@ -10,6 +11,7 @@ type Way = "choose" | "create" | "join" | "restore";
 /** A computer with no business yet. */
 export function SetupScreen({ onReady }: { onReady: (text: string) => void }) {
   const [way, setWay] = useState<Way>("choose");
+  const [incomplete, setIncomplete] = useState(false);
   const told = useLoad(supportContact, []);
   const { busy, failure, submit } = useSubmit();
   const back = <button type="button" className="text-button" onClick={() => setWay("choose")}>{t("← Other choices")}</button>;
@@ -22,14 +24,14 @@ export function SetupScreen({ onReady }: { onReady: (text: string) => void }) {
       <FormError failure={failure} /><button className="button primary" disabled={busy}>{busy ? t("Creating…") : t("Create business workspace")}</button></form>
     <p className="fine-print">{t("Your business data is stored on this computer in an encrypted database. No internet is needed.")}{told.data?.vendorIsTold && <>{" "}{t("When it is online, the program tells its vendor your business name, this computer's number and the version: when you start, when the trial ends and once a week. Your records are never sent.")}</>}</p>{back}</AuthLayout>;
   if (way === "join") return <AuthLayout title={t("Join your business")} subtitle={t("For another branch of a business that already uses Business Manager.")}>
-    <form className="form-stack" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); const password = raw(event, "password"); void submit(async () => { await joinService(textOf(data, "serverUrl"), textOf(data, "code"), password); onReady(t("This computer has joined. Sign in with the owner's username and the password you just chose.")); }); }}>
-      <Field label={t("Address of your central service")}><input name="serverUrl" required autoFocus placeholder="https://" /></Field><Field label={t("Invitation code")} hint={t("Made on the first computer, under Business Settings, Computers.")}><input name="code" required autoComplete="off" spellCheck={false} /></Field>
+    <form className="form-stack" onSubmit={(event) => { event.preventDefault(); const invitation = readInvitation(textOf(new FormData(event.currentTarget), "invitation")); const password = raw(event, "password"); setIncomplete(!invitation); if (invitation) void submit(async () => { await joinService(invitation.address, invitation.code, password); onReady(t("This computer has joined. Sign in with the owner's username and the password you just chose.")); }); }}>
+      <Field label={t("Invitation")} hint={t("Made in the main shop, under Business Settings, Computers. Paste the whole text.")} error={incomplete ? t("This is not the whole invitation. Copy the whole text again.") : undefined}><textarea name="invitation" className="long-text" required autoFocus rows={3} autoComplete="off" spellCheck={false} placeholder="https://… BM1-…" /></Field>
       <NewPassword label={t("Owner's password on this computer")} hint={t("Passwords are never sent between computers, so choose one here.")} />
       <FormError failure={failure} /><button className="button primary" disabled={busy}>{busy ? t("Joining, please wait…") : t("Join")}</button></form>{back}</AuthLayout>;
   if (way === "restore") return <AuthLayout title={t("Restore a backup")} subtitle={t("Brings your business back from a backup file, with your recovery code.")}><RestoreForm onDone={onReady} />{back}</AuthLayout>;
   return <AuthLayout title={t("Welcome")} subtitle={t("How do you want to start on this computer?")}><div className="choice-list">
     <button onClick={() => setWay("create")}><strong>{t("Set up a new business")}</strong><small>{t("For the first computer of your business")}</small></button>
-    <button onClick={() => setWay("join")}><strong>{t("Join my business")}</strong><small>{t("For another branch, with an invitation code")}</small></button>
+    <button onClick={() => setWay("join")}><strong>{t("Join my business")}</strong><small>{t("For another branch, with an invitation")}</small></button>
     <button onClick={() => setWay("restore")}><strong>{t("Restore a backup")}</strong><small>{t("For a new or repaired computer")}</small></button></div></AuthLayout>;
 }
 

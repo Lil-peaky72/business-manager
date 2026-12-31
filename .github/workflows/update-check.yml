@@ -24,6 +24,7 @@ jobs:
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: only-for-this-run
+          BM_NOTICE_CHANNEL: bm-0000000000000000000000000000000000000000000000000000000000000
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
@@ -38,8 +39,12 @@ jobs:
           @{ plugins = $plugins; app = $app; version = "99.0.0" } | ConvertTo-Json -Depth 9 | Set-Content later.json
           New-Item -ItemType Directory trial | Out-Null
           $built = "src-tauri/target/release/bundle/nsis"
-          npx tauri build --config src-tauri/update.conf.json --config trial.json
-          Get-Item "$built/*_x64-setup.exe" | Move-Item -Destination trial/now.exe
+          npx tauri build --config src-tauri/update.conf.json --config src-tauri/unfilled.conf.json --config trial.json
+          Get-Item "$built/*_x64-setup.exe" | Move-Item -Destination trial/built.exe
+          # Finished as the vendor does it, with a channel only for this check.
+          $env:BM_NOTICE_CHANNEL = "bm-check-${{ github.run_id }}"
+          python scripts/fill-windows-installer.py trial/built.exe trial/now.exe
+          $env:BM_NOTICE_CHANNEL = "bm-0000000000000000000000000000000000000000000000000000000000000"
           # In two steps, as `release.yml` does it.
           npx tauri build --no-bundle --config later.json
           npx tauri bundle --bundles nsis --config src-tauri/update.conf.json --config later.json
@@ -51,7 +56,7 @@ jobs:
         shell: pwsh
         run: |
           Start-Process trial\now.exe -ArgumentList "/S" -Wait
-          node scripts/try-update.mjs "$env:LOCALAPPDATA\Business Manager\business-manager.exe" trial
+          node scripts/try-update.mjs "$env:LOCALAPPDATA\Business Manager\business-manager.exe" trial "bm-check-${{ github.run_id }}"
       - name: What the program wrote
         if: always()
         shell: pwsh

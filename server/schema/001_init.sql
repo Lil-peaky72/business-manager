@@ -1,12 +1,23 @@
 -- Central service. Run by the database owner, never by the service itself.
 -- The service signs in as bm_app, which owns nothing, cannot bypass row-level
 -- security, and has no UPDATE or DELETE on accepted events.
+--
+-- Everything is in a schema of its own, which Supabase does not publish.
+
+BEGIN;
 
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bm_app') THEN
-        CREATE ROLE bm_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        CREATE ROLE bm_app NOLOGIN;
     END IF;
+    -- Lets the owner work as bm_app. Not needed where the service signs in as its own user.
+    EXECUTE format('GRANT bm_app TO %I', current_user);
+EXCEPTION WHEN insufficient_privilege THEN NULL;
 END $$;
+
+CREATE SCHEMA bm_center;
+GRANT USAGE ON SCHEMA bm_center TO bm_app;
+SET LOCAL search_path = bm_center;
 
 CREATE TABLE tenant (
     business_id text PRIMARY KEY,
@@ -168,15 +179,63 @@ GRANT SELECT, INSERT, DELETE ON request_nonce TO bm_app;
 -- answer exactly those and nothing else.
 CREATE FUNCTION find_device(wanted text)
 RETURNS TABLE (business_id text, branch_id text, public_key bytea, number_prefix text, epoch bigint, status text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = bm_center, pg_temp AS
     $$ SELECT d.business_id, d.branch_id, d.public_key, d.number_prefix, d.epoch, d.status FROM device d WHERE d.device_id = wanted $$;
 
 CREATE FUNCTION redeem_code(wanted_hash text, wanted_kind text)
 RETURNS TABLE (business_id text, device_id text, branch_id text, number_prefix text)
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = public, pg_temp AS
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = bm_center, pg_temp AS
     $$ UPDATE enrolment_code c SET used_at = now()
        WHERE c.code_hash = wanted_hash AND c.kind = wanted_kind AND c.used_at IS NULL AND c.expires_at > now()
        RETURNING c.business_id, c.device_id, c.branch_id, c.number_prefix $$;
 
 REVOKE ALL ON FUNCTION find_device(text), redeem_code(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION find_device(text), redeem_code(text, text), current_business() TO bm_app;
+
+-- For whoever looks after the service ------------------------------------------
+
+-- Only on Supabase, where the service has no folder for its key. bm_app cannot read it.
+CREATE TABLE service_key (
+    id     integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    seed   bytea NOT NULL CHECK (length(seed) = 32),
+    key_id text NOT NULL
+);
+
+CREATE FUNCTION new_code(wanted_kind text, business text, device text) RETURNS text
+LANGUAGE plpgsql SET search_path = bm_center, pg_temp AS $$
+DECLARE
+    secret text := replace(gen_random_uuid()::text, '-', '');
+    service text := (SELECT key_id FROM service_key);
+BEGIN
+    IF service IS NULL THEN
+        RAISE EXCEPTION 'Open the address of the service in a browser first. Then run this again.';
+    END IF;
+    INSERT INTO enrolment_code (code_hash, kind, business_id, device_id, expires_at)
+        VALUES (encode(sha256(convert_to(secret, 'UTF8')), 'hex'), wanted_kind, business, device, now() + interval '1 day');
+    RETURN 'BM1-' || secret || '-' || service;
+END $$;
+
+-- SELECT bm_center.setup_code();  connects a business. It works once, for one day.
+CREATE FUNCTION setup_code() RETURNS text LANGUAGE sql SET search_path = bm_center, pg_temp AS
+    $$ SELECT new_code('enrol', NULL, NULL) $$;
+
+-- SELECT * FROM bm_center.computers;
+CREATE VIEW computers AS
+    SELECT t.name AS business, d.number_prefix AS numbers_start_with, d.status, d.last_seen_at
+    FROM device d JOIN tenant t USING (business_id) ORDER BY t.name, d.enrolled_at;
+
+-- SELECT bm_center.replacement_code('ARUSHA');  gives a restored computer its place back.
+CREATE FUNCTION replacement_code(numbers_start_with text) RETURNS text
+LANGUAGE plpgsql SET search_path = bm_center, pg_temp AS $$
+DECLARE found device%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT found FROM device WHERE number_prefix = upper(trim(numbers_start_with)) AND status <> 'revoked';
+    RETURN new_code('replace', found.business_id, found.device_id);
+EXCEPTION
+    WHEN no_data_found THEN RAISE EXCEPTION 'No computer has numbers that start with %.', numbers_start_with;
+    WHEN too_many_rows THEN RAISE EXCEPTION 'More than one business has numbers that start with %.', numbers_start_with;
+END $$;
+
+REVOKE ALL ON FUNCTION new_code(text, text, text), setup_code(), replacement_code(text) FROM PUBLIC;
+
+COMMIT;

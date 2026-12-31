@@ -9,7 +9,9 @@ import { MoneyModule } from "../money/MoneyModule";
 import { InvoicesScreen } from "../purchasing/InvoicesScreen";
 import { ReportsModule } from "../reports/ReportsModule";
 import { Shell } from "../Shell";
+import { SetupScreen } from "../auth/AuthScreens";
 import { BackupPanel } from "./BackupPanel";
+import { ComputersPanel } from "./ComputersPanel";
 import pkg from "../../package.json";
 import notes from "../../release-notes.json";
 import app from "../../src-tauri/tauri.conf.json";
@@ -379,6 +381,76 @@ describe("supplier invoice", () => {
       { receiptLineId: "l-1", quantity: "5", inBaseUnits: true, description: null, amount: "500" },
       { receiptLineId: null, quantity: null, inBaseUnits: false, description: "Transport", amount: "50" },
     ]);
+  });
+});
+
+const heard = new Date(Date.now() - 3 * 3_600_000).toISOString();
+const connected = { state: "synced", joined: false, serverUrl: "https://abcdefghijklmnopqrst.supabase.co/functions/v1/bm", waiting: 0, setAside: 0, conflicts: 0, lastSuccessAt: heard, lastError: null };
+const figures = { branchId: "b-1", name: "Main", isHere: true, sales: 3, sold: "9,000", returned: "1,000", net: "8,000", cash: "5,000", bank: "0", mobileMoney: "3,000", lastSaleAt: heard, lastSeenAt: heard };
+describe("several branches", () => {
+  it("shows the owner every branch, and says which one was not heard from", async () => {
+    handlers.sync_status = () => connected;
+    handlers.available_reports = () => [];
+    handlers.all_branches = () => ({ currency: "TZS", branches: [figures, { ...figures, branchId: "b-2", name: "Arusha", isHere: false, net: "2,000", lastSeenAt: "2026-01-01T00:00:00Z" }], total: { ...figures, name: "", net: "10,000" } });
+    handlers.stock_everywhere = () => ({ branches: [{ id: "b-1", name: "Main" }, { id: "b-2", name: "Arusha" }], products: [{ productId: "p-1", sku: "SUG-1", name: "Sugar", unit: "kg", quantities: ["4", "6"], total: "10" }], more: false });
+    render(<ReportsModule {...allow([], true)} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "All branches" }));
+    expect(await screen.findByText("TZS 10,000")).toBeTruthy();
+    expect(calls("all_branches")[0]).toEqual({ dateFrom: "2026-12-30", dateTo: "2026-12-30" });
+    expect(screen.getByText("Not heard from for more than a day: Arusha.")).toBeTruthy();
+    expect(calls("stock_everywhere")).toHaveLength(0);
+    type("Product name or SKU", " sugar ");
+    press("Find");
+    expect(within(await screen.findByRole("row", { name: /Sugar/ })).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["SugarSUG-1 · kg", "4", "6", "10"]);
+    expect(calls("stock_everywhere")).toEqual([{ search: "sugar" }]);
+  });
+
+  it("offers it to nobody else", async () => {
+    handlers.available_reports = () => [];
+    handlers.sync_status = () => ({ ...connected, joined: true });
+    render(<ReportsModule {...allow([], true)} />);
+    await waitFor(() => expect(calls("sync_status")).toHaveLength(1));
+    expect(await screen.findByText("No reports")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "All branches" })).toBeNull();
+    cleanup();
+    render(<ReportsModule {...allow([])} />);
+    expect(await screen.findByText("No reports")).toBeTruthy();
+    expect(calls("sync_status")).toHaveLength(1);
+  });
+
+  it("connects with only the address of the Supabase project, and copies the texts to paste there", async () => {
+    let status = { ...connected, state: "local_only", serverUrl: null as string | null };
+    const writeText = vi.fn(async () => undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    handlers.sync_status = () => status;
+    handlers.connect_service = () => { status = connected; return null; };
+    handlers.list_computers = () => [];
+    handlers.list_sync_conflicts = () => [];
+    render(<ComputersPanel access={allow(["device.view"], true).access} notify={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "I have none yet" }));
+    press("Copy the first text");
+    press("Copy the second text");
+    expect(writeText.mock.calls.map(([text]: unknown[]) => String(text).includes("CREATE SCHEMA"))).toEqual([true, false]);
+    type("Address", "https://supabase.com/dashboard/project/abcdefghijklmnopqrst/functions");
+    type("Set-up code", "BM1-x");
+    press("Connect");
+    await waitFor(() => expect(calls("connect_service")[0]).toMatchObject({ serverUrl: "https://abcdefghijklmnopqrst.supabase.co/functions/v1/bm" }));
+    expect(await screen.findByText("Up to date with your other computers")).toBeTruthy();
+  });
+
+  it("joins with one text, whatever stands around it", async () => {
+    handlers.join_service = () => null;
+    const ready = vi.fn();
+    render(<SetupScreen onReady={ready} />);
+    press(/Join my business/);
+    const code = `BM1-${"a1".repeat(16)}-${"0f".repeat(8)}`;
+    const join = (text: string) => { type("Invitation", text); type("Owner's password on this computer", "my own long words"); type("Type it again", "my own long words"); press("Join"); };
+    join(code);
+    expect(await screen.findByText(/not the whole invitation/)).toBeTruthy();
+    expect(calls("join_service")).toHaveLength(0);
+    join(`Habari! Fungua hii: https://abc.supabase.co/functions/v1/bm\n${code}\nAsante`);
+    await waitFor(() => expect(ready).toHaveBeenCalled());
+    expect(calls("join_service")[0]).toMatchObject({ serverUrl: "https://abc.supabase.co/functions/v1/bm", code });
   });
 });
 

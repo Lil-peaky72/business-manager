@@ -113,11 +113,41 @@ jobs:
       - name: Type check
         run: npm run typecheck
         working-directory: server
+      - name: The files for Supabase are up to date
+        run: |
+          npm ci --prefix ..
+          npm run supabase -- --check
+        working-directory: server
       - name: Service tests
         run: npm test
         working-directory: server
       - name: Two computers against the real service
         run: cargo test --manifest-path crates/business-manager-sync/Cargo.toml --test live -- --ignored
+
+  supabase:
+    name: Central service on Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - name: Start it as a customer does
+        run: bash scripts/local-supabase.sh "$RUNNER_TEMP/center"
+      - name: The same service tests
+        env:
+          BM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:54322/postgres
+          BM_TEST_SERVICE_URL: http://127.0.0.1:54321/functions/v1/bm
+        run: npm test
+        working-directory: server
+      - name: What the service wrote
+        if: failure()
+        run: docker logs --tail 80 supabase_edge_runtime_bm || docker ps -a
 
   advisories:
     name: Known vulnerabilities

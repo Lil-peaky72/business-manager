@@ -1,6 +1,6 @@
 # Synchronization Contract (Milestone 10)
 
-**Status:** Implemented and tested between real encrypted databases and a real service on PostgreSQL 16. Nothing is deployed, and no hosting is chosen.
+**Status:** Implemented and tested between real encrypted databases and a real service, on PostgreSQL 16 and on a local Supabase. Nothing is deployed. Each customer makes their own service ([how](../../server/README.md#on-supabase)).
 
 Design: [Synchronization architecture](SYNC_ARCHITECTURE.md). App side: `crates/business-manager-sync`. Service: [`server/`](../../server/README.md).
 
@@ -41,6 +41,8 @@ All bodies are JSON. All except `/health` and `/v1/key` are signed.
 | `GET /v1/recovery?epoch=&after=` | A recovering computer's own earlier events |
 | `POST /v1/recovered` | Recovery finished |
 | `GET /v1/devices` | Computers of this business |
+| `GET /v1/branches?from=&to=` | For each branch: sales, returns, money now, last sale, last heard from. First computer only |
+| `GET /v1/stock?products=` | Up to 50 products: the quantity in each branch. First computer only |
 
 **Request signature** (Ed25519, header `x-bm-signature`), over:
 
@@ -52,7 +54,9 @@ with `x-bm-device`, `x-bm-time` and `x-bm-nonce`. A used nonce or an old time is
 
 **Event:** `eventId`, `streamId` (the computer), `epoch`, `seq` (no gaps), `type`, `schemaVersion`, `occurredAt`, `payload`, `payloadHash`, `signature`.
 
-**Verdicts:** `accepted`, `accepted_with_exception`, `duplicate`, `waiting` (an earlier number is missing), `quarantined`. An answer is given only after the service has committed.
+**Verdicts:** `accepted`, `accepted_with_exception`, `duplicate`, `waiting` (an earlier number is missing), `quarantined`. An answer is given only after the service has committed. A service that has little time for each request, as on Supabase, may answer only the first part of a batch; the app sends the rest again.
+
+**All branches:** the service adds these figures up from the events it holds. It answers only the first computer of the business, and the app asks only for the owner. Nothing is stored on that computer, and no branch receives the figures of another.
 
 ## 4. Tenant isolation
 

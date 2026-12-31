@@ -26,8 +26,8 @@ const RETRY_WAITING: Duration = Duration::from_secs(60);
 /// After a failed backup, such as an unplugged drive.
 const RETRY_BACKUP: Duration = Duration::from_secs(60 * 60);
 /// How often to see whether a notice for the vendor is due, so that a business
-/// that was just set up is told within minutes. Nothing is sent for the look.
-const NOTICE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// that was just set up is told within a minute or two. Nothing is sent for the look.
+const NOTICE_EVERY: Duration = Duration::from_secs(60);
 const RETRY_NOTICE: Duration = Duration::from_secs(15 * 60);
 const NOTE_DAY_EVERY: Duration = Duration::from_secs(10 * 60);
 

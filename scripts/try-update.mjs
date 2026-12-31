@@ -1,13 +1,14 @@
 // Drives the installed program through a real update on Windows, by the same
 // buttons a person presses. Used by `.github/workflows/update-check.yml`.
 //
-//   node scripts/try-update.mjs <installed program> <folder with latest.json and later.exe>
+//   node scripts/try-update.mjs <installed program> <folder with latest.json and later.exe> <notice channel of the installed version>
 import { execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-const [program, folder] = process.argv.slice(2);
+const [program, folder, channel] = process.argv.slice(2);
+const began = Math.floor(Date.now() / 1000);
 const data = join(process.env.LOCALAPPDATA, "com.businessmanager.desktop");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const say = (text) => console.log(`${new Date().toISOString().slice(11, 19)} ${text}`);
@@ -72,6 +73,14 @@ try {
   await app.call("create_product", { input: { sku: "UNGA-2", name: "Unga 2 kg", description: null, categoryId: null, baseUnitId: unit.id, qtyScale: 0 } });
   await app.reload();
   await app.press("Remind me tomorrow").catch(() => say("no trial notice to close"));
+
+  // The vendor hears that a business started, through the real ntfy.
+  const notices = await until("the notice for the vendor", async () => {
+    const answer = await (await fetch(`https://ntfy.sh/${channel}/json?poll=1&since=${began}`)).text();
+    return answer.trim() && answer.trim().split("\n").map((line) => JSON.parse(line));
+  }, 150);
+  if (notices.length !== 1 || notices[0].title !== "Started: Duka la Asha") throw new Error(`the notice is not right: ${JSON.stringify(notices)}`);
+  say("the vendor was told that a business started");
 
   // The program finds it by itself, a little after it was opened.
   await until("the message about the new version", () => app.run("document.body.innerText.includes('Version 99.0.0 of Business Manager is ready.')"), 90);

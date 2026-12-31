@@ -49,11 +49,15 @@ export const changeDatabaseKey = () => invoke<void>("change_database_key");
 export const exportAllRecords = (folder: string) => invoke<ExportResult>("export_all_records", { folder });
 export const resetOwnerPassword = (code: string, newPassword: string) => invoke<void>("reset_owner_password", { code, newPassword });
 
-export type SyncStatus = { state: "local_only" | "synced" | "pending" | "failed" | "conflict" | "recovering" | "revoked"; serverUrl: string | null; waiting: number; setAside: number; conflicts: number; lastSuccessAt: string | null; lastError: string | null };
+export type SyncStatus = { state: "local_only" | "synced" | "pending" | "failed" | "conflict" | "recovering" | "revoked"; joined: boolean; serverUrl: string | null; waiting: number; setAside: number; conflicts: number; lastSuccessAt: string | null; lastError: string | null };
 export type Computer = { deviceId: string; branchId: string; numberPrefix: string; status: "active" | "recovering" | "revoked"; enrolledAt: string; lastSeenAt: string | null };
 export type Conflict = { id: string; kind: string; createdAt: string; detail: unknown; needsChoice: boolean };
 export type Invitation = { code: string; branchName: string; expiresAt: string };
 export type RecoveryReport = { recovered: number; resent: number; completeUntil: string | null; numberPrefix: string };
+export type BranchRow = { branchId: string; name: string; isHere: boolean; sales: number; sold: string; returned: string; net: string; cash: string; bank: string; mobileMoney: string; lastSaleAt: string | null; lastSeenAt: string | null };
+/** Added up by the central service; only for the owner, on the first computer. */
+export const allBranches = (dateFrom: string, dateTo: string) => invoke<{ currency: string; branches: BranchRow[]; total: BranchRow }>("all_branches", { dateFrom, dateTo });
+export const stockEverywhere = (search: string) => invoke<{ branches: { id: string; name: string }[]; products: { productId: string; sku: string; name: string; unit: string; quantities: string[]; total: string }[]; more: boolean }>("stock_everywhere", { search });
 export const syncStatus = () => invoke<SyncStatus>("sync_status");
 export const syncNow = () => invoke<{ sent: number; received: number; conflicts: number }>("sync_now");
 export const connectService = (serverUrl: string, code: string) => invoke<void>("connect_service", { serverUrl, code });

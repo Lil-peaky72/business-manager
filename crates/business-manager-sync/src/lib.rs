@@ -13,6 +13,7 @@
 mod client;
 mod connect;
 mod engine;
+mod overview;
 mod recovery;
 mod wire;
 
@@ -26,6 +27,9 @@ pub use connect::{Invitation, JoinRequest, connect, device_key_id, invite, join,
 pub use engine::{
     ConflictView, DeviceView, Outcome, SyncStatus, conflicts, devices, is_due, resolve,
     service_address, status, sync_once,
+};
+pub use overview::{
+    AllBranches, BranchRow, ProductStock, StockEverywhere, all_branches, stock_everywhere,
 };
 pub use recovery::{RecoveryReport, finish_recovery, recover};
 pub use wire::WireEvent;

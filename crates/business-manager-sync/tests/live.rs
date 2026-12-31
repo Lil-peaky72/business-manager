@@ -53,9 +53,13 @@ struct Service {
 
 impl Service {
     fn start() -> Self {
+        Self::with(&[])
+    }
+    fn with(options: &[&str]) -> Self {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../server");
         let mut child = Command::new("node")
             .arg("test/live.ts")
+            .args(options)
             .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -491,6 +495,42 @@ fn a_second_branch_shares_the_catalogue_and_keeps_its_own_stock_and_cash() {
     b.sync().unwrap();
     a.sync().unwrap();
     assert_eq!(a.count("SELECT count(*) FROM sale"), 1);
+    let joined = |pc: &Pc| pc.db(|db| status(db, &pc.owner).unwrap().joined);
+    assert!(joined(&b) && !joined(&a));
+    // The owner sees both branches on the first computer, and only there.
+    let today = a.db(|db| context::my_permissions(db, &a.owner).unwrap().today);
+    let all = all_branches(&a.store, &a.owner, &a.client, &today, &today).unwrap();
+    let row = |id: &str| all.branches.iter().find(|r| r.branch_id == id).unwrap();
+    let (main, two) = (row(&a.branch), row(&b.branch));
+    assert!(main.is_here && !two.is_here);
+    assert_eq!(
+        (two.sales, two.sold.as_str()),
+        (1, sale.summary.total.as_str())
+    );
+    assert_eq!(
+        (two.net.as_str(), two.cash.as_str()),
+        (two.sold.as_str(), two.sold.as_str())
+    );
+    assert!(two.last_sale_at.is_some() && two.last_seen_at.is_some());
+    assert_eq!(all.total.sales, main.sales + 1);
+    let stock = stock_everywhere(&a.store, &a.owner, &a.client, "").unwrap();
+    let place = stock
+        .branches
+        .iter()
+        .position(|x| x.id == b.branch)
+        .unwrap();
+    assert_eq!(stock.products[0].quantities[place], "7");
+    assert!(
+        stock_everywhere(&a.store, &a.owner, &a.client, "no such thing")
+            .unwrap()
+            .products
+            .is_empty()
+    );
+    assert!(matches!(
+        all_branches(&b.store, &b.owner, &b.client, &today, &today),
+        Err(SyncError::Refused { code, .. }) if code == "first_computer_only"
+    ));
+    assert!(all_branches(&a.store, &a.owner, &a.client, "2026-1-1", &today).is_err());
     // Neither computer may write the other's stock or cash.
     let ours = b.db(|db| money::list_accounts(db, &b.owner).unwrap());
     assert!(ours.len() == 3 && ours.iter().all(|x| x.branch_id == b.branch));
@@ -528,6 +568,29 @@ fn a_second_branch_shares_the_catalogue_and_keeps_its_own_stock_and_cash() {
         Err(OpsError::Conflict(_))
     ));
     assert_eq!(b.count("SELECT count(*) FROM sale"), 2);
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL"]
+fn a_slow_service_takes_a_long_batch_in_parts() {
+    let mut service = Service::with(&["slow"]);
+    let a = Pc::first(&service.url);
+    let piece = a.product("SODA");
+    a.stock_up("receipt-0001", &piece, "50");
+    let code = service.code("enrol");
+    connect(&a.store, &a.owner, &a.client, &service.url, &code).unwrap();
+    a.sync().unwrap();
+    for n in 1..=8 {
+        a.sell(&format!("sale-{n:06}"), &piece, 1).unwrap();
+    }
+    let sent = a.sync().unwrap().sent;
+    assert!(sent >= 8, "{sent}");
+    assert_eq!(a.state(), "synced");
+    assert_eq!(
+        a.count("SELECT count(*) FROM outbox WHERE state<>'synced'"),
+        0
+    );
+    a.assert_sound();
 }
 
 fn refused_stock(b: &Pc, piece: &str) {
@@ -839,4 +902,62 @@ fn a_whole_trading_day_is_rebuilt_from_an_old_backup_and_the_service() {
     f.w.assert_ledger_sound();
     f.sell("sale-000009", "1", "300", Some("300"));
     f.w.assert_ledger_sound();
+}
+
+/// The main shop, while a real phone joins it. `scripts/try-joining.mjs` starts
+/// this one, uses the phone, and passes news on through files in one folder.
+#[test]
+#[ignore = "needs a phone: scripts/try-joining.mjs"]
+fn the_main_shop_of_a_phone() {
+    let given = |name: &str| std::env::var(name).ok();
+    let (Some(folder), Some(url), Some(code)) = (
+        given("BM_SHOP_FOLDER"),
+        given("BM_SHOP_URL"),
+        given("BM_SHOP_CODE"),
+    ) else {
+        return println!("not started by scripts/try-joining.mjs");
+    };
+    let folder = std::path::PathBuf::from(folder);
+    let tell = |name: &str, text: &str| {
+        let half = folder.join("half");
+        std::fs::write(&half, text).unwrap();
+        std::fs::rename(half, folder.join(name)).unwrap();
+    };
+    let a = Pc::first(&url);
+    let piece = a.product("SODA");
+    a.stock_up("receipt-0001", &piece, "100");
+    a.sell("sale-000001", &piece, 5).unwrap();
+    connect(&a.store, &a.owner, &a.client, &url, &code).unwrap();
+    let arusha = a
+        .db(|db| locations::create_branch(db, &a.owner, "ARUSHA", "Arusha").unwrap())
+        .id;
+    let invitation = invite(&a.store, &a.owner, &arusha, "arusha").unwrap();
+    a.sync().unwrap();
+    tell("invitation", &format!("{url}\n{}", invitation.code));
+
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !folder.join("phone sold").exists() {
+        assert!(std::time::Instant::now() < until, "the phone never sold");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    a.sync().unwrap();
+    let today = a.db(|db| context::my_permissions(db, &a.owner).unwrap().today);
+    let all = all_branches(&a.store, &a.owner, &a.client, &today, &today).unwrap();
+    let row = all.branches.iter().find(|r| r.branch_id == arusha).unwrap();
+    assert_eq!(
+        (row.sales, &row.net[..], &row.cash[..]),
+        (1, "3,000", "3,000")
+    );
+    assert_eq!((all.total.sales, &all.total.net[..]), (2, "8,000"));
+    let stock = stock_everywhere(&a.store, &a.owner, &a.client, "SODA").unwrap();
+    let place = stock.branches.iter().position(|b| b.id == arusha).unwrap();
+    assert_eq!(stock.products[0].quantities[place], "7");
+    assert_eq!(a.count("SELECT count(*) FROM sale"), 1);
+    a.product("OIL");
+    a.sync().unwrap();
+    a.assert_sound();
+    tell(
+        "all branches",
+        &format!("Arusha sold {} and has 7 left", row.net),
+    );
 }

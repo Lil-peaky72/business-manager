@@ -7,6 +7,8 @@ import { PeriodPicker, periods } from "../periods";
 import { PrintButton } from "../print";
 import { ReportsScreen } from "../sales/ReportsScreen";
 import { Empty, FormError, Loaded, ModuleTabs, PageIntro, longDate, timeAgo, useLoad, useSubmit } from "../ui";
+import { syncStatus } from "../system/api";
+import { AllBranches } from "./AllBranches";
 import { availableReports, runReport, saveReport, type Report, type ReportChoice, type ReportRequest } from "./api";
 import { t, word } from "../i18n";
 
@@ -15,10 +17,12 @@ type Props = ScreenProps;
 const ownWord = (report: string, column: string) => report === "profit" && column === "line" || report === "cash" && column === "account" || column === "accountKind";
 export function ReportsModule({ tab, ...props }: Props & { tab?: string | undefined }) {
   const overview = props.access.can("sale.view");
+  // The service adds up every branch only for the computer that first connected.
+  const connected = useLoad(async () => { if (!props.access.me.isOwner) return false; const { state, joined } = await syncStatus(); return !joined && !["local_only", "revoked"].includes(state); }, []);
   const [chosen, setChosen] = useState(overview && tab !== "detail" ? "overview" : "detail");
   return <div className="module">
-    <ModuleTabs label={t("Reports")} tabs={[...(overview ? [{ id: "overview", label: t("Sales overview") }] : []), { id: "detail", label: t("All reports") }]} current={chosen} onSelect={setChosen} />
-    {chosen === "overview" ? <ReportsScreen {...props} /> : <DetailedReports {...props} />}
+    <ModuleTabs label={t("Reports")} tabs={[...(overview ? [{ id: "overview", label: t("Sales overview") }] : []), { id: "detail", label: t("All reports") }, ...(connected.data ? [{ id: "branches", label: t("All branches") }] : [])]} current={chosen} onSelect={setChosen} />
+    {chosen === "branches" ? <AllBranches {...props} /> : chosen === "overview" ? <ReportsScreen {...props} /> : <DetailedReports {...props} />}
   </div>;
 }
 
