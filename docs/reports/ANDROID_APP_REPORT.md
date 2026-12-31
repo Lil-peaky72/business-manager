@@ -28,7 +28,7 @@
 
 ## Not tested
 
-A real phone, small receipt printers, slow or old phones, and joining a branch through the central service from a phone: the service runs nowhere yet.
+A real phone, small receipt printers, and slow or old phones.
 
 ## Decisions for the owner
 

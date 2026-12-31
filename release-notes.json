@@ -1,15 +1,13 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "en": [
-    "The program speaks Kiswahili and English. Choose on the sign-in page or in your own menu.",
-    "New versions now come by themselves. You choose when to install them.",
-    "Help and support by WhatsApp, phone and email, from Help and when a trial ends.",
-    "It also runs on Android phones, with screens that fit."
+    "Join your business from another branch with one text, sent by WhatsApp.",
+    "The owner sees the sales, money and stock of all branches, in Reports.",
+    "Business Settings, Computers shows how to connect your branches for free."
   ],
   "sw": [
-    "Programu inazungumza Kiswahili na Kiingereza. Chagua kwenye ukurasa wa kuingia au kwenye menyu yako.",
-    "Matoleo mapya sasa yanakuja yenyewe. Unachagua lini kuyasakinisha.",
-    "Msaada kwa WhatsApp, simu na barua pepe, kutoka Msaada na majaribio yanapoisha.",
-    "Inafanya kazi pia kwenye simu za Android, ikiwa na kurasa zinazotosha."
+    "Jiunge na biashara yako kutoka tawi lingine kwa ujumbe mmoja, unaotumwa kwa WhatsApp.",
+    "Mwenye biashara anaona mauzo, fedha na stoki ya matawi yote, kwenye Ripoti.",
+    "Mipangilio, Kompyuta inaonyesha jinsi ya kuunganisha matawi yako bila malipo."
   ]
 }

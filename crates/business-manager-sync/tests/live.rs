@@ -903,3 +903,61 @@ fn a_whole_trading_day_is_rebuilt_from_an_old_backup_and_the_service() {
     f.sell("sale-000009", "1", "300", Some("300"));
     f.w.assert_ledger_sound();
 }
+
+/// The main shop, while a real phone joins it. `scripts/try-joining.mjs` starts
+/// this one, uses the phone, and passes news on through files in one folder.
+#[test]
+#[ignore = "needs a phone: scripts/try-joining.mjs"]
+fn the_main_shop_of_a_phone() {
+    let given = |name: &str| std::env::var(name).ok();
+    let (Some(folder), Some(url), Some(code)) = (
+        given("BM_SHOP_FOLDER"),
+        given("BM_SHOP_URL"),
+        given("BM_SHOP_CODE"),
+    ) else {
+        return println!("not started by scripts/try-joining.mjs");
+    };
+    let folder = std::path::PathBuf::from(folder);
+    let tell = |name: &str, text: &str| {
+        let half = folder.join("half");
+        std::fs::write(&half, text).unwrap();
+        std::fs::rename(half, folder.join(name)).unwrap();
+    };
+    let a = Pc::first(&url);
+    let piece = a.product("SODA");
+    a.stock_up("receipt-0001", &piece, "100");
+    a.sell("sale-000001", &piece, 5).unwrap();
+    connect(&a.store, &a.owner, &a.client, &url, &code).unwrap();
+    let arusha = a
+        .db(|db| locations::create_branch(db, &a.owner, "ARUSHA", "Arusha").unwrap())
+        .id;
+    let invitation = invite(&a.store, &a.owner, &arusha, "arusha").unwrap();
+    a.sync().unwrap();
+    tell("invitation", &format!("{url}\n{}", invitation.code));
+
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !folder.join("phone sold").exists() {
+        assert!(std::time::Instant::now() < until, "the phone never sold");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    a.sync().unwrap();
+    let today = a.db(|db| context::my_permissions(db, &a.owner).unwrap().today);
+    let all = all_branches(&a.store, &a.owner, &a.client, &today, &today).unwrap();
+    let row = all.branches.iter().find(|r| r.branch_id == arusha).unwrap();
+    assert_eq!(
+        (row.sales, &row.net[..], &row.cash[..]),
+        (1, "3,000", "3,000")
+    );
+    assert_eq!((all.total.sales, &all.total.net[..]), (2, "8,000"));
+    let stock = stock_everywhere(&a.store, &a.owner, &a.client, "SODA").unwrap();
+    let place = stock.branches.iter().position(|b| b.id == arusha).unwrap();
+    assert_eq!(stock.products[0].quantities[place], "7");
+    assert_eq!(a.count("SELECT count(*) FROM sale"), 1);
+    a.product("OIL");
+    a.sync().unwrap();
+    a.assert_sound();
+    tell(
+        "all branches",
+        &format!("Arusha sold {} and has 7 left", row.net),
+    );
+}

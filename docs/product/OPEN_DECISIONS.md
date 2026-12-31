@@ -41,7 +41,7 @@ Statuses: Open, Proposed, Decided, Deferred.
 | D-33 | Notices to the vendor | Whether the app tells the vendor that it is in use | When a business starts, when its trial ends, and once a week. Only the name, computer number and version, and the customer is told. Decided by the owner on 2026-12-30 | Decided |
 | D-34 | Updates | By hand, a notice only, or from inside the program | From inside the program, only when someone there agrees, after a copy of the records. The developer publishes each version himself. Decided by the owner on 2026-12-30 | Decided |
 | D-35 | Phones | Whether the program also runs on phones | Android, the same program with screens that fit, given out as a file (APK), not through Google Play. Asked for by the owner on 2026-12-30 | Decided |
-| D-36 | Where the central service runs | A computer in the main shop that is always on, a rented server, or none | None: each phone and computer without it keeps its own records. It has a running cost, so nothing was rented | Open |
+| D-36 | Where the central service runs | A computer in the main shop that is always on, a rented server, or none | None: each phone and computer without it keeps its own records. It has a running cost, so nothing was rented. The app now also explains how the customer makes the service in their own free Supabase account | Open |
 
 ## Approval checklist
 - [ ] Owner reviews impact of each decision.

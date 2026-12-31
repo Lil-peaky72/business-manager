@@ -3,84 +3,11 @@
 //
 //   node scripts/try-phone.mjs <trial.apk> <folder for the pictures> <notice channel of the trial build>
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { adb, app, back, camera, explain, inFront, need, open, openingStock, owner, pause, pressOnPhone, running, say, shell, signIn, until } from "./phone-tools.mjs";
 
 const [apk, folder, channel] = process.argv.slice(2);
-const app = "com.businessmanager.mobile";
 const began = Math.floor(Date.now() / 1000);
-mkdirSync(folder, { recursive: true });
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-const say = (text) => console.log(`${new Date().toISOString().slice(11, 19)} ${text}`);
-const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
-const shell = (command) => adb("shell", command);
-async function until(what, look, seconds = 60) {
-  const end = Date.now() + seconds * 1000;
-  let last;
-  while (Date.now() < end) {
-    try { const found = await look(); if (found) return found; } catch (error) { last = error; }
-    await pause(500);
-  }
-  throw new Error(`waited ${seconds} s for: ${what}${last ? ` (${last.message})` : ""}`);
-}
-const need = (true_, what) => { if (!true_) throw new Error(what); say(`ok: ${what}`); };
-
-let shots = 0;
-/** What the phone itself shows, with its clock and its buttons. */
-async function picture(name) {
-  await pause(700);
-  writeFileSync(join(folder, `${String(++shots).padStart(2, "0")}-${name}.png`), execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1 << 26 }));
-}
-const inFront = () => shell("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -1").trim();
-const back = async () => { shell("input keyevent 4"); await pause(900); };
-/** Presses something that belongs to the phone, not to the app. */
-const pressOnPhone = (text) => until(`“${text}” on the phone`, () => {
-  shell("uiautomator dump /sdcard/window.xml");
-  const found = shell("cat /sdcard/window.xml").match(/<node [^>]*>/g)?.find((node) => node.includes(`text="${text}"`) || node.includes(`content-desc="${text}"`));
-  const [, left, top, right, bottom] = found?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.map(Number) ?? [];
-  if (right) shell(`input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`);
-  return right;
-}, 30);
-const running = () => { try { return shell(`pidof ${app}`).trim(); } catch { return ""; } };
-
-let socket;
-/** Opens the app and finds its page. Only a trial build lets anyone look inside. */
-async function open() {
-  socket?.close();
-  shell(`am start -n ${app}/.MainActivity`);
-  await until("the app to start", running, 60);
-  const pages = await until("the app's page", async () => {
-    adb("forward", "tcp:9223", `localabstract:webview_devtools_remote_${running()}`);
-    const found = await (await fetch("http://127.0.0.1:9223/json")).json();
-    return found.find((page) => page.type === "page" && page.url.includes("tauri.localhost") && JSON.parse(page.description || "{}").attached);
-  }, 90);
-  socket = new WebSocket(pages.webSocketDebuggerUrl);
-  await new Promise((done, no) => { socket.onopen = done; socket.onerror = () => no(new Error("no connection to the page")); });
-  let next = 0;
-  const waiting = new Map();
-  socket.onmessage = ({ data }) => { const message = JSON.parse(data); waiting.get(message.id)?.(message); waiting.delete(message.id); };
-  const run = async (code) => {
-    const { result, error } = await new Promise((done) => { const id = ++next; waiting.set(id, done); socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: code, awaitPromise: true, returnByValue: true, userGesture: true } })); });
-    const thrown = result?.exceptionDetails;
-    if (error || thrown) throw new Error(JSON.stringify(error ?? thrown.exception?.value ?? thrown.exception?.description ?? thrown));
-    return result.result.value;
-  };
-  await until("the first screen", () => run("!!window.__TAURI_INTERNALS__ && !!document.querySelector('.auth-card, .app-shell')"));
-  const shows = (text) => run(`document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())})`);
-  return {
-    run, shows,
-    sees: (text, seconds) => until(`“${text}” on the screen`, () => shows(text), seconds),
-    call: (command, args = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`),
-    press: async (text, within = "document") => {
-      await until(`the button ${text}`, () => run(`(() => { const button = [...(${within}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute("aria-label") === ${JSON.stringify(text)}) && !b.disabled); button?.click(); return !!button; })()`));
-      await pause(500);
-    },
-    type: (label, value) => until(`the field ${label}`, () => run(`(() => { const label = [...document.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith(${JSON.stringify(label)})); const field = document.querySelector('[aria-label=${JSON.stringify(label)}]') ?? label?.querySelector("input,select,textarea"); if (!field) return false; field.focus(); const kind = field instanceof HTMLSelectElement ? HTMLSelectElement : field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(kind.prototype, "value").set.call(field, ${JSON.stringify(value)}); field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); return true; })()`)),
-    fits: () => run("document.documentElement.scrollWidth <= window.innerWidth"),
-    reload: async () => { await run("location.reload()"); await pause(2000); },
-  };
-}
-
+const picture = camera(folder);
 let page;
 try {
   adb("install", "-r", apk);
@@ -89,7 +16,6 @@ try {
   await picture("first-screen");
 
   // A new business, by the form.
-  const owner = { login: "owner", password: "correct horse battery" };
   await page.run("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Set up a new business')).click()");
   await page.type("Business name", "Duka la Asha");
   await page.type("Owner full name", "Asha Ali");
@@ -98,10 +24,7 @@ try {
   await page.type("Type it again", owner.password);
   await page.press("Create business workspace");
   await page.sees("Welcome back", 90);
-  await page.type("Username", owner.login);
-  await page.type("Password", owner.password);
-  await page.press("Sign in");
-  await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 90);
+  await signIn(page);
   await page.sees("Your trial ends in");
   await picture("trial");
   await page.press("Remind me tomorrow");
@@ -111,11 +34,10 @@ try {
   const { today } = await page.call("my_permissions");
   const unit = await page.call("create_unit", { input: { name: "Piece", symbol: "pc" } });
   const branch = (await page.call("list_branches"))[0];
-  const shop = await page.call("create_location", { input: { branchId: branch.id, kind: "shopfloor", name: "Shop", address: null, notes: null } });
   const product = await page.call("create_product", { input: { sku: "UNGA-2", name: "Unga 2 kg", description: null, categoryId: null, baseUnitId: unit.id, qtyScale: 0 } });
   const piece = product.units?.find((u) => u.isBase) ?? (await page.call("get_product", { id: product.id })).units.find((u) => u.isBase);
   await page.call("set_price", { requestId: "try-phone-price-1", input: { productUnitId: piece.id, minQuantity: null, unitPrice: "4500", validFrom: today, validTo: null } });
-  await page.call("create_stock_document", { requestId: "try-phone-stock-1", input: { docType: "opening", locationId: shop.id, supplierName: null, reference: null, reason: null, postNow: false, countedAsOf: null, lines: [{ productUnitId: piece.id, quantity: "240", unitCost: null, direction: null }] } });
+  await openingStock(page, branch.id, piece.id, "240");
   await page.reload();
   await page.sees("Welcome back, Asha");
   await picture("dashboard");
@@ -201,10 +123,7 @@ try {
   page = await open();
   need(running() !== first, "the app was closed and opened again");
   await page.sees("Welcome back");
-  await page.type("Username", owner.login);
-  await page.type("Password", owner.password);
-  await page.press("Sign in");
-  await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 90);
+  await signIn(page);
   await page.press("Sales", "document.querySelector('.phone-tabs')");
   await page.press("Sales history");
   await page.sees("SAL-000001");
@@ -242,10 +161,7 @@ try {
   await picture("what-the-backup-holds");
   await page.press("Restore this backup");
   await page.sees("Backup restored", 90);
-  await page.type("Username", owner.login);
-  await page.type("Password", owner.password);
-  await page.press("Sign in");
-  await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 90);
+  await signIn(page);
   need(JSON.stringify(await page.call("list_products", { filter: { search: "UNGA-2", categoryId: null, status: "active" } })).includes("Unga 2 kg"), "the restored records are there");
 
   // In Kiswahili.
@@ -273,11 +189,8 @@ try {
   need(!notices[0].message.includes("13,500") && !notices[0].message.includes("Unga"), "the notice says nothing about sales or products");
   say("everything worked");
 } catch (error) {
-  console.error(error.message);
-  console.error("in front:", inFront());
   await picture("problem").catch(() => {});
-  if (page) console.error(await Promise.race([page.run("document.body.innerText"), pause(5000)]).catch(() => "the page did not answer"));
-  console.error(adb("logcat", "-d", "-t", "400").split("\n").filter((line) => /RustStdout|AndroidRuntime|Tauri|chromium|DEBUG|businessmanager/i.test(line)).slice(-80).join("\n"));
+  await explain(error, page);
   process.exit(1);
 }
 process.exit(0);
