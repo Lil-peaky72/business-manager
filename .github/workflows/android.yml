@@ -46,7 +46,7 @@ jobs:
       - name: Build
         env:
           # The trial build tells a channel of its own, so the vendor's phone stays quiet.
-          BM_NOTICE_CHANNEL: ${{ matrix.name == 'phones' && secrets.BM_NOTICE_CHANNEL || format('bm-check-{0}-{1}', github.run_id, github.run_attempt) }}
+          BM_NOTICE_CHANNEL: ${{ matrix.name == 'phones' && secrets.BM_NOTICE_CHANNEL || format('bm-check-{0}', github.run_id) }}
         run: npm run tauri -- android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
       - run: |
           mkdir out
@@ -88,7 +88,7 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
       - name: Use the app as a shop does
-        run: node scripts/try-phone.mjs trial.apk pictures "bm-check-${{ github.run_id }}-${{ github.run_attempt }}"
+        run: node scripts/try-phone.mjs trial.apk pictures "bm-check-${{ github.run_id }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

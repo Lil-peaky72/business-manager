@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 const [apk, folder, channel] = process.argv.slice(2);
 const app = "com.businessmanager.mobile";
+const began = Math.floor(Date.now() / 1000);
 mkdirSync(folder, { recursive: true });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const say = (text) => console.log(`${new Date().toISOString().slice(11, 19)} ${text}`);
@@ -265,7 +266,7 @@ try {
   await until("the app to close", () => !running());
   page = await open();
   const notices = await until("the notice for the vendor", async () => {
-    const answer = await (await fetch(`https://ntfy.sh/${channel}/json?poll=1`)).text();
+    const answer = await (await fetch(`https://ntfy.sh/${channel}/json?poll=1&since=${began}`)).text();
     return answer.trim() && answer.trim().split("\n").map((line) => JSON.parse(line));
   }, 120);
   need(notices.length === 1 && notices[0].title === "Started: Duka la Asha", "one notice arrived: the business started");
