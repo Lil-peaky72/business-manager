@@ -21,7 +21,17 @@ pub struct Channel {
 
 impl Channel {
     pub fn built_in() -> Option<Self> {
-        let name = CHANNEL.map(str::trim).filter(|name| !name.is_empty())?;
+        // Kept in one piece by the compiler, because `scripts/sign-phone-app.sh`
+        // writes the name into a finished phone app.
+        Self::named(std::hint::black_box(CHANNEL)?)
+    }
+
+    /// Nothing for an empty name, or for the zeros that wait for a name.
+    fn named(name: &str) -> Option<Self> {
+        let name = name.trim();
+        if name.trim_start_matches("bm-").bytes().all(|b| b == b'0') {
+            return None;
+        }
         Some(Self {
             address: ADDRESS.to_owned(),
             name: name.to_owned(),
@@ -64,4 +74,18 @@ pub fn send(database: &EncryptedDatabase, channel: &Channel) -> Result<bool, Ops
     }
     database.with_operations(|db| usage::arrived(db, notice.kind))?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_without_a_channel_name_has_no_channel() {
+        let name = |text: &str| Channel::named(text).map(|channel| channel.name);
+        assert_eq!(name(""), None);
+        assert_eq!(name("  "), None);
+        assert_eq!(name(&format!("bm-{}", "0".repeat(61))), None);
+        assert_eq!(name("bm-0a1b2c   ").as_deref(), Some("bm-0a1b2c"));
+    }
 }

@@ -37,6 +37,8 @@ With the service running, a phone joins like a computer: **Business Settings, Co
 
 Android installs a new version over an old one only if the same key signed both. **If the key is lost, customers must remove the app, and their records with it, before they can install a new version.** The developer keeps the key file and its password on two drives. For publishing, both are secrets of this repository: `ANDROID_KEY` (the file as base64) and `ANDROID_KEY_PASSWORD`.
 
+**Without the secrets:** the check `android` builds the app with an empty place for the notice channel and no signature. [`scripts/sign-phone-app.sh`](../../scripts/sign-phone-app.sh) writes the channel into it and signs it on the developer's own computer. An app whose place was not filled in sends no notices.
+
 ## What protects the records
 
 - The database file cannot be read without the key in the Android Keystore. Another app cannot reach the app's folder.

@@ -5,7 +5,7 @@ on:
   push:
     branches: ["feat/android*"]
   pull_request:
-    paths: ["src/**", "src-tauri/**", "crates/**", "scripts/*phone.mjs", "scripts/android-project.sh", ".github/workflows/android.yml"]
+    paths: ["src/**", "src-tauri/**", "crates/**", "scripts/*phone*", "scripts/android-project.sh", ".github/workflows/android.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,8 +45,9 @@ jobs:
           bash scripts/android-project.sh
       - name: Build
         env:
-          # The trial build tells a channel of its own, so the vendor's phone stays quiet.
-          BM_NOTICE_CHANNEL: ${{ matrix.name == 'trial' && format('bm-check-{0}', github.run_id) || secrets.BM_NOTICE_CHANNEL }}
+          # A place for the vendor's notice channel, which scripts/sign-phone-app.sh fills in.
+          # An app that still has the zeros sends no notices.
+          BM_NOTICE_CHANNEL: bm-0000000000000000000000000000000000000000000000000000000000000
         run: npm run tauri -- android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
       - run: |
           mkdir out
@@ -87,8 +88,15 @@ jobs:
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
+      - name: Finish the app as the vendor does, with a key and a channel only for this check
+        env:
+          BM_NOTICE_CHANNEL: bm-check-${{ github.run_id }}
+          ANDROID_KEY_PASSWORD: only-for-this-check
+        run: |
+          keytool -genkeypair -storetype PKCS12 -keystore check.p12 -alias check -keyalg RSA -keysize 2048 -dname CN=Check -storepass "$ANDROID_KEY_PASSWORD"
+          bash scripts/sign-phone-app.sh trial.apk check.p12 finished.apk
       - name: Use the app as a shop does
-        run: node scripts/try-phone.mjs trial.apk pictures "bm-check-${{ github.run_id }}"
+        run: node scripts/try-phone.mjs finished.apk pictures "bm-check-${{ github.run_id }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
