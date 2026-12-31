@@ -46,7 +46,7 @@ jobs:
       - name: Build
         env:
           # The trial build tells a channel of its own, so the vendor's phone stays quiet.
-          BM_NOTICE_CHANNEL: ${{ matrix.name == 'phones' && secrets.BM_NOTICE_CHANNEL || format('bm-check-{0}', github.run_id) }}
+          BM_NOTICE_CHANNEL: ${{ matrix.name == 'trial' && format('bm-check-{0}', github.run_id) || secrets.BM_NOTICE_CHANNEL }}
         run: npm run tauri -- android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
       - run: |
           mkdir out
