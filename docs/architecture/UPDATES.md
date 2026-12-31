@@ -40,7 +40,9 @@ The program asks GitHub for one small file. It sends nothing about the business;
 
 3. When the checks on `main` are green, the developer opens the draft and presses **Publish release**. Only then do customers see it. To stop offering a version, delete the release; computers that already installed it keep it.
 
-Secrets that this needs: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without them the workflow prepares nothing and says so. [Steps for the developer](../../licence-manager/README.md#publishing-a-new-version-free).
+**Without secrets on GitHub:** the workflow [`desktop`](../../.github/workflows/desktop.yml) builds the same Windows files with an empty place for the notice channel. On a computer that has the keys, [`scripts/finish-release.sh`](../../scripts/finish-release.sh) fills them in, signs the update, and writes `latest.json` and the notes. The files are then added to a draft by hand. [`update check`](../../.github/workflows/update-check.yml) signs its update in this way.
+
+Secrets that the workflow `release` needs: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without them the workflow prepares nothing and says so. [Steps for the developer](../../licence-manager/README.md#publishing-a-new-version-free).
 
 ## Limits
 

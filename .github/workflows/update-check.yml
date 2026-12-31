@@ -47,9 +47,12 @@ jobs:
           $env:BM_NOTICE_CHANNEL = "bm-0000000000000000000000000000000000000000000000000000000000000"
           # In two steps, as `release.yml` does it.
           npx tauri build --no-bundle --config later.json
-          npx tauri bundle --bundles nsis --config src-tauri/update.conf.json --config later.json
-          Get-Item "$built/*_99.0.0_x64-setup.exe" | Move-Item -Destination trial/later.exe
-          Get-Item "$built/*_99.0.0_x64-setup.exe.sig" | Move-Item -Destination trial/later.exe.sig
+          npx tauri bundle --bundles nsis --config src-tauri/update.conf.json --config src-tauri/unfilled.conf.json --config later.json
+          Get-Item "$built/*_99.0.0_x64-setup.exe" | Move-Item -Destination trial/built.exe -Force
+          # Filled and then signed by hand, as scripts/finish-release.sh does it.
+          $env:BM_NOTICE_CHANNEL = "bm-check-${{ github.run_id }}"
+          python scripts/fill-windows-installer.py trial/built.exe trial/later.exe
+          npx tauri signer sign --app-version 99.0.0 trial/later.exe | Out-Null
           node scripts/update-file.mjs trial/later.exe http://127.0.0.1:8765/later.exe trial/latest.json 99.0.0
           Get-ChildItem trial | Format-Table Name, Length
       - name: Install it, use it, update it
