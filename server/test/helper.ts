@@ -6,16 +6,18 @@ import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { isSignedBy, keyId, replyText, requestText, ServerKey, sha256Hex } from "../src/crypto.ts";
 import type { Exception, Verdict, WireEvent } from "../src/events.ts";
-import { createService } from "../src/service.ts";
+import { createService } from "../src/http.ts";
 
 export type Json = Record<string, unknown>;
 export const id = (): string => randomBytes(16).toString("hex");
 
-export interface World { url: string; key: ServerKey; admin: pg.Client; app: pg.Pool; logs: string[]; close: () => Promise<void> }
+export interface World { url: string; key: Pick<ServerKey, "publicKey">; admin: pg.Client; app: pg.Pool; logs: string[]; close: () => Promise<void> }
 
 export async function world(): Promise<World> {
   const base = process.env["BM_TEST_DATABASE_URL"];
   if (!base) throw new Error("BM_TEST_DATABASE_URL is not set");
+  const running = process.env["BM_TEST_SERVICE_URL"];
+  if (running) return outside(running, base);
   const [name, password] = [`bm_test_${randomBytes(4).toString("hex")}`, randomBytes(8).toString("hex")];
   const root = new pg.Client({ connectionString: base });
   await root.connect();
@@ -26,10 +28,10 @@ export async function world(): Promise<World> {
   await root.query(`CREATE ROLE ${name}_app LOGIN PASSWORD '${password}' IN ROLE bm_app`);
   await root.query(`CREATE DATABASE ${name} OWNER ${name}_owner`);
   const link = (user: string): string => { const url = new URL(base); url.username = user; url.password = password; url.pathname = `/${name}`; return url.toString(); };
-  const admin = new pg.Client({ connectionString: link(`${name}_owner`) });
+  const admin = new pg.Client({ connectionString: link(`${name}_owner`), options: "-c search_path=bm_center" });
   await admin.connect();
   await admin.query(readFileSync(new URL("../schema/001_init.sql", import.meta.url), "utf8"));
-  const app = new pg.Pool({ connectionString: link(`${name}_app`) });
+  const app = new pg.Pool({ connectionString: link(`${name}_app`), options: "-c search_path=bm_center" });
   const key = new ServerKey(randomBytes(32));
   const logs: string[] = [];
   const server = createService(app, key, (line) => logs.push(line));
@@ -43,6 +45,16 @@ export async function world(): Promise<World> {
       await root.end();
     },
   };
+}
+
+/** A service that runs already, such as the function on Supabase. */
+async function outside(url: string, database: string): Promise<World> {
+  const admin = new pg.Client({ connectionString: database, options: "-c search_path=bm_center" });
+  await admin.connect();
+  const app = new pg.Pool({ connectionString: database });
+  app.on("connect", (client) => { void client.query("SET ROLE bm_app; SET search_path = bm_center"); });
+  const { publicKey } = await (await fetch(`${url}/v1/key`)).json() as { publicKey: string };
+  return { url, key: { publicKey: Buffer.from(publicKey, "hex") }, admin, app, logs: [], close: async () => { await app.end(); await admin.end(); } };
 }
 
 export async function issue(w: World, kind: "enrol" | "replace", businessId?: string, deviceId?: string): Promise<string> {

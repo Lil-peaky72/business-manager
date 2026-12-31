@@ -1,4 +1,5 @@
 // Accepting events exactly once, in order, and finding what needs a person.
+import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { isSignedBy, sha256Hex } from "./crypto.ts";
@@ -12,6 +13,9 @@ export interface Exception { id: string; kind: string; table?: string; rowId?: s
 export interface Verdict { eventId: string; result: "accepted" | "accepted_with_exception" | "duplicate" | "waiting" | "quarantined"; expectedSeq?: number; exceptions?: Exception[]; reason?: string }
 
 const PAYLOAD_VERSION = 1;
+/** A long batch is answered in part, and the computer sends the rest again. So a slow
+ *  connection to the database never ends in an answer that comes too late. */
+const BUDGET_MS = 20_000;
 const SHARED = new Set(["business", "branch", "app_user", "role", "employee", "user_role", "unit", "category", "product", "product_unit", "price", "location", "customer", "supplier", "supplier_contact", "expense_category"]);
 const BRANCH = new Set([
   "stock_document", "stock_document_line", "stock_transfer", "stock_transfer_line", "stock_transfer_receipt", "stock_transfer_receipt_line", "sale", "sale_line", "sale_return", "sale_return_line",
@@ -60,7 +64,19 @@ function readPayload(event: WireEvent, businessId: string): Payload {
 }
 
 interface Stored { version: string | null; writer: string; data: Json }
-interface Context { client: PoolClient; device: Device; event: WireEvent; exceptions: Exception[]; shared: Row[]; sets?: { role_permission: Json[] } }
+interface Held { table: string; rowId: string; mine: Json }
+/** One event at a time. What it needs is read at once, and what it changes is written at
+ *  once at the end, so nothing has to be undone when the event turns out to be untrusted. */
+interface Context {
+  client: PoolClient; device: Device; event: WireEvent; exceptions: Exception[]; shared: Row[]; sets?: { role_permission: Json[] };
+  known: Map<string, Stored>; changed: Map<string, { table: string; id: string; data: Json }>;
+  /** Records that wait for a person's decision, and what this event adds to them. */
+  waiting: Set<string>; joined: Map<string, Held>; raised: { exception: Exception; held: Held | undefined }[];
+  /** Who holds a name, which name a record holds, and the records whose name changed. */
+  holders: Map<string, string>; names: Map<string, string>; renamed: Map<string, { table: string; id: string; name: string }>;
+  moved: Map<string, { location: string; product: string; quantity: bigint }>;
+}
+const at = (table: string, id: string): string => `${table}/${id}`;
 
 async function stored(c: PoolClient, businessId: string, table: string, id: string): Promise<Stored | undefined> {
   return (await c.query<Stored>("SELECT version, writer, data FROM entity WHERE business_id=$1 AND table_name=$2 AND row_id=$3", [businessId, table, id])).rows[0];
@@ -71,37 +87,92 @@ async function store(c: PoolClient, businessId: string, table: string, id: strin
      ON CONFLICT (business_id,table_name,row_id) DO UPDATE SET version=$4,branch_id=$5,writer=$6,data=$7,event_id=$8`,
     [businessId, table, id, data["version"] ?? null, data["branch_id"] ?? null, writer, JSON.stringify(data), eventId]);
 }
+/** Reads everything about the rows of an event in one or two questions. */
+async function open(c: PoolClient, device: Device, event: WireEvent, rows: Row[]): Promise<Context> {
+  const x: Context = { client: c, device, event, exceptions: [], shared: [], known: new Map(), changed: new Map(), waiting: new Set(), joined: new Map(), raised: [], holders: new Map(), names: new Map(), renamed: new Map(), moved: new Map() };
+  const own = rows.filter((row) => row.t !== "role_permission");
+  if (!own.length) return x;
+  const [tables, ids] = [own.map((row) => row.t), own.map((row) => String(row.r["id"]))];
+  const known = await c.query<Stored & { table_name: string; row_id: string }>("SELECT table_name,row_id,version,writer,data FROM entity WHERE business_id=$1 AND (table_name,row_id) IN (SELECT * FROM unnest($2::text[],$3::text[]))", [device.businessId, tables, ids]);
+  for (const row of known.rows) x.known.set(at(row.table_name, row.row_id), row);
+  if (!own.some((row) => SHARED.has(row.t))) return x;
+  const names = own.map((row) => NAMES[row.t]?.(row.r) ?? "");
+  const more = await c.query<{ held: boolean; table_name: string; row_id: string; name: string }>(
+    `SELECT false AS held,table_name,row_id,name FROM entity_name WHERE business_id=$1 AND ((table_name,name) IN (SELECT * FROM unnest($2::text[],$4::text[])) OR (table_name,row_id) IN (SELECT * FROM unnest($2::text[],$3::text[])))
+     UNION ALL SELECT true,table_name,row_id,'' FROM exception WHERE business_id=$1 AND state='open' AND mine IS NOT NULL AND (table_name,row_id) IN (SELECT * FROM unnest($2::text[],$3::text[]))`, [device.businessId, tables, ids, names]);
+  for (const row of more.rows) {
+    if (row.held) x.waiting.add(at(row.table_name, row.row_id));
+    else { x.holders.set(at(row.table_name, row.name), row.row_id); x.names.set(at(row.table_name, row.row_id), row.name); }
+  }
+  return x;
+}
+/** Writes what the event changed. */
+async function close(x: Context): Promise<void> {
+  const { client: c, device: { businessId }, event } = x;
+  if (x.changed.size) {
+    const rows = [...x.changed.values()];
+    await c.query(
+      `INSERT INTO entity(business_id,table_name,row_id,version,branch_id,writer,data,event_id)
+       SELECT $1,t,i,v,b,$6,d::jsonb,$7 FROM unnest($2::text[],$3::text[],$4::bigint[],$5::text[],$8::text[]) AS n(t,i,v,b,d)
+       ON CONFLICT (business_id,table_name,row_id) DO UPDATE SET version=excluded.version,branch_id=excluded.branch_id,writer=excluded.writer,data=excluded.data,event_id=excluded.event_id`,
+      [businessId, rows.map((r) => r.table), rows.map((r) => r.id), rows.map((r) => r.data["version"] ?? null), rows.map((r) => r.data["branch_id"] ?? null), event.streamId, event.eventId, rows.map((r) => JSON.stringify(r.data))]);
+  }
+  if (x.renamed.size) {
+    const rows = [...x.renamed.values()];
+    await c.query("DELETE FROM entity_name WHERE business_id=$1 AND (table_name,row_id) IN (SELECT * FROM unnest($2::text[],$3::text[]))", [businessId, rows.map((r) => r.table), rows.map((r) => r.id)]);
+    await c.query("INSERT INTO entity_name(business_id,table_name,name,row_id) SELECT $1,* FROM unnest($2::text[],$3::text[],$4::text[])", [businessId, rows.map((r) => r.table), rows.map((r) => r.name), rows.map((r) => r.id)]);
+  }
+  if (x.moved.size) {
+    const rows = [...x.moved.values()];
+    const { rows: now } = await c.query<{ location_id: string; product_id: string; on_hand: string }>(
+      `INSERT INTO stock(business_id,location_id,product_id,on_hand) SELECT $1,* FROM unnest($2::text[],$3::text[],$4::bigint[])
+       ON CONFLICT (business_id,location_id,product_id) DO UPDATE SET on_hand=stock.on_hand+excluded.on_hand RETURNING location_id,product_id,on_hand`,
+      [businessId, rows.map((r) => r.location), rows.map((r) => r.product), rows.map((r) => String(r.quantity))]);
+    for (const row of now) if (Number(row.on_hand) < 0) raise(x, { kind: "stock_negative", locationId: row.location_id, productId: row.product_id, onHand: row.on_hand });
+  }
+  for (const held of x.joined.values()) await c.query("UPDATE exception SET mine=$4 WHERE business_id=$1 AND table_name=$2 AND row_id=$3 AND state='open' AND mine IS NOT NULL", [businessId, held.table, held.rowId, JSON.stringify(held.mine)]);
+}
+async function writeRaised(x: Context): Promise<void> {
+  for (const { exception, held } of x.raised.splice(0)) await x.client.query(
+    "INSERT INTO exception(id,business_id,event_id,stream_id,kind,table_name,row_id,mine,detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    [exception.id, x.device.businessId, x.event.eventId, x.event.streamId, exception.kind, held?.table ?? null, held?.rowId ?? null, held ? JSON.stringify(held.mine) : null, JSON.stringify(exception)]);
+}
 /** Claims the row's unique name. `false` when another record holds it. */
-async function claimName(c: PoolClient, businessId: string, table: string, id: string, data: Json): Promise<boolean> {
+function claimName(x: Context, table: string, id: string, data: Json): boolean {
   const nameOf = NAMES[table];
   if (!nameOf) return true;
   const name = nameOf(data);
-  const holder = (await c.query<{ row_id: string }>("SELECT row_id FROM entity_name WHERE business_id=$1 AND table_name=$2 AND name=$3", [businessId, table, name])).rows[0];
-  if (holder && holder.row_id !== id) return false;
-  await c.query("DELETE FROM entity_name WHERE business_id=$1 AND table_name=$2 AND row_id=$3", [businessId, table, id]);
-  await c.query("INSERT INTO entity_name(business_id,table_name,name,row_id) VALUES ($1,$2,$3,$4)", [businessId, table, name, id]);
+  const holder = x.holders.get(at(table, name));
+  if (holder === id) return true;
+  if (holder !== undefined) return false;
+  const before = x.names.get(at(table, id));
+  if (before !== undefined) x.holders.delete(at(table, before));
+  x.holders.set(at(table, name), id); x.names.set(at(table, id), name);
+  x.renamed.set(at(table, id), { table, id, name });
   return true;
 }
 
-async function raise(x: Context, exception: Omit<Exception, "id">, held?: { table: string; rowId: string; mine: Json }): Promise<void> {
-  const id = newId();
-  const full: Exception = { ...exception, id, kind: String(exception["kind"]) };
-  await x.client.query(
-    "INSERT INTO exception(id,business_id,event_id,stream_id,kind,table_name,row_id,mine,detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [id, x.device.businessId, x.event.eventId, x.event.streamId, full.kind, held?.table ?? null, held?.rowId ?? null, held ? JSON.stringify(held.mine) : null, JSON.stringify(full)]);
+function raise(x: Context, exception: Omit<Exception, "id">, held?: Held): void {
+  const full: Exception = { ...exception, id: newId(), kind: String(exception["kind"]) };
+  x.raised.push({ exception: full, held });
+  if (held) x.waiting.add(at(held.table, held.rowId));
   x.exceptions.push(full);
 }
 
 /** A record every branch may see. Two people's edits are never merged or
  *  overwritten silently: the second one waits for a decision. */
-async function applyShared(x: Context, row: Row): Promise<void> {
-  const { client: c, device: { businessId }, event } = x;
+function applyShared(x: Context, row: Row): void {
+  const { event } = x;
   const id = String(row.r["id"]);
-  const current = await stored(c, businessId, row.t, id);
+  const current = x.known.get(at(row.t, id));
   if (current && canonical(current.data) === canonical(row.r)) return;
   // While a decision is open, later edits of the same record join it.
-  const open = await c.query("UPDATE exception SET mine=$4 WHERE business_id=$1 AND table_name=$2 AND row_id=$3 AND state='open' AND mine IS NOT NULL RETURNING id", [businessId, row.t, id, JSON.stringify(row.r)]);
-  if (open.rowCount) return;
+  if (x.waiting.has(at(row.t, id))) {
+    const mine = { table: row.t, rowId: id, mine: row.r };
+    const raised = x.raised.find(({ held }) => held?.table === row.t && held.rowId === id);
+    if (raised) raised.held = mine; else x.joined.set(at(row.t, id), mine);
+    return;
+  }
   if (current) {
     const version = Number(row.r["version"]);
     const mayReplace = current.version !== null
@@ -109,11 +180,13 @@ async function applyShared(x: Context, row: Row): Promise<void> {
       : current.writer === event.streamId;
     if (!mayReplace) return raise(x, { kind: "edited_elsewhere", table: row.t, rowId: id, mine: row.r, theirs: current.data }, { table: row.t, rowId: id, mine: row.r });
   }
-  if (!(await claimName(c, businessId, row.t, id, row.r))) {
-    return raise(x, { kind: "name_taken", table: row.t, rowId: id, mine: row.r }, { table: row.t, rowId: id, mine: row.r });
-  }
-  await store(c, businessId, row.t, id, row.r, event.streamId, event.eventId);
+  if (!claimName(x, row.t, id, row.r)) return raise(x, { kind: "name_taken", table: row.t, rowId: id, mine: row.r }, { table: row.t, rowId: id, mine: row.r });
+  change(x, row.t, id, row.r);
   x.shared.push(row);
+}
+function change(x: Context, table: string, id: string, data: Json): void {
+  x.changed.set(at(table, id), { table, id, data });
+  x.known.set(at(table, id), { version: data["version"] === undefined || data["version"] === null ? null : String(data["version"]), writer: x.event.streamId, data });
 }
 
 /** A fact of one branch. Only its own computer may write it. */
@@ -127,15 +200,15 @@ async function applyFact(x: Context, row: Row): Promise<void> {
     const other = await c.query("SELECT 1 FROM device WHERE business_id=$1 AND branch_id=$2 AND device_id<>$3", [device.businessId, branch, device.deviceId]);
     if (other.rowCount) throw new Untrusted("another_branch");
   }
-  const current = await stored(c, device.businessId, row.t, id);
+  const current = x.known.get(at(row.t, id));
   if (current && current.writer !== event.streamId) throw new Untrusted("another_branch");
-  await store(c, device.businessId, row.t, id, row.r, event.streamId, event.eventId);
+  change(x, row.t, id, row.r);
   if (row.t === "stock_movement" && !current) {
-    const { rows } = await c.query<{ on_hand: string }>(
-      `INSERT INTO stock(business_id,location_id,product_id,on_hand) VALUES ($1,$2,$3,$4)
-       ON CONFLICT (business_id,location_id,product_id) DO UPDATE SET on_hand=stock.on_hand+excluded.on_hand RETURNING on_hand`,
-      [device.businessId, row.r["location_id"], row.r["product_id"], row.r["qty_base"]]);
-    if (Number(rows[0]?.on_hand) < 0) await raise(x, { kind: "stock_negative", locationId: row.r["location_id"], productId: row.r["product_id"], onHand: rows[0]?.on_hand });
+    const [location, product] = [String(row.r["location_id"]), String(row.r["product_id"])];
+    const moved = x.moved.get(`${location}/${product}`) ?? { location, product, quantity: 0n };
+    if (!Number.isSafeInteger(row.r["qty_base"])) throw new Untrusted("unreadable");
+    moved.quantity += BigInt(row.r["qty_base"] as number);
+    x.moved.set(`${location}/${product}`, moved);
   }
 }
 
@@ -157,7 +230,7 @@ async function checkCredit(x: Context, sale: Json): Promise<void> {
             (SELECT COALESCE(sum(total),0) FROM sales)-(SELECT amount FROM settled) AS owed`, [x.device.businessId, customer]);
   const found = rows[0];
   if (found?.credit_limit != null && BigInt(found.owed) > BigInt(found.credit_limit)) {
-    await raise(x, { kind: "over_credit_limit", customerId: customer, saleNumber: sale["doc_number"], owedMinor: found.owed, limitMinor: found.credit_limit });
+    raise(x, { kind: "over_credit_limit", customerId: customer, saleNumber: sale["doc_number"], owedMinor: found.owed, limitMinor: found.credit_limit });
   }
 }
 
@@ -185,6 +258,18 @@ async function runCommand(x: Context, command: Json, actor: string | null | unde
   } else throw new Untrusted("unknown_command");
 }
 
+/** The same as `claimName`, for one record outside an event's own rows. */
+async function claimNameNow(c: PoolClient, businessId: string, table: string, id: string, data: Json): Promise<boolean> {
+  const nameOf = NAMES[table];
+  if (!nameOf) return true;
+  const name = nameOf(data);
+  const holder = (await c.query<{ row_id: string }>("SELECT row_id FROM entity_name WHERE business_id=$1 AND table_name=$2 AND name=$3", [businessId, table, name])).rows[0];
+  if (holder && holder.row_id !== id) return false;
+  await c.query("DELETE FROM entity_name WHERE business_id=$1 AND table_name=$2 AND row_id=$3", [businessId, table, id]);
+  await c.query("INSERT INTO entity_name(business_id,table_name,name,row_id) VALUES ($1,$2,$3,$4)", [businessId, table, name, id]);
+  return true;
+}
+
 /** Publishes the chosen version to every computer as a new event. */
 async function decide(x: Context, id: string, keep: string, command: Json): Promise<void> {
   const { client: c, device: { businessId } } = x;
@@ -197,7 +282,7 @@ async function decide(x: Context, id: string, keep: string, command: Json): Prom
   if (!chosen) return;
   const version: Json = found.mine["version"] === undefined ? {} : { version: Math.max(Number(found.mine["version"]), Number(current?.version ?? 0)) + 1 };
   const decided: Json = { ...chosen, ...version };
-  if (!(await claimName(c, businessId, found.table_name, found.row_id, decided))) return raise(x, { kind: "name_taken", table: found.table_name, rowId: found.row_id, mine: found.mine }, { table: found.table_name, rowId: found.row_id, mine: found.mine });
+  if (!(await claimNameNow(c, businessId, found.table_name, found.row_id, decided))) return raise(x, { kind: "name_taken", table: found.table_name, rowId: found.row_id, mine: found.mine }, { table: found.table_name, rowId: found.row_id, mine: found.mine });
   const writer = keep === "mine" ? x.event.streamId : current?.writer ?? x.event.streamId;
   const eventId = newId();
   await store(c, businessId, found.table_name, found.row_id, decided, writer, eventId);
@@ -219,21 +304,28 @@ async function setAside(c: PoolClient, device: Device, event: Partial<WireEvent>
   return { eventId: String(event.eventId ?? ""), result: "quarantined", reason };
 }
 
-/** Accepts a batch. The caller commits before anything is acknowledged. */
-export async function acceptEvents(c: PoolClient, device: Device, events: unknown[]): Promise<Verdict[]> {
+/** Accepts a batch, or its first part. The caller commits before anything is acknowledged. */
+export async function acceptEvents(c: PoolClient, device: Device, events: unknown[], budget = BUDGET_MS): Promise<Verdict[]> {
+  const started = Date.now();
   // One batch at a time per business, so positions and checks see everything before them.
   await c.query("SELECT 1 FROM tenant WHERE business_id=$1 FOR UPDATE", [device.businessId]);
+  const wired = events.filter(isWireEvent);
+  interface Known { event_id: string; payload_hash: string; place: string }
+  const placeOf = (e: { streamId: string; epoch: number; seq: number }): string => `${e.streamId}/${e.epoch}/${e.seq}`;
+  const before: Known[] = wired.length ? (await c.query<{ event_id: string; payload_hash: string; stream_id: string; epoch: string; seq: string }>(
+    "SELECT event_id,payload_hash,stream_id,epoch,seq FROM event WHERE business_id=$1 AND (event_id=ANY($2) OR (stream_id=$3 AND (epoch,seq) IN (SELECT * FROM unnest($4::bigint[],$5::bigint[]))))",
+    [device.businessId, wired.map((e) => e.eventId), device.deviceId, wired.map((e) => e.epoch), wired.map((e) => e.seq)])).rows.map((e) => ({ event_id: e.event_id, payload_hash: e.payload_hash, place: `${e.stream_id}/${e.epoch}/${e.seq}` })) : [];
   const verdicts: Verdict[] = [];
   let expected: number | undefined;
   for (const candidate of events) {
+    if (verdicts.length && Date.now() - started > budget) break;
     if (!isWireEvent(candidate)) { verdicts.push(await setAside(c, device, (candidate ?? {}) as Partial<WireEvent>, "unreadable")); continue; }
     const event = candidate;
     const bad = event.streamId !== device.deviceId ? "wrong_stream" : event.schemaVersion !== PAYLOAD_VERSION ? "unknown_version"
       : sha256Hex(event.payload) !== event.payloadHash ? "altered" : !isSignedBy(device.publicKey, eventText(device.businessId, event), event.signature) ? "bad_signature" : undefined;
     if (bad) { verdicts.push(await setAside(c, device, event, bad)); continue; }
     if (device.status === "revoked") { verdicts.push(await setAside(c, device, event, "device_revoked")); continue; }
-    const known = (await c.query<{ event_id: string; payload_hash: string; stream_id: string }>(
-      "SELECT event_id,payload_hash,stream_id FROM event WHERE business_id=$1 AND (event_id=$2 OR (stream_id=$3 AND epoch=$4 AND seq=$5))", [device.businessId, event.eventId, event.streamId, event.epoch, event.seq])).rows;
+    const known = before.filter((e) => e.event_id === event.eventId || e.place === placeOf(event));
     if (known.length) {
       const same = known.length === 1 && known[0]!.event_id === event.eventId && known[0]!.payload_hash === event.payloadHash;
       verdicts.push(same ? { eventId: event.eventId, result: "duplicate" } : await setAside(c, device, event, "altered"));
@@ -243,38 +335,43 @@ export async function acceptEvents(c: PoolClient, device: Device, events: unknow
     if (event.epoch !== (device.status === "recovering" ? device.epoch - 1 : device.epoch)) { verdicts.push(await setAside(c, device, event, "wrong_epoch")); continue; }
     expected ??= Number((await c.query<{ next: string }>("SELECT COALESCE(max(seq),0)+1 AS next FROM event WHERE business_id=$1 AND stream_id=$2 AND epoch=$3", [device.businessId, event.streamId, event.epoch])).rows[0]!.next);
     if (event.seq !== expected) { verdicts.push({ eventId: event.eventId, result: "waiting", expectedSeq: expected }); continue; }
-    const x: Context = { client: c, device, event, exceptions: [], shared: [] };
-    await c.query("SAVEPOINT one_event");
+    let x: Context;
+    let saved = false;
     try {
       const payload = readPayload(event, device.businessId);
+      x = await open(c, device, event, payload.rows);
       for (const row of payload.rows) {
         if (row.t === "role_permission") continue;
-        await (SHARED.has(row.t) ? applyShared(x, row) : applyFact(x, row));
+        if (SHARED.has(row.t)) applyShared(x, row); else await applyFact(x, row);
       }
+      // Commands are the only part that can turn out to be untrusted after something was written.
+      if (payload.command) { await c.query("SAVEPOINT one_event"); saved = true; }
+      await close(x);
       for (const row of payload.rows) if (row.t === "sale" && row.r["status"] === "posted" && event.type !== "baseline") await checkCredit(x, row.r);
       const permissions = payload.sets?.role_permission ?? (payload.rows.some((row) => row.t === "role_permission") ? payload.rows.filter((row) => row.t === "role_permission").map((row) => row.r) : undefined);
       if (permissions) {
         const row = { id: "all", business_id: device.businessId, set: permissions };
         const current = await stored(c, device.businessId, "role_permission", "all");
-        const open = await c.query("UPDATE exception SET mine=$2 WHERE business_id=$1 AND table_name='role_permission' AND state='open' AND mine IS NOT NULL", [device.businessId, JSON.stringify(row)]);
-        if (open.rowCount) { /* joins the decision already waiting */ }
-        else if (current && current.writer !== event.streamId) await raise(x, { kind: "edited_elsewhere", table: "role_permission", rowId: "all" }, { table: "role_permission", rowId: "all", mine: row });
+        const joined = await c.query("UPDATE exception SET mine=$2 WHERE business_id=$1 AND table_name='role_permission' AND state='open' AND mine IS NOT NULL", [device.businessId, JSON.stringify(row)]);
+        if (joined.rowCount) { /* joins the decision already waiting */ }
+        else if (current && current.writer !== event.streamId) raise(x, { kind: "edited_elsewhere", table: "role_permission", rowId: "all" }, { table: "role_permission", rowId: "all", mine: row });
         else { await store(c, device.businessId, "role_permission", "all", row, event.streamId, event.eventId); x.sets = { role_permission: permissions }; }
       }
       if (payload.command) await runCommand(x, payload.command, payload.actor);
-      const shared = x.shared.length || x.sets ? JSON.stringify({ rows: x.shared, ...(x.sets ? { sets: x.sets } : {}) }) : null;
-      const position = await nextPosition(c, device.businessId);
-      await c.query(
-        `INSERT INTO event(business_id,event_id,position,stream_id,epoch,seq,type,schema_version,occurred_at,payload,payload_hash,signature,shared)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [device.businessId, event.eventId, position, event.streamId, event.epoch, event.seq, event.type, event.schemaVersion, event.occurredAt, event.payload, event.payloadHash, event.signature, shared]);
-      await c.query("RELEASE SAVEPOINT one_event");
     } catch (error) {
       if (!(error instanceof Untrusted)) throw error;
-      await c.query("ROLLBACK TO SAVEPOINT one_event");
+      if (saved) await c.query("ROLLBACK TO SAVEPOINT one_event");
       verdicts.push(await setAside(c, device, event, error.message));
       continue;
     }
+    await writeRaised(x);
+    const shared = x.shared.length || x.sets ? JSON.stringify({ rows: x.shared, ...(x.sets ? { sets: x.sets } : {}) }) : null;
+    await c.query(
+      `WITH next AS (UPDATE tenant SET position=position+1 WHERE business_id=$1 RETURNING position)
+       INSERT INTO event(business_id,event_id,position,stream_id,epoch,seq,type,schema_version,occurred_at,payload,payload_hash,signature,shared)
+       SELECT $1,$2,next.position,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb FROM next`,
+      [device.businessId, event.eventId, event.streamId, event.epoch, event.seq, event.type, event.schemaVersion, event.occurredAt, event.payload, event.payloadHash, event.signature, shared]);
+    before.push({ event_id: event.eventId, payload_hash: event.payloadHash, place: placeOf(event) });
     expected += 1;
     verdicts.push(x.exceptions.length ? { eventId: event.eventId, result: "accepted_with_exception", exceptions: x.exceptions } : { eventId: event.eventId, result: "accepted" });
   }

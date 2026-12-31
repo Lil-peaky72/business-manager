@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 
 const PRIVATE_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");

@@ -1,6 +1,6 @@
 import pg from "pg";
 import { databaseUrl, serverKey } from "./config.ts";
-import { createService } from "./service.ts";
+import { createService } from "./http.ts";
 
 const pool = new pg.Pool({ connectionString: databaseUrl(), max: 10 });
 pool.on("error", (error) => console.error(`database connection lost: ${error.name}`));

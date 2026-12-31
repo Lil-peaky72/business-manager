@@ -15,7 +15,7 @@ async function withDatabase<T>(work: (client: pg.Client) => Promise<T>): Promise
 }
 async function code(kind: "enrol" | "replace", businessId?: string, deviceId?: string): Promise<void> {
   const secret = randomBytes(16).toString("hex");
-  await withDatabase((c) => c.query("INSERT INTO enrolment_code(code_hash,kind,business_id,device_id,expires_at) VALUES ($1,$2,$3,$4,now()+interval '1 day')", [sha256Hex(secret), kind, businessId ?? null, deviceId ?? null]));
+  await withDatabase((c) => c.query("INSERT INTO bm_center.enrolment_code(code_hash,kind,business_id,device_id,expires_at) VALUES ($1,$2,$3,$4,now()+interval '1 day')", [sha256Hex(secret), kind, businessId ?? null, deviceId ?? null]));
   console.log(`BM1-${secret}-${keyId(serverKey().publicKey)}`);
 }
 
@@ -41,7 +41,7 @@ switch (command) {
   }
   // To find the ids that replace-code needs. The prefix starts the document numbers of that computer.
   case "computers":
-    for (const row of (await withDatabase((c) => c.query("SELECT business_id,device_id,number_prefix,status,to_char(last_seen_at,'YYYY-MM-DD') AS seen FROM device ORDER BY business_id,number_prefix"))).rows)
+    for (const row of (await withDatabase((c) => c.query("SELECT business_id,device_id,number_prefix,status,to_char(last_seen_at,'YYYY-MM-DD') AS seen FROM bm_center.device ORDER BY business_id,number_prefix"))).rows)
       console.log(`${row.business_id}  ${row.device_id}  ${row.number_prefix}  ${row.status}  last seen ${row.seen ?? "never"}`);
     break;
   default: console.log("commands: keygen FILE | init-db | enrol-code | computers | replace-code BUSINESS_ID DEVICE_ID");
