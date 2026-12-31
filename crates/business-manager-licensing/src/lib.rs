@@ -255,25 +255,23 @@ fn write(mark: &str, value: &impl Serialize, key: &SigningKey) -> String {
 }
 
 /// Splits a text into its body and signature, ignoring the line breaks and
-/// spaces that e-mail adds.
+/// spaces that e-mail adds, and any greeting before it or thanks after it.
 fn read(mark: &str, text: &str) -> Result<(String, Signature), LicenceError> {
     if text.len() > MAX_TEXT {
         return Err(LicenceError::Unreadable);
     }
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut parts = compact.split('.');
-    let (Some(found), Some(body), Some(signature), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(LicenceError::Unreadable);
-    };
+    let (_, rest) = compact
+        .rsplit_once(&format!("{mark}."))
+        .ok_or(LicenceError::Unreadable)?;
+    let (body, signature) = rest.split_once('.').ok_or(LicenceError::Unreadable)?;
+    let signature = signature
+        .get(..2 * Signature::BYTE_SIZE)
+        .ok_or(LicenceError::Unreadable)?;
     let signature = hex::decode(signature)
         .ok()
         .and_then(|b| Signature::from_slice(&b).ok())
         .ok_or(LicenceError::Unreadable)?;
-    if found != mark {
-        return Err(LicenceError::Unreadable);
-    }
     Ok((body.to_owned(), signature))
 }
 
@@ -495,6 +493,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\r\n ");
         assert!(verify_licence(&wrapped, &trusted(&vendor)).is_ok());
+        // People paste the whole message, not only the licence.
+        let message = format!("Hello Asha. Here is your licence.\n\n{text}\n\nThank you. Derick");
+        assert!(verify_licence(&message, &trusted(&vendor)).is_ok());
         // A forger can name the vendor's key but not sign with it.
         let forged = sign_licence(&licence(&vendor), &key(2));
         assert_eq!(
