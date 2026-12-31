@@ -143,6 +143,12 @@ impl Client {
             .map_err(SyncError::Offline)?;
         if reply.status == 200 {
             Ok(reply.body)
+        } else if reply.status == 401 {
+            // The service itself never answers this here; something in front of it does.
+            Err(SyncError::Refused {
+                code: "not_open".into(),
+                message: "The service is not open for your computers yet. On Supabase, switch off “Verify JWT” for the function.".into(),
+            })
         } else {
             Err(SyncError::Offline(format!("status {}", reply.status)))
         }

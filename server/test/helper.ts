@@ -13,7 +13,7 @@ export const id = (): string => randomBytes(16).toString("hex");
 
 export interface World { url: string; key: Pick<ServerKey, "publicKey">; admin: pg.Client; app: pg.Pool; logs: string[]; close: () => Promise<void> }
 
-export async function world(): Promise<World> {
+export async function world(budget?: number): Promise<World> {
   const base = process.env["BM_TEST_DATABASE_URL"];
   if (!base) throw new Error("BM_TEST_DATABASE_URL is not set");
   const running = process.env["BM_TEST_SERVICE_URL"];
@@ -34,7 +34,7 @@ export async function world(): Promise<World> {
   const app = new pg.Pool({ connectionString: link(`${name}_app`), options: "-c search_path=bm_center" });
   const key = new ServerKey(randomBytes(32));
   const logs: string[] = [];
-  const server = createService(app, key, (line) => logs.push(line));
+  const server = createService(app, key, (line) => logs.push(line), budget);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, key, admin, app, logs,

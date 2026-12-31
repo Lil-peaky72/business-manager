@@ -7,6 +7,7 @@ import { sw } from "./sw";
 
 const screens = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.*", "!../i18n.ts", "!./**"], { query: "?raw", import: "default", eager: true });
 const rust = import.meta.glob<string>(["../../crates/business-manager-{operations,recovery,sync,licensing,identity,workbook}/src/**/*.rs", "../../src-tauri/src/**/*.rs"], { query: "?raw", import: "default", eager: true });
+const service = import.meta.glob<string>("../../server/src/*.ts", { query: "?raw", import: "default", eager: true });
 const permissions = import.meta.glob<string>("../../crates/business-manager-db/migrations/*.sql", { query: "?raw", import: "default", eager: true });
 const known = (text: string) => text in swMessages || text in sw;
 const holes = (text: string) => [...new Set(text.match(/\{\d/g) ?? [])].sort().join();
@@ -61,6 +62,11 @@ describe("Kiswahili", () => {
       }
     }
     expect([...missing]).toEqual([]);
+  });
+  it("has every sentence that the central service can refuse with", () => {
+    const texts = Object.values(service).flatMap((code) => [...code.matchAll(/refuse\([^"]*"[a-z_]+", "([^"]+)"/g)].map(([, text]) => text!));
+    expect(texts.length).toBeGreaterThan(10);
+    expect(texts.filter((text) => !known(text))).toEqual([]);
   });
 });
 

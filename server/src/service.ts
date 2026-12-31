@@ -90,7 +90,7 @@ async function replace(pool: Pool, body: Json): Promise<Json> {
   }, businessId);
 }
 
-async function route(pool: Pool, key: ServerKey, request: Incoming): Promise<unknown> {
+async function route(pool: Pool, key: ServerKey, request: Incoming, budget?: number): Promise<unknown> {
   const url = new URL(request.url, "http://service");
   const path = `${request.method} ${url.pathname}`;
   if (path === "GET /health") return inTransaction(pool, async () => ({ ok: true }));
@@ -107,7 +107,7 @@ async function route(pool: Pool, key: ServerKey, request: Incoming): Promise<unk
     if (!Array.isArray(events) || events.length > MAX_EVENTS) return refuse(400, "unreadable", "Send up to 100 events at a time.");
     // A computer that was cut off is still heard: what it sends is set aside for the owner.
     const results = await inTransaction(pool, async (c) => {
-      const verdicts = await acceptEvents(c, device, events);
+      const verdicts = await acceptEvents(c, device, events, budget);
       await c.query("UPDATE device SET last_seen_at=now() WHERE device_id=$1", [device.deviceId]);
       return verdicts;
     }, device.businessId);
@@ -144,11 +144,11 @@ async function route(pool: Pool, key: ServerKey, request: Incoming): Promise<unk
 }
 
 /** Always an answer that the service signed, also when something went wrong. */
-export async function answer(pool: Pool, key: ServerKey, request: Incoming, log: (line: string) => void): Promise<Answer> {
+export async function answer(pool: Pool, key: ServerKey, request: Incoming, log: (line: string) => void, budget?: number): Promise<Answer> {
   let [status, value]: [number, unknown] = [200, undefined];
   try {
     if (request.body.length > MAX_BODY) refuse(413, "too_large", "The request is too large.");
-    value = await route(pool, key, request);
+    value = await route(pool, key, request, budget);
   } catch (error) {
     if (error instanceof Refusal) [status, value] = [error.status, { code: error.code, message: error.message, ...error.extra }];
     else {

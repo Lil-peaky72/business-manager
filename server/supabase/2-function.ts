@@ -964,7 +964,7 @@ async function replace(pool, body) {
 		});
 	}, businessId);
 }
-async function route(pool, key, request) {
+async function route(pool, key, request, budget) {
 	const url = new URL(request.url, "http://service");
 	const path = `${request.method} ${url.pathname}`;
 	if (path === "GET /health") return inTransaction(pool, async () => ({ ok: true }));
@@ -979,7 +979,7 @@ async function route(pool, key, request) {
 		const events = parse(request.body)["events"];
 		if (!Array.isArray(events) || events.length > MAX_EVENTS) return refuse(400, "unreadable", "Send up to 100 events at a time.");
 		const results = await inTransaction(pool, async (c) => {
-			const verdicts = await acceptEvents(c, device, events);
+			const verdicts = await acceptEvents(c, device, events, budget);
 			await c.query("UPDATE device SET last_seen_at=now() WHERE device_id=$1", [device.deviceId]);
 			return verdicts;
 		}, device.businessId);
@@ -1020,11 +1020,11 @@ async function route(pool, key, request) {
 		}
 	}, device.businessId);
 }
-async function answer(pool, key, request, log) {
+async function answer(pool, key, request, log, budget) {
 	let [status, value] = [200, void 0];
 	try {
 		if (request.body.length > 8388608) refuse(413, "too_large", "The request is too large.");
-		value = await route(pool, key, request);
+		value = await route(pool, key, request, budget);
 	} catch (error) {
 		if (error instanceof Refusal) [status, value] = [error.status, {
 			code: error.code,

@@ -235,6 +235,8 @@ pub fn configure<R: Runtime>(
             system_commands::sync_now,
             system_commands::invite_computer,
             system_commands::list_computers,
+            system_commands::all_branches,
+            system_commands::stock_everywhere,
             system_commands::disconnect_computer,
             system_commands::list_sync_conflicts,
             system_commands::resolve_sync_conflict,

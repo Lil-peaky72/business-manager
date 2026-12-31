@@ -198,6 +198,7 @@ pub(crate) fn push(
             .into_iter()
             .map(|event| event.sign(&link.business_id, client.key()))
             .collect();
+        let signed_len = signed.len() as i64;
         let sent: Result<Verdicts> = client.call(
             "POST",
             "/v1/events",
@@ -212,6 +213,9 @@ pub(crate) fn push(
                 return Err(error);
             }
         };
+        // The service may answer only the first part of a long batch.
+        let answered = verdicts.len() as i64;
+        let first = last + 1 - signed_len;
         let mut expected = None;
         let mut stuck = false;
         store.with(|db| {
@@ -267,7 +271,8 @@ pub(crate) fn push(
                     message: "The service is missing earlier records from this computer.".into(),
                 });
             }
-            None => from = last + 1,
+            None if answered == 0 => return Err(SyncError::Offline("nothing was answered".into())),
+            None => from = (first + answered).min(last + 1),
         }
     }
 }
@@ -653,6 +658,8 @@ pub fn is_due(db: &Database) -> Result<bool> {
 pub struct SyncStatus {
     /// `local_only`, `synced`, `pending`, `failed`, `conflict`, `recovering` or `revoked`.
     pub state: &'static str,
+    /// This computer joined a business that another one had connected.
+    pub joined: bool,
     pub server_url: Option<String>,
     pub waiting: i64,
     pub set_aside: i64,
@@ -682,6 +689,7 @@ pub fn status(db: &Database, actor: &Actor) -> Result<SyncStatus> {
         let Some((status, server_url, last_success_at, last_error)) = found else {
             return Ok(SyncStatus {
                 state: "local_only",
+                joined: false,
                 server_url: None,
                 waiting: 0,
                 set_aside: 0,
@@ -690,7 +698,9 @@ pub fn status(db: &Database, actor: &Actor) -> Result<SyncStatus> {
                 last_error: None,
             });
         };
+        let joined = count("SELECT count(*) FROM audit_log WHERE action='sync.joined'")? > 0;
         Ok(SyncStatus {
+            joined,
             state: match status.as_str() {
                 "recovering" => "recovering",
                 "revoked" => "revoked",

@@ -17,8 +17,8 @@ use business_manager_recovery::{
     Planned, RecoveryError, RestoreReport,
 };
 use business_manager_sync::{
-    self as sync, Client, ConflictView, DeviceView, HttpTransport, Invitation, JoinRequest,
-    Outcome, RecoveryReport, SyncError, SyncStatus,
+    self as sync, AllBranches, Client, ConflictView, DeviceView, HttpTransport, Invitation,
+    JoinRequest, Outcome, RecoveryReport, StockEverywhere, SyncError, SyncStatus,
 };
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
@@ -210,6 +210,14 @@ commands! {
     list_computers() -> Vec<DeviceView> => |host| {
         let actor = host.actor()?;
         sync::devices(&host.database, &actor, &host.connected_client()?).map_err(sync_error)
+    };
+    all_branches(date_from: String, date_to: String) -> AllBranches => |host| {
+        let actor = host.actor()?;
+        sync::all_branches(&host.database, &actor, &host.connected_client()?, &date_from, &date_to).map_err(sync_error)
+    };
+    stock_everywhere(search: String) -> StockEverywhere => |host| {
+        let actor = host.actor()?;
+        sync::stock_everywhere(&host.database, &actor, &host.connected_client()?, &search).map_err(sync_error)
     };
     disconnect_computer(device_id: String, reason: String) -> () => |host| {
         let actor = host.actor()?;
