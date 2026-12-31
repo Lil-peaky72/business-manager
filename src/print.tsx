@@ -3,20 +3,14 @@ import { Printer } from "lucide-react";
 import type { BusinessDetails } from "./operations/api";
 import { longDate } from "./ui";
 import { t } from "./i18n";
+import { printPage } from "./phone";
 
 /** Whose records these are, for printed pages. */
 export const Letterhead = createContext<{ business: BusinessDetails; today: string } | null>(null);
 
 /** Prints the page that is open. Menus, buttons and search are left out by styles.css. */
 export function PrintButton({ title }: { title: string }) {
-  function print() {
-    // Windows offers the title as the file name when saving as PDF.
-    const before = document.title;
-    document.title = title;
-    window.print();
-    document.title = before;
-  }
-  return <button type="button" className="button secondary no-print" onClick={print}><Printer size={16} aria-hidden="true" />{" "}{t("Print")}</button>;
+  return <button type="button" className="button secondary no-print" onClick={() => void printPage(title)}><Printer size={16} aria-hidden="true" />{" "}{t("Print")}</button>;
 }
 /** Seen only on paper. The note keeps an internal record from passing as a fiscal document. */
 export function PrintHeader() {

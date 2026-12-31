@@ -38,8 +38,9 @@ Windows is the target platform.
 | `cargo test --manifest-path crates/business-manager-operations/Cargo.toml` | Catalogue, pricing, stock and audit service tests |
 | `cargo test --manifest-path crates/business-manager-<licensing, vendor, recovery, seal or sync>/Cargo.toml` | Licences, the developer's register, backup and restore, sealing, sync |
 | `npm run desktop:build` | Release build and unsigned NSIS installer |
+| `bash scripts/android-project.sh`, then `npm run tauri -- android build --apk` | The Android app, unsigned. Needs the Android SDK, NDK and Java 17 |
 
-On Linux the code builds and tests run (install the Tauri WebKitGTK prerequisites), but the application stops at startup with `key_unavailable`: database key protection is implemented for Windows only.
+On Linux the code builds and tests run (install the Tauri WebKitGTK prerequisites), but the application stops at startup with `key_unavailable`: database key protection is implemented for Windows and Android only.
 
 The database lives in `%LOCALAPPDATA%\com.businessmanager.desktop` as `business.db`, with its DPAPI-protected key in `database.key`. Do not delete either file. Without the key the data can be read only from a backup, with the owner's [recovery code](docs/architecture/BACKUP_AND_RECOVERY.md).
 
@@ -48,5 +49,7 @@ The optional central service is in [`server/`](server/README.md). The customer r
 The developer approves customers with the [Licence Manager](licence-manager/README.md), a separate program in `licence-manager/`.
 
 Customers get new versions inside the app. [How updates work](docs/architecture/UPDATES.md).
+
+It also runs on Android phones. [The phone app](docs/architecture/ANDROID.md).
 
 The app speaks English and Kiswahili. [How texts are translated](docs/architecture/LANGUAGE.md).

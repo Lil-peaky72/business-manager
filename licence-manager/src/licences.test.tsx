@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { Customer } from "./api";
+import trust from "../../src-tauri/resources/trust/licence-keys.json";
 
 const settings = { username: "dev@example.com", contact: "dev@example.com", phone: "+255700000000", trialDays: 14, place: "gitHub", target: "dev/licences", branch: "main", hasToken: true, address: "https://example.com", buildText: "{}", waiting: 0 };
 const customer: Customer = { id: "BM-1", businessName: "Duka Ltd", contact: { phone: "", email: "", note: "" }, state: "active", terms: { edition: "Standard", startsOn: "2027-01-01", endsOn: "2027-12-31", graceDays: 7, branches: 1, computers: 1, users: null, onlineEveryDays: null, message: "" }, closesOn: "2028-01-07", daysLeft: 300, published: true, computers: [{ deviceId: "d-1", appVersion: "0.1.0", addedOn: "2027-01-01" }], history: [{ on: "2027-01-01", action: "Approved", reason: "", endsOn: "2027-12-31" }] };
@@ -21,6 +22,16 @@ afterEach(cleanup);
 const enter = async () => { render(<App />); fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "x" } }); press("Sign in"); await screen.findByText("Duka Ltd"); };
 
 describe("licence manager", () => {
+  it("says so when Business Manager would refuse what this key signs", async () => {
+    answers.settings = { ...settings, buildText: JSON.stringify(trust) };
+    await enter();
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    answers.settings = { ...settings, buildText: JSON.stringify({ ...trust, keys: [{ id: "00", publicKey: "00" }] }) };
+    await enter();
+    expect((await screen.findByRole("alert")).textContent).toContain("does not know the key");
+  });
+
   it("approves a request on the developer's terms and puts it online", async () => {
     answers.read_request = { businessName: "New Shop", deviceId: "d-9", appVersion: "0.1.0", customerId: null, knownComputer: false };
     await enter();

@@ -255,25 +255,23 @@ fn write(mark: &str, value: &impl Serialize, key: &SigningKey) -> String {
 }
 
 /// Splits a text into its body and signature, ignoring the line breaks and
-/// spaces that e-mail adds.
+/// spaces that e-mail adds, and any greeting before it or thanks after it.
 fn read(mark: &str, text: &str) -> Result<(String, Signature), LicenceError> {
     if text.len() > MAX_TEXT {
         return Err(LicenceError::Unreadable);
     }
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut parts = compact.split('.');
-    let (Some(found), Some(body), Some(signature), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(LicenceError::Unreadable);
-    };
+    let (_, rest) = compact
+        .rsplit_once(&format!("{mark}."))
+        .ok_or(LicenceError::Unreadable)?;
+    let (body, signature) = rest.split_once('.').ok_or(LicenceError::Unreadable)?;
+    let signature = signature
+        .get(..2 * Signature::BYTE_SIZE)
+        .ok_or(LicenceError::Unreadable)?;
     let signature = hex::decode(signature)
         .ok()
         .and_then(|b| Signature::from_slice(&b).ok())
         .ok_or(LicenceError::Unreadable)?;
-    if found != mark {
-        return Err(LicenceError::Unreadable);
-    }
     Ok((body.to_owned(), signature))
 }
 
@@ -455,6 +453,31 @@ mod tests {
     }
 
     #[test]
+    fn each_key_in_the_list_counts_and_no_other() {
+        let list = |seeds: &[u8]| {
+            let keys: Vec<_> = seeds
+                .iter()
+                .map(|seed| key(*seed).verifying_key().to_bytes())
+                .map(|public| {
+                    serde_json::json!({ "id": key_id(&public), "publicKey": hex::encode(public) })
+                })
+                .collect();
+            TrustedKeys::from_json(&serde_json::json!({ "keys": keys }).to_string()).unwrap()
+        };
+        let both = list(&[1, 2]);
+        for (seed, counts) in [(1, true), (2, true), (3, false)] {
+            let text = sign_licence(&licence(&key(seed)), &key(seed));
+            assert_eq!(verify_licence(&text, &both).is_ok(), counts, "key {seed}");
+        }
+    }
+
+    #[test]
+    fn the_keys_that_are_built_in_can_be_read() {
+        let text = include_str!("../../../src-tauri/resources/trust/licence-keys.json");
+        assert!(!TrustedKeys::from_json(text).unwrap().is_empty());
+    }
+
+    #[test]
     fn only_the_vendors_signature_counts() {
         let vendor = key(1);
         let text = sign_licence(&licence(&vendor), &vendor);
@@ -470,6 +493,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\r\n ");
         assert!(verify_licence(&wrapped, &trusted(&vendor)).is_ok());
+        // People paste the whole message, not only the licence.
+        let message = format!("Hello Asha. Here is your licence.\n\n{text}\n\nThank you. Derick");
+        assert!(verify_licence(&message, &trusted(&vendor)).is_ok());
         // A forger can name the vendor's key but not sign with it.
         let forged = sign_licence(&licence(&vendor), &key(2));
         assert_eq!(

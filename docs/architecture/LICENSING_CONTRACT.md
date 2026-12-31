@@ -37,7 +37,7 @@ sequenceDiagram
 
 | Field | Meaning |
 |---|---|
-| `keys` | Public keys that are trusted. Empty: licensing is off |
+| `keys` | Public keys that are trusted. Empty: licensing is off. There are two since 2026-12-31: the developer set up a second Licence Manager. Remove a key only when no customer's licence was signed with it |
 | `address` | Where to look for approvals. `null`: by hand only |
 | `contact` | The developer's email, shown to customers for help and when a trial or licence ends |
 | `phone` | The developer's phone with WhatsApp, shown in the same places. May be left out |

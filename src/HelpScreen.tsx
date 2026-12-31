@@ -4,6 +4,7 @@ import { PageIntro } from "./ui";
 import { Support } from "./system/Support";
 import { UpdatePanel } from "./system/updates";
 import { t } from "./i18n";
+import { onPhone } from "./phone";
 
 const steps: [string, string, string, Route][] = [
   [t("Fill in your business profile"), t("Your location, phone and email appear on the dashboard."), t("Open settings"), { page: "settings" }],
@@ -12,7 +13,7 @@ const steps: [string, string, string, Route][] = [
   [t("Add a warehouse or shop"), t("Stock is always kept at a location."), t("Open locations"), { page: "inventory", tab: "locations" }],
   [t("Record opening stock"), t("Enter what you have today, once for each product and location."), t("Open stock"), { page: "inventory" }],
   [t("Enter old debts"), t("Open a customer or supplier and choose Add opening debt, or import them all from Excel."), t("Open customers"), { page: "customers" }],
-  [t("Set up backups"), t("Make your recovery code and choose a USB drive. Then a lost computer does not mean lost records."), t("Set up backups"), { page: "settings", tab: "backup" }],
+  [t("Set up backups"), onPhone ? t("Make your recovery code and send copies to WhatsApp, Drive or email. Then a lost phone does not mean lost records.") : t("Make your recovery code and choose a USB drive. Then a lost computer does not mean lost records."), t("Set up backups"), { page: "settings", tab: "backup" }],
   [t("Make a sale"), t("Choose products and how the customer pays. Stock goes down by itself."), t("New sale"), { page: "sales", tab: "new" }],
 ];
 const answers: [string, string][] = [
@@ -27,7 +28,7 @@ const answers: [string, string][] = [
   [t("Which stock cost method is used?"), t("The owner chooses moving average or first in, first out (FIFO) under Business Settings, Stock cost. It affects profit and stock value in reports only.")],
   [t("Does it need the internet?"), t("No. Everything is stored on this computer in an encrypted database. The internet is only used to exchange records with your other branches, if you connect them, to receive a renewed licence, to look for new versions, and to tell the vendor that your business uses the program. Your records are never sent to the vendor.")],
   [t("How do I get a new version?"), t("When one is ready, a line at the top says so. Choose Update now: the program copies your records, closes, installs the new version and opens again. Your records and licence stay. If you are busy, choose Later and it asks again tomorrow.")],
-  [t("How do I back up?"), t("Business Settings, Backup & recovery. Make your recovery code and write it on paper, then choose a USB drive or another disk. After that a backup is made by itself every day. The backup and the code together bring everything back on any computer.")],
+  [t("How do I back up?"), onPhone ? t("Business Settings, Backup & recovery. Make your recovery code and write it on paper. Then press “Back up now” and send the copy to WhatsApp, Drive or email. The backup and the code together bring everything back on another phone.") : t("Business Settings, Backup & recovery. Make your recovery code and write it on paper, then choose a USB drive or another disk. After that a backup is made by itself every day. The backup and the code together bring everything back on any computer.")],
   [t("What happens when the licence ends?"), t("During the last month a notice appears every day when the program is opened, so the owner can download all information. After the last day the program closes for daily work. Nothing is deleted: the owner can still download everything, make a backup and enter a new licence.")],
   [t("How do I use a barcode scanner?"), t("Open a product and scan its code into the Barcode column, once for the piece and once for the carton. On New sale, scan into the box at the top: each scan adds one.")],
   [t("Can I print a receipt?"), t("Open the sale and choose Receipt for a small 80 mm or 58 mm printer. You can also print sales, orders, statements and reports. They are your internal records. They are not fiscal receipts or tax invoices.")],

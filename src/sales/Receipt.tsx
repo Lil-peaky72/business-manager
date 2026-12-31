@@ -4,6 +4,7 @@ import { ReceiptText } from "lucide-react";
 import { Letterhead } from "../print";
 import { Dialog, Segmented, longDate } from "../ui";
 import { methodName } from "./shared";
+import { printPage } from "../phone";
 import type { Sale } from "./api";
 import { t } from "../i18n";
 
@@ -17,21 +18,18 @@ export function ReceiptButton({ sale }: { sale: Sale }) {
   const [width, setWidth] = useState<Width>(remembered);
   const paper = useRef<HTMLDivElement>(null);
   function choose(next: Width) { setWidth(next); try { localStorage.setItem(REMEMBERED, next); } catch { /* only a convenience */ } }
-  function print() {
+  async function print() {
     if (!paper.current) return;
     // A roll has no pages: the paper is as long as the receipt.
     const pixelsPerMm = 96 / 25.4;
     const length = Math.ceil(paper.current.scrollHeight / pixelsPerMm) + 8;
     const page = new CSSStyleSheet();
     page.replaceSync(`@page { size: ${width}mm ${Math.max(length, 60)}mm; margin: 0; }`);
-    const [sheets, title] = [document.adoptedStyleSheets, document.title];
+    const sheets = document.adoptedStyleSheets;
     document.adoptedStyleSheets = [...sheets, page];
     document.body.classList.add("printing-receipt");
-    document.title = `Receipt ${sale.number ?? ""}`;
-    window.print();
-    document.title = title;
-    document.body.classList.remove("printing-receipt");
-    document.adoptedStyleSheets = sheets;
+    try { await printPage(`Receipt ${sale.number ?? ""}`); }
+    finally { document.body.classList.remove("printing-receipt"); document.adoptedStyleSheets = sheets; }
   }
   return <><button type="button" className="button secondary no-print" onClick={() => setOpen(true)}><ReceiptText size={16} aria-hidden="true" />{" "}{t("Receipt")}</button>
     {open && <Dialog label={t("Print receipt")} onClose={() => setOpen(false)} className="receipt-dialog"><div className="form-stack"><div><h3>{t("Print receipt")}</h3><p>{t("For a small receipt printer. Choose that printer in the next window.")}</p></div>

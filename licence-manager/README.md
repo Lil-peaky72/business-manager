@@ -36,7 +36,9 @@ When you see *Trial ended*, copy the request at the end of the notice into **App
 
 **Once:** on GitHub, under this repository's **Settings, Secrets and variables, Actions**, add two secrets from your update key file: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the file on a USB drive too: without it, installed programs can never update by themselves again.
 
-**For each version:** after the work is merged, wait until the checks are green. Open **Releases** on GitHub, open the draft, read it, and press **Publish release**. Customers are offered it within some hours. Send new customers the file that ends in `setup.exe`.
+**For the phone app**, add two more secrets in the same place: `ANDROID_KEY` and `ANDROID_KEY_PASSWORD`. Keep the key file and its password on a USB drive: if they are lost, customers must remove the app, and their records with it, before they can install a new version. [More](../docs/architecture/ANDROID.md#signing).
+
+**For each version:** after the work is merged, wait until the checks are green. Open **Releases** on GitHub, open the draft, read it, and press **Publish release**. Customers are offered it within some hours. Send new customers the file that ends in `setup.exe`, or `.apk` for a phone.
 
 Do not make the repository private: customers' programs could then find no new versions.
 

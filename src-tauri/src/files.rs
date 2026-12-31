@@ -1,7 +1,9 @@
-//! Windows' own dialogs for choosing a folder or file.
+//! Choosing a folder or file, and saving one.
 //!
-//! They open from Rust, so the page needs no permission to reach the disk. It
-//! receives a path only for a place the person chose.
+//! On Windows its own dialogs open from Rust, so the page needs no permission
+//! to reach the disk: it receives a path only for a place the person chose. On
+//! a phone there are no folders to choose, so a finished file is offered to
+//! WhatsApp, Drive, email or whatever else the person has.
 
 use business_manager_operations::import::{self, ImportKind, ImportOptions, ImportResult};
 use business_manager_operations::reports::{self, ReportRequest};
@@ -9,23 +11,18 @@ use business_manager_operations::OpsError;
 use business_manager_workbook::{read_rows, write_report, write_template};
 use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime, State};
-use tauri_plugin_dialog::{Dialog, FilePath};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::database::EncryptedDatabase;
 use crate::identity::IdentityState;
 use bm_core::actor::{Actor, ActorProvider};
 
-fn dialog<R: Runtime>(app: &AppHandle<R>) -> Result<Dialog<R>, OpsError> {
-    app.try_state::<Dialog<R>>()
-        .map(|state| state.inner().clone())
-        .ok_or(OpsError::Unavailable)
-}
-
-fn as_text(path: Option<FilePath>) -> Option<String> {
-    path.and_then(|p| p.into_path().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-}
+#[cfg(target_os = "android")]
+#[path = "places_phone.rs"]
+mod places;
+#[cfg(not(target_os = "android"))]
+#[path = "places_desktop.rs"]
+mod places;
 
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, OpsError> + Send + 'static,
@@ -38,23 +35,13 @@ async fn blocking<T: Send + 'static>(
 /// `None` when the person closed the dialog.
 #[tauri::command]
 pub async fn choose_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, OpsError> {
-    let dialog = dialog(&app)?;
-    blocking(move || Ok(as_text(dialog.file().blocking_pick_folder()))).await
+    blocking(move || places::folder(&app)).await
 }
 
 /// Chooses a backup made by this program.
 #[tauri::command]
 pub async fn choose_backup_file<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, OpsError> {
-    let dialog = dialog(&app)?;
-    blocking(move || {
-        Ok(as_text(
-            dialog
-                .file()
-                .add_filter("Business Manager backup", &["bmbackup"])
-                .blocking_pick_file(),
-        ))
-    })
-    .await
+    blocking(move || places::choose(&app, "Business Manager backup", &["bmbackup"])).await
 }
 
 /// Asks where to save, then writes the report there. Returns the path, or
@@ -66,7 +53,6 @@ pub async fn save_report<R: Runtime>(
     database: State<'_, Arc<EncryptedDatabase>>,
     request: ReportRequest,
 ) -> Result<Option<String>, OpsError> {
-    let dialog = dialog(&app)?;
     let (identity, database) = (identity.inner().clone(), database.inner().clone());
     blocking(move || {
         let actor = identity
@@ -74,18 +60,9 @@ pub async fn save_report<R: Runtime>(
             .map_err(|_| OpsError::NotAuthenticated)?;
         // Checks the permission before the person chooses a place.
         let name = database.with_business(|db| reports::file_name(db, &actor, &request))?;
-        let chosen = dialog
-            .file()
-            .add_filter("Excel workbook", &["xlsx"])
-            .add_filter("CSV, plain table", &["csv"])
-            .set_file_name(format!("{name}.xlsx"))
-            .blocking_save_file()
-            .and_then(|p| p.into_path().ok());
-        let Some(path) = chosen else {
-            return Ok(None);
-        };
-        write_chosen(&database, &actor, &request, &path)?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        places::save(&app, &format!("{name}.xlsx"), true, |path| {
+            write_chosen(&database, &actor, &request, path)
+        })
     })
     .await
 }
@@ -121,19 +98,11 @@ pub async fn save_import_example<R: Runtime>(
     app: AppHandle<R>,
     kind: ImportKind,
 ) -> Result<Option<String>, OpsError> {
-    let dialog = dialog(&app)?;
+    let name = format!("{} to fill in.xlsx", kind.title());
     blocking(move || {
-        let chosen = dialog
-            .file()
-            .add_filter("Excel workbook", &["xlsx"])
-            .set_file_name(format!("{} to fill in.xlsx", kind.title()))
-            .blocking_save_file()
-            .and_then(|p| p.into_path().ok());
-        let Some(path) = chosen else {
-            return Ok(None);
-        };
-        write_template(kind, &path).map_err(not_saved)?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        places::save(&app, &name, false, |path| {
+            write_template(kind, path).map_err(not_saved)
+        })
     })
     .await
 }
@@ -141,16 +110,21 @@ pub async fn save_import_example<R: Runtime>(
 /// Chooses a list to bring in.
 #[tauri::command]
 pub async fn choose_import_file<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, OpsError> {
-    let dialog = dialog(&app)?;
-    blocking(move || {
-        Ok(as_text(
-            dialog
-                .file()
-                .add_filter("Excel or CSV list", &["xlsx", "xls", "ods", "csv"])
-                .blocking_pick_file(),
-        ))
-    })
-    .await
+    blocking(move || places::choose(&app, "Excel or CSV list", &["xlsx", "xls", "ods", "csv"]))
+        .await
+}
+
+/// On a phone: offers a backup, or the downloaded records, to another app. The
+/// phone can be lost, so a copy that stays on it is not enough.
+#[tauri::command]
+pub async fn share_file<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), OpsError> {
+    blocking(move || places::share(&app, Path::new(&path))).await
+}
+
+/// On a phone: prints the open page. On Windows the page does this itself.
+#[tauri::command]
+pub async fn print_page(title: String) -> Result<(), OpsError> {
+    blocking(move || places::print(&title)).await
 }
 
 /// Reads a chosen list. Without `commit` it only says what would happen.

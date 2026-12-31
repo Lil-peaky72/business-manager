@@ -1,0 +1,107 @@
+# Builds the app for Android phones, and uses it on an emulated phone by the
+# same buttons a person presses. The app file is not signed here.
+name: android
+on:
+  push:
+    branches: ["feat/android*"]
+  pull_request:
+    paths: ["src/**", "src-tauri/**", "crates/**", "scripts/*phone*", "scripts/android-project.sh", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What customers get: small, for the phones that people have.
+          - { name: phones, targets: "aarch64 armv7", debug: "" }
+          # What the emulated phone below runs, with its page open to the check.
+          - { name: trial, targets: "x86_64", debug: "--debug" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - run: npm ci
+      - name: Make the Android project
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          # OpenSSL, inside SQLCipher, looks for this one under an old name.
+          echo "TARGET_RANLIB=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib" >> "$GITHUB_ENV"
+          bash scripts/android-project.sh
+      - name: Build
+        env:
+          # A place for the vendor's notice channel, which scripts/sign-phone-app.sh fills in.
+          # An app that still has the zeros sends no notices.
+          BM_NOTICE_CHANNEL: bm-0000000000000000000000000000000000000000000000000000000000000
+        run: npm run tauri -- android build --ci --apk ${{ matrix.debug }} --target ${{ matrix.targets }}
+      - run: |
+          mkdir out
+          find src-tauri/gen/android -name "*.apk" -exec ls -l {} \; -exec cp {} out/${{ matrix.name }}.apk \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.name }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 14
+  use:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PHONE: system-images;android-34;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-trial
+      - name: Start an emulated phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$PHONE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name phone --package "$PHONE" --device pixel_5
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          export PATH="$PATH:$ANDROID_HOME/platform-tools"
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+      - name: Finish the app as the vendor does, with a key and a channel only for this check
+        env:
+          BM_NOTICE_CHANNEL: bm-check-${{ github.run_id }}
+          ANDROID_KEY_PASSWORD: only-for-this-check
+        run: |
+          keytool -genkeypair -storetype PKCS12 -keystore check.p12 -alias check -keyalg RSA -keysize 2048 -dname CN=Check -storepass "$ANDROID_KEY_PASSWORD"
+          bash scripts/sign-phone-app.sh trial.apk check.p12 finished.apk
+      - name: Use the app as a shop does
+        run: node scripts/try-phone.mjs finished.apk pictures "bm-check-${{ github.run_id }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-pictures
+          path: |
+            pictures
+            emulator.log
+          retention-days: 14

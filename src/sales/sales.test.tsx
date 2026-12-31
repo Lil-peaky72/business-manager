@@ -168,7 +168,7 @@ describe("receipt", () => {
     fireEvent.click(dialog.getByRole("radio", { name: "58 mm paper" }));
     fireEvent.click(dialog.getByRole("button", { name: "Print" }));
     expect(printed).toHaveBeenCalledOnce();
-    expect(document.body.classList.contains("printing-receipt")).toBe(false);
+    await waitFor(() => expect(document.body.classList.contains("printing-receipt")).toBe(false));
     vi.unstubAllGlobals();
   });
 });
