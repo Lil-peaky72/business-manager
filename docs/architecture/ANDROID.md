@@ -21,7 +21,9 @@ It needs Android 7 or newer, with *Android System WebView* or Chrome kept up to 
 
 ## A phone in another branch
 
-A phone keeps its own records, like any other computer. Two devices of one business share products, stock, sales and customers only through the [central service](SYNC_ARCHITECTURE.md), which is not running anywhere yet. Until it is, a phone works alone. Where it runs, and who pays, is decision D-36.
+A phone keeps its own records, like any other computer. Two devices of one business exchange records only through the [central service](SYNC_CONTRACT.md), which is not running anywhere yet. Until it is, a phone works alone. Where it runs, and who pays, is decision D-36.
+
+With the service, every branch sees the same products, prices, customers, suppliers and staff. **Stock, sales, payments and cash stay with their own branch:** they are sent to the service, but no screen shows one branch the figures of another. There is one device for each branch, so a phone cannot be a second till of the main shop.
 
 With the service running, a phone joins like a computer: **Business Settings, Computers** on the owner's computer gives an invitation code, and the phone chooses **Join** on its first screen. A phone counts as one computer in the licence.
 
