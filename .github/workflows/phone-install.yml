@@ -16,8 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Older emulated phones cannot run an app made for the processors of real ones.
-        api: [30, 31, 33, 34, 35, 36]
+        # The other emulated phones (before 30, and 33) cannot run an app made for
+        # the processors of real ones, and refuse every version of it.
+        api: [30, 31, 34, 35, 36]
     steps:
       - uses: actions/checkout@v4
       - name: Download the last two published versions
