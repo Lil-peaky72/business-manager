@@ -1,0 +1,43 @@
+# Does the published phone app install? On several versions of Android, over the
+# version before it and on a phone that never had it. Runs after each release.
+name: phone-install
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths: ["scripts/check-phone-app-installs.sh", ".github/workflows/phone-install.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Older emulated phones cannot run an app made for the processors of real ones.
+        api: [30, 31, 33, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the last two published versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t tags < <(gh release list --exclude-drafts --exclude-pre-releases --limit 2 --json tagName --jq '.[].tagName')
+          gh release download "${tags[0]}" --pattern '*.apk' --output now.apk
+          gh release download "${tags[1]}" --pattern '*.apk' --output before.apk
+          echo "${tags[1]} -> ${tags[0]}"
+          sha256sum now.apk before.apk
+      - name: Start an emulated phone
+        env:
+          ANDROID_API: ${{ matrix.api }}
+        run: bash scripts/start-phone.sh
+      - run: bash scripts/check-phone-app-installs.sh before.apk now.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-${{ matrix.api }}
+          path: installed.png
+          if-no-files-found: ignore
+          retention-days: 7
