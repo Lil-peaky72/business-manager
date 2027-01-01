@@ -58,7 +58,12 @@ export async function open() {
   let next = 0;
   const waiting = new Map();
   socket.onmessage = ({ data }) => { const message = JSON.parse(data); waiting.get(message.id)?.(message); waiting.delete(message.id); };
+  // Otherwise a question to a page that is gone would wait for ever.
+  const gone = { error: "the page was closed" };
+  const mine = socket;
+  mine.onclose = () => { for (const done of waiting.values()) done(gone); waiting.clear(); };
   const run = async (code) => {
+    if (mine.readyState !== WebSocket.OPEN) throw new Error(gone.error);
     const { result, error } = await new Promise((done) => { const id = ++next; waiting.set(id, done); socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: code, awaitPromise: true, returnByValue: true, userGesture: true } })); });
     const thrown = result?.exceptionDetails;
     if (error || thrown) throw new Error(JSON.stringify(error ?? thrown.exception?.value ?? thrown.exception?.description ?? thrown));
@@ -85,6 +90,7 @@ export async function explain(error, page) {
   console.error(error.message);
   console.error("in front:", inFront());
   if (page) console.error(await Promise.race([page.run("document.body.innerText"), pause(5000)]).catch(() => "the page did not answer"));
+  console.error(adb("logcat", "-b", "crash", "-d").split("\n").slice(-60).join("\n"));
   console.error(adb("logcat", "-d", "-t", "400").split("\n").filter((line) => /RustStdout|AndroidRuntime|Tauri|chromium|DEBUG|businessmanager/i.test(line)).slice(-80).join("\n"));
 }
 /** Signs in, and waits for the pages behind it. */
