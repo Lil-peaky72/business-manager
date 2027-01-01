@@ -58,6 +58,7 @@ try {
   await picture("sign-in-for-the-seller");
   await page.press("Save sign-in");
   await page.sees("Juma Ali can sign in");
+  await page.drawn("what to give to the seller");
   await page.press("Done");
 
   // What the main shop sells is here, and none of what it did.

@@ -42,8 +42,11 @@ try {
   await page.sees("Welcome back, Asha");
   await picture("dashboard");
   need(await page.fits(), "the dashboard fits the width of the phone");
+  await page.drawn("the dashboard");
   await page.press("＋ Write a notice");
+  await page.drawn("the form for a notice");
   await page.type("Notice", "Karibu! Tunafungua saa 2.");
+  await page.drawn("what was typed");
   await picture("write-a-notice");
   await page.press("Post notice");
   await page.sees("For the whole business");

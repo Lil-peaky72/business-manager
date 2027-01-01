@@ -80,6 +80,8 @@ export async function open() {
       await pause(500);
     },
     type: (label, value) => until(`the field ${label}`, () => run(`(() => { const label = [...document.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith(${JSON.stringify(label)})); const field = document.querySelector(${JSON.stringify(`[aria-label=${JSON.stringify(label)}]`)}) ?? label?.querySelector("input,select,textarea"); if (!field) return false; field.focus(); const kind = field instanceof HTMLSelectElement ? HTMLSelectElement : field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(kind.prototype, "value").set.call(field, ${JSON.stringify(value)}); field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); return true; })()`)),
+    /** Waits until the page has drawn what it shows, and says how long that took. */
+    drawn: async (what) => say(`drew ${what} in ${await run("new Promise((done) => { const began = performance.now(); requestAnimationFrame(() => requestAnimationFrame(() => done(Math.round(performance.now() - began)))); })")} ms`),
     fits: () => run("document.documentElement.scrollWidth <= window.innerWidth"),
     reload: async () => { await run("location.reload()"); await pause(2000); },
   };
