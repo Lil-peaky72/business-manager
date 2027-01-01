@@ -16,7 +16,7 @@ pub const PAYLOAD_VERSION: i64 = 1;
 const BASELINE_ROWS: usize = 500;
 
 /// Records every branch may see and that the central service arbitrates.
-pub const SHARED_TABLES: [&str; 17] = [
+pub const SHARED_TABLES: [&str; 19] = [
     "business",
     "branch",
     "app_user",
@@ -24,6 +24,7 @@ pub const SHARED_TABLES: [&str; 17] = [
     "role_permission",
     "employee",
     "user_role",
+    "user_role_removal",
     "unit",
     "category",
     "product",
@@ -34,6 +35,7 @@ pub const SHARED_TABLES: [&str; 17] = [
     "supplier",
     "supplier_contact",
     "expense_category",
+    "notice",
 ];
 
 /// Facts written only by the computer of the branch they belong to.
@@ -216,6 +218,15 @@ fn append(
     Ok(())
 }
 
+/// Remembers which version of an account the other computers have.
+fn others_have(connection: &Connection, user: &Value) -> Result<()> {
+    connection.execute(
+        "UPDATE user_auth SET shared_version=max(shared_version,?3) WHERE business_id=?1 AND user_id=?2",
+        params![user["business_id"].as_str(), user["id"].as_str(), user["version"].as_i64().unwrap_or(0)],
+    )?;
+    Ok(())
+}
+
 /// Queues one event holding everything a transaction changed.
 pub(crate) fn capture(connection: &Connection, changes: &[Change]) -> Result<()> {
     if !changes.iter().any(|c| is_synced(&c.table)) {
@@ -270,7 +281,17 @@ pub(crate) fn capture(connection: &Connection, changes: &[Change]) -> Result<()>
             }
             continue;
         }
+        if table == "app_user" {
+            // Only the password changed, which belongs to this computer.
+            let known = "rowid=?1 AND version>(SELECT a.shared_version FROM user_auth a
+                          WHERE a.business_id=app_user.business_id AND a.user_id=app_user.id)";
+            out.extend(rows(connection, table, known, &[&change.rowid])?);
+            continue;
+        }
         out.extend(rows(connection, table, "rowid=?1", &[&change.rowid])?);
+    }
+    for entry in out.iter().filter(|entry| entry["t"] == "app_user") {
+        others_have(connection, &entry["r"])?;
     }
     // One computer writes a branch's facts. The services refuse this with a
     // clearer message; this is the last line of defence.
@@ -345,6 +366,9 @@ pub fn baseline(connection: &Connection) -> Result<usize> {
             )?;
             if chunk.is_empty() {
                 break;
+            }
+            for entry in chunk.iter().filter(|_| *table == "app_user") {
+                others_have(connection, &entry["r"])?;
             }
             after = connection.query_row(
                 &format!(
@@ -430,6 +454,44 @@ pub fn apply_row(connection: &Connection, table: &str, row: &Map<String, Value>)
         ),
         rusqlite::params_from_iter(values),
     )?;
+    after_arrival(connection, table, row)
+}
+
+/// What the triggers do for records made here. They are off while records arrive.
+fn after_arrival(connection: &Connection, table: &str, row: &Map<String, Value>) -> Result<()> {
+    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default();
+    let (business, id) = (text("business_id"), text("id"));
+    match table {
+        "app_user" => {
+            connection.execute(
+                "INSERT OR IGNORE INTO user_auth(business_id,user_id) VALUES (?1,?2)",
+                [business, id],
+            )?;
+            if text("status") != "active" {
+                // Ends open sessions, so that coming back later revives none.
+                connection.execute(
+                    "UPDATE user_auth SET auth_epoch=auth_epoch+1 WHERE business_id=?1 AND user_id=?2",
+                    [business, id],
+                )?;
+            }
+            others_have(connection, &Value::Object(row.clone()))?;
+        }
+        "user_role_removal" => {
+            connection.execute(
+                "DELETE FROM user_role WHERE business_id=?1 AND id=?2",
+                [business, id],
+            )?;
+        }
+        // It may arrive after its removal, or again.
+        "user_role" => {
+            connection.execute(
+                "DELETE FROM user_role WHERE business_id=?1 AND id=?2 AND EXISTS(
+                   SELECT 1 FROM user_role_removal r WHERE r.business_id=?1 AND r.id=?2)",
+                [business, id],
+            )?;
+        }
+        _ => {}
+    }
     Ok(())
 }
 

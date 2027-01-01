@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::code::{append_event, require_owner};
+use crate::code::append_event;
 use crate::container::{self, Details, Opener};
 use crate::swap::{Prepared, write_durably};
 use crate::{DATABASE_FILE, KEY_FILE, KeyProtector, RecoveryError, Result, random_id};
@@ -170,7 +170,7 @@ pub fn prepare_rotation(
     data_dir: &Path,
     protector: &dyn KeyProtector,
 ) -> Result<Prepared> {
-    context::read(db, actor, require_owner)?;
+    context::read(db, actor, |session| session.require_in_charge())?;
     container::check_file_and_records(db)?;
     let may_record: bool = db.read(|c| {
         c.query_row(

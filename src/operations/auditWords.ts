@@ -15,6 +15,7 @@ const titles: Record<string, string> = {
   "expense.category_saved": t("Kind of expense saved"), "expense.posted": t("Expense paid"), "expense.rejected": t("Expense rejected"), "expense.requested": t("Expense waiting for approval"), "expense.reversed": t("Expense reversed"),
   "goods_receipt.posted": t("Goods received"), "goods_receipt.reversed": t("Delivery reversed"), "licence.imported": t("Licence saved"), "licence.received": t("Licence received from the vendor"),
   "location.activated": t("Location reactivated"), "location.created": t("New location added"), "location.deactivated": t("Location deactivated"), "location.updated": t("Location changed"),
+  "notice.posted": t("Notice posted"), "notice.removed": t("Notice taken down"),
   "payment.credit_applied": t("Customer credit used"), "payment.received": t("Payment received"), "payment.refunded": t("Refund paid"), "payment.reversed": t("Payment reversed"),
   "price.cancelled": t("Price cancelled"), "price.created": t("New price set"), "price.ended": t("Price ended"), "price.superseded": t("Price replaced"),
   "product.activated": t("Product reactivated"), "product.created": t("New product added"), "product.deactivated": t("Product deactivated"), "product.updated": t("Product details updated"), "product_unit.added": t("Unit added to a product"), "product_unit.retired": t("Unit taken from a product"), "product_unit.updated": t("Unit of a product changed"),

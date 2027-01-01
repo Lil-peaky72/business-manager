@@ -1,11 +1,16 @@
-/** The address of the service and a one-time code, as one text that people send each other. */
-export type Invitation = { address: string; code: string };
+/** Where anyone downloads the program. Always opens the newest version. */
+export const DOWNLOAD = "https://github.com/Lil-peaky72/business-manager/releases/latest";
 
-/** Finds both in a pasted message, whatever stands around them. */
-export function readInvitation(text: string): Invitation | null {
-  const address = /https?:\/\/[^\s"“”<>]+/i.exec(text)?.[0].replace(/[).,;]+$/, "");
-  const code = /BM1-[0-9a-f]{32}-[0-9a-f]{16}/i.exec(text)?.[0];
-  return address && code ? { address, code } : null;
+/** What someone pastes: the address of the service, and a code that works once. */
+export type Received = { address: string; code: string; /** Otherwise for a computer that their branch already has. */ newDevice: boolean };
+
+/** Finds both in a whole message. Other links may stand in it; the last one before the code counts. */
+export function readInvitation(text: string): Received | null {
+  const found = /BM([12])-[0-9a-f]{32}-[0-9a-f]{16}/i.exec(text);
+  if (!found) return null;
+  const address = [...text.slice(0, found.index).matchAll(/https?:\/\/[^\s"“”<>]+/gi)].at(-1)?.[0].replace(/[).,;]+$/, "") ?? "";
+  const newDevice = found[1] === "1";
+  return address || !newDevice ? { address, code: found[0], newDevice } : null;
 }
 
 /** The name that the setup guide gives the function on Supabase. */

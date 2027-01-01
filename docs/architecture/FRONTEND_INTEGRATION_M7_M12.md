@@ -47,7 +47,7 @@ Costs are `null` for users without `cost.view`; show a dash, not zero. Alerts: `
 | Screen | Commands |
 |---|---|
 | Status | `sync_status` (`local_only`, `synced`, `pending`, `failed`, `conflict`, `recovering`, `revoked`), `sync_now` |
-| Connect | `connect_service`, `invite_computer`, `list_computers`, `disconnect_computer` |
+| Connect | `connect_service`, `open_branch`, `invite_person`, `list_computers`, `disconnect_computer`, `join_service`, `sign_in_place`, `accept_invitation` |
 | First start of another branch's computer | `join_service`, beside "Create a business" and "Restore a backup" |
 | Conflicts | `list_sync_conflicts`, `resolve_sync_conflict` with `keep` = `mine` or `theirs` |
 | After a restore | `catch_up_after_restore`, then `finish_restore` with a note |

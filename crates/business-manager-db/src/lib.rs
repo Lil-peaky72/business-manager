@@ -87,6 +87,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "speed_openings_barcodes",
         include_str!("../migrations/0013_speed_openings_barcodes.sql"),
     ),
+    (
+        14,
+        "branches_and_staff",
+        include_str!("../migrations/0014_branches_and_staff.sql"),
+    ),
+    (
+        15,
+        "notice_board",
+        include_str!("../migrations/0015_notice_board.sql"),
+    ),
 ];
 const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 /// Local note of when a complete check last found the file sound.

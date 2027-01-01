@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::code::{ActiveKey, active_key, require_owner};
+use crate::code::{ActiveKey, active_key};
 use crate::container::{self, NewBackup, Opener};
 use crate::{RecoveryError, Result, random_id};
 
@@ -118,7 +118,7 @@ pub fn set_backup_settings(
         return Err(OpsError::invalid("keepLast", "Keep at least 2 backups.").into());
     }
     context::write(db, actor, "Change backup settings", |session| {
-        require_owner(session)?;
+        session.require_in_charge()?;
         session.connection().execute(
             "INSERT INTO backup_setting(business_id,folder,every_days,keep_last,updated_by,updated_at) VALUES (?1,?2,?3,?4,?5,?6)
              ON CONFLICT(business_id) DO UPDATE SET folder=excluded.folder,every_days=excluded.every_days,
@@ -148,7 +148,7 @@ pub fn is_due(db: &Database) -> Result<bool> {
 
 pub fn status(db: &Database, actor: &Actor, data_dir: &Path) -> Result<BackupStatus> {
     Ok(context::read(db, actor, |session| {
-        require_owner(session)?;
+        session.require_in_charge()?;
         let connection = session.connection();
         let settings = load_settings(session)?;
         let key: Option<(String, String)> = connection
@@ -238,7 +238,7 @@ pub fn run_scheduled(
 
 /// Decides on a backup the owner asked for.
 pub fn plan_now(db: &Database, actor: &Actor) -> Result<Planned> {
-    context::read(db, actor, require_owner)?;
+    context::read(db, actor, |session| session.require_in_charge())?;
     plan(db, &actor.user_id, &actor.business_id, false).map(Planned)
 }
 

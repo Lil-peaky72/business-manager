@@ -2,7 +2,8 @@
  *  Quantities and money cross as exact text; Rust owns all arithmetic. */
 import { invoke } from "@tauri-apps/api/core";
 
-export type MyPermissions = { isOwner: boolean; any: string[]; businessWide: string[]; currency: string; today: string; roles: string[] };
+/** `inCharge`: the owner, or the manager of the branch on the branch's own computer. */
+export type MyPermissions = { isOwner: boolean; inCharge: boolean; any: string[]; businessWide: string[]; currency: string; today: string; roles: string[] };
 
 export type Category = { id: string; name: string; parentId: string | null; isActive: boolean; version: number; path: string; depth: number; productCount: number };
 export type CategoryInput = { name: string; parentId: string | null };
@@ -133,6 +134,13 @@ export const updateBusinessDetails = (input: BusinessDetailsInput) => invoke<Bus
 export const loadDashboard = () => invoke<DashboardData>("dashboard");
 /** The last daily check, or a new one with `again`. */
 export const systemHealth = (again = false) => invoke<Health>("system_health", { again });
+export type Notice = { id: string; text: string; audience: "business" | "branch" | "employee"; audienceName: string | null; forMe: boolean; postedBy: string; postedAt: string; shownUntil: string | null; mayRemove: boolean };
+/** Whom this person may write to. */
+export type Audiences = { wholeBusiness: boolean; branches: { id: string; name: string }[]; employees: { id: string; name: string }[] };
+export const listNotices = () => invoke<Notice[]>("list_notices");
+export const noticeAudiences = () => invoke<Audiences>("notice_audiences");
+export const postNotice = (requestId: string, input: { text: string; branchId: string | null; employeeId: string | null; shownUntil: string | null }) => invoke<Notice[]>("post_notice", { requestId, input });
+export const removeNotice = (id: string) => invoke<Notice[]>("remove_notice", { id });
 export const listAlerts = () => invoke<Alert[]>("list_alerts");
 export const searchEverything = (query: string) => invoke<Hit[]>("search_everything", { query });
 export const salesReport = (dateFrom: string, dateTo: string) => invoke<SalesReport>("sales_report", { dateFrom, dateTo });

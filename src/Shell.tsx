@@ -74,7 +74,7 @@ export function Shell({ appVersion }: { appVersion: string }) {
   const signedIn = (found: SessionInfo) => { languageOf(found.userId); setSession(found); setLocked(false); setMessage(null); setGate("open"); };
 
   if (gate === "loading") return <main className="gate"><LogoMark size={52} /><h1>{t("Business Manager")}</h1><p>{t("Preparing your local workspace…")}</p></main>;
-  if (gate === "setup") return <SetupScreen onReady={toLogin} />;
+  if (gate === "setup") return <SetupScreen onReady={toLogin} onLogin={signedIn} />;
   if (gate === "login" || !session) return <LoginScreen message={message} onLogin={signedIn} />;
   return <>
     {locked && <LoginScreen message={null} locked={session} onLogin={signedIn} />}
@@ -172,7 +172,7 @@ function Workspace({ appVersion, session, onSignOut, onSignedOut, onLock, notice
       </section>
       {narrow() && <nav className="phone-tabs" aria-label={t("Main pages")}>{visible.slice(0, 5).filter((item) => item.id !== "purchasing").slice(0, 4).map((item) => { const Icon = icons[item.id]; return <button key={item.id} type="button" className={item === page ? "active" : ""} aria-current={item === page ? "page" : undefined} onClick={() => go({ page: item.id })}><Icon size={22} aria-hidden="true" /><span>{item.id === "sales" ? t("Sales") : item.name}</span></button>; })}
         <button type="button" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22} aria-hidden="true" /><span>{t("More")}</span></button></nav>}
-      {notice.show && <LicenceNoticeDialog notice={notice} isOwner={access.me.isOwner} onClose={closeNotice} onRenew={() => { closeNotice(); go({ page: "settings", tab: "licence" }); }} />}
+      {notice.show && <LicenceNoticeDialog notice={notice} isOwner={access.me.inCharge} onClose={closeNotice} onRenew={() => { closeNotice(); go({ page: "settings", tab: "licence" }); }} />}
       {changing && <ChangePasswordDialog onClose={() => setChanging(false)} onDone={() => { setChanging(false); notify(t("Your password was changed.")); }} />}
     </div></Letterhead.Provider>;
   }}</Loaded>;

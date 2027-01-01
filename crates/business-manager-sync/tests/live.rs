@@ -15,10 +15,12 @@ use std::sync::{Arc, Mutex};
 
 use bm_core::actor::{Actor, ActorProvider};
 use business_manager_db::Database;
+use business_manager_identity::staff::{self, ManagerInput};
 use business_manager_identity::{Identity, Registration};
 use business_manager_operations::catalog::{self, ProductInput, UnitInput};
 use business_manager_operations::customers::{self, CustomerInput};
 use business_manager_operations::locations::{self, LocationInput};
+use business_manager_operations::notices::{self, NoticeInput};
 use business_manager_operations::payments::{Method, Tender};
 use business_manager_operations::pricing::{self, PriceInput};
 use business_manager_operations::sales::{
@@ -136,9 +138,28 @@ fn open(dir: &tempfile::TempDir) -> Database {
 }
 
 fn sign_in(dir: &tempfile::TempDir) -> Actor {
+    enter(dir, "owner").unwrap()
+}
+
+/// Signs in with the password everyone uses here; `None` when that is refused.
+fn enter(dir: &tempfile::TempDir, login: &str) -> Option<Actor> {
     let identity = Identity::new(Mutex::new(open(dir))).unwrap();
-    identity.login("owner", PASSWORD.to_owned().into()).unwrap();
-    identity.require_actor().unwrap()
+    identity.login(login, PASSWORD.to_owned().into()).ok()?;
+    Some(identity.require_actor().unwrap())
+}
+
+fn new_branch(prefix: &str, name: &str, manager: &str, login: &str) -> BranchInput {
+    BranchInput {
+        branch_id: None,
+        name: name.into(),
+        number_prefix: prefix.into(),
+        manager: ManagerInput {
+            employee_id: None,
+            full_name: manager.into(),
+            phone: None,
+            login: login.into(),
+        },
+    }
 }
 
 impl Pc {
@@ -338,29 +359,43 @@ impl Pc {
         });
     }
 
-    /// Invites a computer for a new branch and sets it up from nothing.
+    /// Opens a branch, and lets the owner in on its computer too.
     fn second(&self, url: &str) -> Pc {
-        let branch = self.db(|db| {
-            locations::create_branch(db, &self.owner, "TWO", "Second")
-                .unwrap()
-                .id
-        });
-        let invitation = invite(&self.store, &self.owner, &branch, "two").unwrap();
+        let b = self.branch_with_manager(url);
+        let invitation = invite_person(&self.store, &self.owner, None, &b.branch).unwrap();
+        self.sync().unwrap();
+        let login = accept(&b.store, &b.client, &invitation.code, PASSWORD).unwrap();
+        assert_eq!(login, "owner");
+        Pc {
+            owner: sign_in(&b.dir),
+            ..b
+        }
+    }
+
+    /// Opens a branch whose manager, Amina, sets up its computer from nothing.
+    fn branch_with_manager(&self, url: &str) -> Pc {
+        let input = new_branch("two", "Second", "Amina Juma", "amina");
+        let invitation = open_branch(&self.store, &self.owner, &input).unwrap();
+        assert_eq!(
+            (&invitation.person[..], &invitation.login[..]),
+            ("Amina Juma", "amina")
+        );
         self.sync().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let faults = Arc::new(Faults::default());
         let device = client(url, 2, &faults);
         let store = Mutex::new(open(&dir));
-        join(
+        let login = join(
             &store,
             &device,
             &JoinRequest {
                 server_url: url,
                 code: &invitation.code,
-                owner_password: PASSWORD,
+                password: PASSWORD,
             },
         )
         .unwrap();
+        assert_eq!(login, "amina");
         // The code worked once and is now useless.
         let other = tempfile::tempdir().unwrap();
         let again = join(
@@ -369,11 +404,18 @@ impl Pc {
             &JoinRequest {
                 server_url: url,
                 code: &invitation.code,
-                owner_password: PASSWORD,
+                password: PASSWORD,
             },
         );
         assert!(matches!(again, Err(SyncError::Refused { code, .. }) if code == "invalid_code"));
-        let owner = sign_in(&dir);
+        // The owner has no password on this computer, and nobody can invent one.
+        assert!(enter(&dir, "owner").is_none());
+        let owner = enter(&dir, "amina").unwrap();
+        let branch: String = store
+            .lock()
+            .unwrap()
+            .read(|c| c.query_row("SELECT branch_id FROM device", [], |r| r.get(0)))
+            .unwrap();
         let location = add_location(&mut store.lock().unwrap(), &owner, &branch, "Second store");
         Pc {
             dir,
@@ -928,10 +970,21 @@ fn the_main_shop_of_a_phone() {
     a.stock_up("receipt-0001", &piece, "100");
     a.sell("sale-000001", &piece, 5).unwrap();
     connect(&a.store, &a.owner, &a.client, &url, &code).unwrap();
+    let input = new_branch("arusha", "Arusha", "Amina Juma", "amina");
+    let invitation = open_branch(&a.store, &a.owner, &input).unwrap();
     let arusha = a
-        .db(|db| locations::create_branch(db, &a.owner, "ARUSHA", "Arusha").unwrap())
+        .db(|db| locations::list_branches(db, &a.owner).unwrap())
+        .into_iter()
+        .find(|b| b.code == "ARUSHA")
+        .unwrap()
         .id;
-    let invitation = invite(&a.store, &a.owner, &arusha, "arusha").unwrap();
+    let hello = NoticeInput {
+        text: "Karibu, Arusha.".into(),
+        branch_id: Some(arusha.clone()),
+        employee_id: None,
+        shown_until: None,
+    };
+    a.db(|db| notices::post(db, &a.owner, "notice-hello", &hello).unwrap());
     a.sync().unwrap();
     tell("invitation", &format!("{url}\n{}", invitation.code));
 
@@ -960,4 +1013,287 @@ fn the_main_shop_of_a_phone() {
         "all branches",
         &format!("Arusha sold {} and has 7 left", row.net),
     );
+}
+
+fn account(pc: &Pc, actor: &Actor, login: &str) -> Option<staff::Account> {
+    pc.db(|db| staff::list_accounts(db, actor).unwrap())
+        .into_iter()
+        .find(|a| a.login == login)
+}
+
+fn role(pc: &Pc, name: &str) -> String {
+    pc.db(|db| db.read(|c| c.query_row("SELECT id FROM role WHERE name=?1", [name], |r| r.get(0))))
+        .unwrap()
+}
+
+/// An employee record, as the Employees page makes it.
+fn hire(pc: &Pc, number: &str, name: &str, branch: Option<&str>) -> String {
+    let id = format!("{:0>32}", hex::encode(number));
+    pc.db(|db| {
+        db.transaction(|tx| -> Result<(), OpsError> {
+            tx.execute(
+                "INSERT INTO employee(id,business_id,employee_number,full_name,home_branch_id,status,created_at,updated_at)
+                 SELECT ?1,id,?2,?3,?4,'active','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z' FROM business",
+                rusqlite::params![id, number, name, branch],
+            )?;
+            Ok(())
+        })
+    })
+    .unwrap();
+    id
+}
+
+fn give(
+    pc: &Pc,
+    actor: &Actor,
+    employee: &str,
+    login: &str,
+    password: Option<&str>,
+    roles: &[(&str, Option<&str>)],
+) -> Result<staff::Account, OpsError> {
+    let input = staff::AccountInput {
+        employee_id: employee.into(),
+        login: login.into(),
+        temporary_password: password.map(|p| p.to_owned().into()),
+        roles: roles
+            .iter()
+            .map(|(id, branch)| staff::RoleChoice {
+                role_id: (*id).into(),
+                branch_id: branch.map(Into::into),
+            })
+            .collect(),
+    };
+    pc.db(|db| staff::save_account(db, actor, &input))
+}
+
+#[test]
+#[ignore = "needs Node and PostgreSQL; see server/README.md"]
+fn a_branch_has_a_manager_and_its_own_staff() {
+    let (service, a, _) = connected();
+    let b = a.branch_with_manager(&service.url);
+    let amina = &b.owner;
+
+    // She is in charge of her branch and its computer, and of nothing else.
+    let may = b.db(|db| context::my_permissions(db, amina).unwrap());
+    assert!(!may.is_owner && may.in_charge && may.business_wide.is_empty());
+    assert!(may.any.iter().any(|code| code == "role.assign"));
+    assert!(b.db(|db| recovery::new_code(db, amina)).is_ok());
+    let today = b.db(|db| context::my_permissions(db, amina).unwrap().today);
+    assert!(all_branches(&b.store, amina, &b.client, &today, &today).is_err());
+    assert!(open_branch(&b.store, amina, &new_branch("X2", "X", "X", "xxx")).is_err());
+    assert!(invite_person(&b.store, amina, None, &a.branch).is_err());
+
+    // She adds a seller, who signs in on the same phone. The owner sees him.
+    let (seller, manager) = (role(&b, "Seller"), role(&b, staff::BRANCH_MANAGER));
+    let juma = hire(&b, "TWO-001", "Juma Ali", Some(&b.branch));
+    let made = give(
+        &b,
+        amina,
+        &juma,
+        "juma",
+        Some("a temporary one"),
+        &[(&seller, None)],
+    )
+    .unwrap();
+    let first = Identity::new(Mutex::new(open(&b.dir))).unwrap();
+    assert!(
+        first
+            .login("juma", "a temporary one".to_owned().into())
+            .unwrap()
+            .must_change_password
+    );
+    first
+        .change_password(
+            "a temporary one".to_owned().into(),
+            PASSWORD.to_owned().into(),
+        )
+        .unwrap();
+    assert_eq!(
+        made.roles[0].branch_id.as_deref(),
+        Some(&b.branch[..]),
+        "only in her branch"
+    );
+    let juma_here = enter(&b.dir, "juma").unwrap();
+    assert!(
+        !b.db(|db| context::my_permissions(db, &juma_here).unwrap())
+            .in_charge
+    );
+    b.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(account(&a, &a.owner, "juma").unwrap().roles, made.roles);
+
+    // She cannot make another manager, reach beyond her branch, or change the owner's staff.
+    let denied = |result: Result<staff::Account, OpsError>| {
+        assert!(matches!(result, Err(OpsError::Denied { .. })), "{result:?}")
+    };
+    denied(give(&b, amina, &juma, "juma", None, &[(&manager, None)]));
+    denied(give(
+        &b,
+        amina,
+        &juma,
+        "juma",
+        None,
+        &[(&seller, Some(&a.branch))],
+    ));
+    let neema = hire(&a, "EMP-900", "Neema Said", None);
+    give(
+        &a,
+        &a.owner,
+        &neema,
+        "neema",
+        Some(PASSWORD),
+        &[(&seller, None)],
+    )
+    .unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    denied(give(&b, amina, &neema, "neema", None, &[(&seller, None)]));
+    assert!(account(&b, amina, "neema").is_none(), "not one of hers");
+    assert!(account(&a, &a.owner, "neema").is_some());
+
+    // A role that the owner takes away is gone in the branch too, and stays gone.
+    let clerk = role(&a, "Inventory Clerk");
+    give(
+        &a,
+        &a.owner,
+        &juma,
+        "juma",
+        None,
+        &[(&clerk, Some(&b.branch))],
+    )
+    .unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    let held = account(&b, amina, "juma").unwrap().roles;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].role_name, "Inventory Clerk");
+    assert_eq!(
+        a.count("SELECT count(*) FROM sync_exception")
+            + b.count("SELECT count(*) FROM sync_exception"),
+        0
+    );
+
+    // The notice board: from the owner to the branch and back to nobody else.
+    let notice = |text: &str, branch: Option<&str>, employee: Option<&str>| NoticeInput {
+        text: text.into(),
+        branch_id: branch.map(str::to_owned),
+        employee_id: employee.map(str::to_owned),
+        shown_until: None,
+    };
+    let reads = |pc: &Pc, who: &Actor| -> Vec<String> {
+        pc.db(|db| notices::list(db, who).unwrap())
+            .into_iter()
+            .map(|n| n.text)
+            .collect()
+    };
+    for (id, input) in [
+        ("notice-01", notice("To all", None, None)),
+        ("notice-02", notice("To the branch", Some(&b.branch), None)),
+        ("notice-03", notice("To Juma", None, Some(&juma))),
+        ("notice-04", notice("To Neema", None, Some(&neema))),
+    ] {
+        a.db(|db| notices::post(db, &a.owner, id, &input).unwrap());
+    }
+    let hers = notice("From Amina", Some(&b.branch), None);
+    b.db(|db| notices::post(db, amina, "notice-05", &hers).unwrap());
+    a.sync().unwrap();
+    b.sync().unwrap();
+    a.sync().unwrap();
+    let mut here = reads(&b, &juma_here);
+    here.sort();
+    assert_eq!(here, ["From Amina", "To Juma", "To all", "To the branch"]);
+    assert!(!reads(&b, amina).contains(&"To Neema".to_owned()));
+    assert_eq!(reads(&a, &a.owner).len(), 5);
+    // The owner takes her notice down, and it goes from her phone too.
+    let board = a.db(|db| notices::list(db, &a.owner).unwrap());
+    let from_her = board.iter().find(|n| n.text == "From Amina").unwrap();
+    assert_eq!(from_her.posted_by, "Amina Juma");
+    a.db(|db| notices::remove(db, &a.owner, &from_her.id).unwrap());
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert_eq!(reads(&b, amina).len(), 3);
+    assert_eq!(
+        a.count("SELECT count(*) FROM sync_exception")
+            + b.count("SELECT count(*) FROM sync_exception"),
+        0
+    );
+
+    // Amina forgets her password. Only the owner can help, from afar.
+    let person = account(&a, &a.owner, "amina").unwrap().user_id;
+    let again = invite_person(&a.store, &a.owner, Some(&person), &b.branch).unwrap();
+    a.sync().unwrap();
+    let new_device = tempfile::tempdir().unwrap();
+    let request = JoinRequest {
+        server_url: &service.url,
+        code: &again.code,
+        password: PASSWORD,
+    };
+    let wrong = join(
+        &Mutex::new(open(&new_device)),
+        &client(&service.url, 9, &b.faults),
+        &request,
+    );
+    assert!(matches!(wrong, Err(SyncError::Refused { code, .. }) if code == "wrong_place"));
+    assert_eq!(
+        accept(&b.store, &b.client, &again.code, "another long password").unwrap(),
+        "amina"
+    );
+    assert!(enter(&b.dir, "amina").is_none(), "the old password is gone");
+
+    // The owner sends a new manager, who takes charge of the phone.
+    let zawadi = hire(&a, "EMP-901", "Zawadi Ally", Some(&b.branch));
+    let made = give(
+        &a,
+        &a.owner,
+        &zawadi,
+        "zawadi",
+        None,
+        &[(&manager, Some(&b.branch))],
+    )
+    .unwrap();
+    assert!(!made.has_password);
+    let invitation = invite_person(&a.store, &a.owner, Some(&made.user_id), &b.branch).unwrap();
+    a.sync().unwrap();
+    accept(&b.store, &b.client, &invitation.code, PASSWORD).unwrap();
+    let zawadi = enter(&b.dir, "zawadi").unwrap();
+    assert!(
+        b.db(|db| context::my_permissions(db, &zawadi).unwrap())
+            .in_charge
+    );
+    assert!(
+        !b.db(|db| context::my_permissions(db, amina).unwrap())
+            .in_charge
+    );
+
+    // The recovery code of this phone lets its manager back in, never the owner.
+    let code = b.db(|db| recovery::new_code(db, &zawadi)).unwrap();
+    b.db(|db| recovery::confirm_code(db, &zawadi, &code.id, &code.code))
+        .unwrap();
+    b.db(|db| recovery::reset_owner_password(db, &code.code, "her new long password"))
+        .unwrap();
+    assert!(enter(&b.dir, "zawadi").is_none());
+    assert!(enter(&b.dir, "owner").is_none());
+    let her = Identity::new(Mutex::new(open(&b.dir))).unwrap();
+    her.login("zawadi", "her new long password".to_owned().into())
+        .unwrap();
+
+    // The owner lets someone go whom the branch hired. It counts there at once.
+    a.db(|db| {
+        db.transaction(|tx| -> Result<(), OpsError> {
+            tx.execute(
+                "UPDATE app_user SET status='disabled' WHERE login='juma'",
+                [],
+            )?;
+            tx.execute("UPDATE employee SET status='inactive' WHERE id=?1", [&juma])?;
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert!(enter(&b.dir, "juma").is_some());
+    a.sync().unwrap();
+    assert_eq!(b.sync().unwrap().conflicts, 0);
+    assert!(enter(&b.dir, "juma").is_none());
+    for pc in [&a, &b] {
+        pc.assert_sound();
+    }
 }

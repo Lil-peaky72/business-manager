@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import {
-  Activity, ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Banknote, Box, Building2, CircleAlert, CircleCheck, CircleHelp, Clock3, FileText, IdCard, LockKeyhole, Mail, MapPin,
+  Activity, ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Banknote, Box, Building2, CircleAlert, CircleCheck, CircleHelp, Clock3, FileText, IdCard, LockKeyhole, Mail, MapPin, Megaphone,
   Package, PackagePlus, Phone, Receipt, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Tag, Truck, Undo2, UserPlus, Users, Wallet, Zap, type LucideIcon,
 } from "lucide-react";
 import type { ScreenProps } from "./access";
@@ -9,12 +9,13 @@ import heroCity from "./assets/hero-city.jpg";
 import { Donut, RoleBars, Sparkline, roleColour } from "./Charts";
 import type { SessionInfo } from "./commands";
 import type { Route } from "./navigation";
+import { NoticeBoard } from "./NoticeBoard";
 import { actionText, recordText } from "./operations/auditWords";
 import { loadDashboard, searchAudit, systemHealth, type AuditEvent, type BusinessDetails, type DashboardData, type Figure, type Health } from "./operations/api";
 import { Loaded, longDate, timeAgo, useLoad } from "./ui";
 import { t, word } from "./i18n";
 
-export function Dashboard({ access, go, session, business }: ScreenProps & { session: SessionInfo; business: BusinessDetails }) {
+export function Dashboard({ access, notify, go, session, business }: ScreenProps & { session: SessionInfo; business: BusinessDetails }) {
   const data = useLoad(loadDashboard, []);
   const health = useLoad(() => systemHealth(), []);
   const activity = useLoad(async () => (access.can("audit.view") ? (await searchAudit({ limit: 4 })).events : []), []);
@@ -29,6 +30,8 @@ export function Dashboard({ access, go, session, business }: ScreenProps & { ses
         <span className="hero-status"><BadgeCheck size={17} aria-hidden="true" /> {business.isActive ? t("Business Active") : t("Business Inactive")} • {longDate(access.me.today)}</span></div>
       <p className="hero-quote">{t("“Build a stronger business,")}<br />{t("one smart decision at a time.”")}</p>
     </section>
+
+    <NoticeBoard access={access} notify={notify} />
 
     <Loaded from={data}>{(raw) => { const figures = { ...raw, roles: inOrder(raw.roles) }; return <>
       <section className="stat-row" aria-label={t("Key figures")}>
@@ -112,7 +115,7 @@ function QuickActions({ can, isOwner, go }: { can: (code: string) => boolean; is
 
 const activityLooks: [string, LucideIcon, string][] = [
   ["employee.", UserPlus, "green"], ["role.", ShieldCheck, "blue"], ["business.", Settings, "gold"], ["access.", CircleAlert, "red"], ["sale.", ShoppingCart, "green"], ["customer.", Users, "blue"],
-  ["supplier_payment.", Wallet, "gold"], ["supplier_return.", Undo2, "gold"], ["supplier", Truck, "blue"], ["purchase", Truck, "blue"], ["goods_receipt.", PackagePlus, "violet"], ["cash", Wallet, "gold"], ["expense", Wallet, "gold"], ["report.", FileText, "blue"], ["licence.", BadgeCheck, "green"], ["backup.", ShieldCheck, "green"], ["recovery.", ShieldCheck, "green"],
+  ["supplier_payment.", Wallet, "gold"], ["supplier_return.", Undo2, "gold"], ["supplier", Truck, "blue"], ["purchase", Truck, "blue"], ["goods_receipt.", PackagePlus, "violet"], ["cash", Wallet, "gold"], ["expense", Wallet, "gold"], ["report.", FileText, "blue"], ["notice.", Megaphone, "green"], ["licence.", BadgeCheck, "green"], ["backup.", ShieldCheck, "green"], ["recovery.", ShieldCheck, "green"],
   ["payment.", Wallet, "green"], ["return.", Undo2, "gold"], ["price.", Tag, "gold"], ["stock.receipt", PackagePlus, "violet"], ["stock.", SlidersHorizontal, "violet"], ["transfer.", ArrowRight, "violet"], ["", Box, "violet"],
 ];
 /** The most useful second line an event carries; otherwise who did it. */

@@ -16,7 +16,7 @@ const PAYLOAD_VERSION = 1;
 /** A long batch is answered in part, and the computer sends the rest again. So a slow
  *  connection to the database never ends in an answer that comes too late. */
 const BUDGET_MS = 20_000;
-const SHARED = new Set(["business", "branch", "app_user", "role", "employee", "user_role", "unit", "category", "product", "product_unit", "price", "location", "customer", "supplier", "supplier_contact", "expense_category"]);
+const SHARED = new Set(["business", "branch", "app_user", "role", "employee", "user_role", "user_role_removal", "unit", "category", "product", "product_unit", "price", "location", "customer", "supplier", "supplier_contact", "expense_category", "notice"]);
 const BRANCH = new Set([
   "stock_document", "stock_document_line", "stock_transfer", "stock_transfer_line", "stock_transfer_receipt", "stock_transfer_receipt_line", "sale", "sale_line", "sale_return", "sale_return_line",
   "payment", "payment_reversal", "customer_credit", "allocation", "customer_opening", "customer_opening_reversal", "opening_allocation", "purchase_order", "purchase_order_line", "goods_receipt", "goods_receipt_line", "goods_receipt_reversal", "supplier_invoice",
@@ -238,7 +238,7 @@ async function runCommand(x: Context, command: Json, actor: string | null | unde
   const { client: c, device: { businessId, deviceId }, event } = x;
   const owner = (await stored(c, businessId, "business", businessId))?.data["owner_user_id"];
   const text = (key: string): string => { const value = command[key]; if (typeof value !== "string" || !value) throw new Untrusted("unreadable"); return value; };
-  if (event.type === "device.invited" || event.type === "device.revoked") {
+  if (event.type === "device.invited" || event.type === "device.revoked" || event.type === "person.invited") {
     if (!owner || actor !== owner) throw new Untrusted("not_the_owner");
   }
   if (event.type === "device.invited") {
@@ -248,8 +248,15 @@ async function runCommand(x: Context, command: Json, actor: string | null | unde
     const history = await c.query("SELECT 1 FROM entity WHERE business_id=$1 AND branch_id=$2 AND table_name IN ('stock_movement','cash_entry','sale') LIMIT 1", [businessId, branch]);
     if (taken.rowCount || history.rowCount) return raise(x, { kind: "invitation_refused", branchId: branch, why: taken.rowCount ? "branch_or_prefix_in_use" : "branch_has_records" });
     await c.query(
-      `INSERT INTO enrolment_code(code_hash,kind,business_id,device_id,branch_id,number_prefix,expires_at) VALUES ($1,'join',$2,$3,$4,$5,LEAST($6::timestamptz, now()+interval '2 days'))`,
-      [text("codeHash"), businessId, text("deviceId"), branch, text("numberPrefix"), text("expiresAt")]);
+      `INSERT INTO enrolment_code(code_hash,kind,business_id,device_id,branch_id,number_prefix,expires_at,user_id) VALUES ($1,'join',$2,$3,$4,$5,LEAST($6::timestamptz, now()+interval '2 days'),$7)`,
+      // Without a person it came from an older version of the app, which then refuses it itself.
+      [text("codeHash"), businessId, text("deviceId"), branch, text("numberPrefix"), text("expiresAt"), typeof command["userId"] === "string" ? command["userId"] : null]);
+  } else if (event.type === "person.invited") {
+    const [branch, person] = [text("branchId"), text("userId")];
+    if (!(await stored(c, businessId, "app_user", person))) throw new Untrusted("unknown_person");
+    await c.query(
+      `INSERT INTO enrolment_code(code_hash,kind,business_id,branch_id,expires_at,user_id) VALUES ($1,'person',$2,$3,LEAST($4::timestamptz, now()+interval '2 days'),$5)`,
+      [text("codeHash"), businessId, branch, text("expiresAt"), person]);
   } else if (event.type === "device.revoked") {
     if (text("deviceId") === deviceId) throw new Untrusted("unreadable");
     await c.query("UPDATE device SET status='revoked',revoked_at=now() WHERE business_id=$1 AND device_id=$2", [businessId, text("deviceId")]);

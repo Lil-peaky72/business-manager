@@ -88,11 +88,16 @@ export async function explain(error, page) {
   console.error(adb("logcat", "-d", "-t", "400").split("\n").filter((line) => /RustStdout|AndroidRuntime|Tauri|chromium|DEBUG|businessmanager/i.test(line)).slice(-80).join("\n"));
 }
 /** Signs in, and waits for the pages behind it. */
-export async function signIn(page) {
-  await page.type("Username", owner.login);
-  await page.type("Password", owner.password);
+export async function signIn(page, who = owner) {
+  await page.type("Username", who.login);
+  await page.type("Password", who.password);
   await page.press("Sign in");
   await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 90);
+}
+export async function signOut(page) {
+  await page.press("Your account");
+  await page.press("Sign out", "document.querySelector('.popover-panel')");
+  await page.sees("Welcome back");
 }
 /** Something to sell in the branch of this phone. These screens are tested elsewhere. */
 export async function openingStock(page, branchId, piece, quantity) {

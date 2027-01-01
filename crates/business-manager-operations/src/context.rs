@@ -29,6 +29,9 @@ pub struct Session<'c> {
     pub business_id: String,
     pub user_id: String,
     pub is_owner: bool,
+    /// The owner, or the manager who set up this computer for a branch. Looks
+    /// after its backups and licence, and has nobody above to approve things here.
+    pub in_charge: bool,
     pub device_id: String,
     pub device_branch_id: String,
     pub number_prefix: String,
@@ -48,6 +51,7 @@ pub struct Session<'c> {
 #[serde(rename_all = "camelCase")]
 pub struct MyPermissions {
     pub is_owner: bool,
+    pub in_charge: bool,
     /// Held for at least one branch.
     pub any: Vec<String>,
     /// Held business-wide.
@@ -79,6 +83,9 @@ impl<'c> Session<'c> {
                 row.get(0)
             })
             .optional()?;
+        let in_charge = is_owner
+            || (connection_status.is_some()
+                && person_in_charge(connection)?.as_deref() == Some(&actor.user_id));
         let device: Option<(String, String, String)> = connection
             .query_row(
                 "SELECT d.id, d.branch_id, d.number_prefix FROM device d
@@ -116,6 +123,7 @@ impl<'c> Session<'c> {
             business_id: actor.business_id.clone(),
             user_id: actor.user_id.clone(),
             is_owner,
+            in_charge,
             device_id,
             device_branch_id,
             number_prefix,
@@ -142,6 +150,19 @@ impl<'c> Session<'c> {
                         (Scope::Branch(wanted), Some(held)) => wanted == held,
                     }
             })
+    }
+
+    /// For what concerns this computer and not the business: its backups, its
+    /// licence, and bringing it back after a repair.
+    pub fn require_in_charge(&self) -> Result<()> {
+        if self.in_charge {
+            Ok(())
+        } else {
+            Err(OpsError::Denied {
+                permission: "owner".to_owned(),
+                message: "Only the owner, or the manager of this branch, can do this.".to_owned(),
+            })
+        }
     }
 
     /// Whether this computer shares records with others through a central service.
@@ -251,6 +272,7 @@ impl<'c> Session<'c> {
         business_wide.dedup();
         Ok(MyPermissions {
             is_owner: self.is_owner,
+            in_charge: self.in_charge,
             any,
             business_wide,
             currency: self.currency.clone(),
@@ -510,6 +532,29 @@ pub fn within<T>(
     work: impl FnOnce(&Session<'_>) -> Result<T>,
 ) -> Result<T> {
     work(&Session::open(connection, actor)?)
+}
+
+/// Where a branch's computer remembers who set it up. Never leaves it.
+const IN_CHARGE: &str = "device.in_charge";
+
+/// The branch manager who set up this computer. `None` where the owner did.
+pub fn person_in_charge(connection: &Connection) -> rusqlite::Result<Option<String>> {
+    connection
+        .query_row(
+            "SELECT value FROM app_meta WHERE key=?1",
+            [IN_CHARGE],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+pub fn put_in_charge(connection: &Connection, user_id: &str) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO app_meta(key,value,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+        [IN_CHARGE, user_id],
+    )?;
+    Ok(())
 }
 
 pub fn my_permissions(db: &Database, actor: &Actor) -> Result<MyPermissions> {

@@ -1,12 +1,13 @@
 //! Sign-in accounts for employees: who may sign in, with which roles.
 //!
-//! The business decides everything here. The owner, or someone given the
-//! `role.assign` permission for the whole business, adds an account for an
-//! employee and chooses its roles. The first password is temporary: the employee
-//! must replace it before anything else works, so nobody else knows it.
+//! The owner is above everyone. Branches are optional: each has a manager, chosen
+//! by the owner, who looks after the employees of that branch and no others.
+//! Whoever holds the `role.assign` permission for the whole business may do it
+//! for everyone. Nobody can give, or take over, more than they have themselves.
 //!
-//! Someone who is not the owner can neither give nor take over more than they
-//! have themselves.
+//! On the same computer the first password is temporary: the employee must
+//! replace it before anything else works, so nobody else knows it. Someone who
+//! works on another computer gets an invitation instead, and no password.
 
 use bm_core::actor::Actor;
 use business_manager_db::Database;
@@ -58,7 +59,8 @@ pub struct RoleChoice {
 pub struct AccountInput {
     pub employee_id: String,
     pub login: String,
-    /// Needed for a new account. For an existing one, `None` keeps the password.
+    /// Needed for a new account, except for someone who signs in on the computer
+    /// of another branch. For an existing account, `None` keeps the password.
     pub temporary_password: Option<Secret>,
     pub roles: Vec<RoleChoice>,
 }
@@ -77,8 +79,65 @@ fn hash(secret: &Secret) -> Result<String> {
     password::hash(&secret.0).map_err(storage)
 }
 
-fn manage(session: &Session<'_>) -> Result<()> {
-    session.require("role.assign", Scope::Business)
+fn bad_login() -> OpsError {
+    OpsError::invalid(
+        "login",
+        "Use 3 to 64 letters, digits, dots, hyphens or underscores.",
+    )
+}
+
+fn refused(message: &str) -> OpsError {
+    OpsError::Denied {
+        permission: "role.assign".to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+/// The branches whose employees this person looks after; `None` for everyone.
+fn looks_after(session: &Session<'_>) -> Result<Option<Vec<String>>> {
+    let (all, branches) = session.branches_with(&["role.assign"]);
+    if all {
+        return Ok(None);
+    }
+    let branches: Vec<String> = serde_json::from_str(&branches).expect("own list");
+    if branches.is_empty() {
+        session.require("role.assign", Scope::Business)?;
+    }
+    Ok(Some(branches))
+}
+
+/// Refuses roles that reach further than their giver, who may be in charge of
+/// some branches only.
+fn within_branches(
+    session: &Session<'_>,
+    branches: &[String],
+    roles: &[(String, Option<String>)],
+) -> Result<()> {
+    let mut statement = session.connection().prepare(
+        "SELECT permission_code FROM role_permission WHERE business_id=?1 AND role_id=?2",
+    )?;
+    for (role, branch) in roles {
+        let Some(branch) = branch.as_ref().filter(|b| branches.contains(b)) else {
+            return Err(refused(
+                "Only the owner can change someone who works for other branches too.",
+            ));
+        };
+        let codes = statement
+            .query_map(params![session.business_id, role], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if codes.iter().any(|code| code == "role.assign") {
+            return Err(refused("Only the owner chooses who manages a branch."));
+        }
+        if let Some(code) = codes
+            .iter()
+            .find(|code| !session.allows(code, Scope::Branch(branch)))
+        {
+            return Err(OpsError::denied(code));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a role that can do something its giver cannot.
@@ -123,17 +182,24 @@ fn roles_of(session: &Session<'_>, user_id: &str) -> Result<Vec<AssignedRole>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn load(session: &Session<'_>, employee_id: Option<&str>) -> Result<Vec<Account>> {
+/// `None` for everyone, otherwise the employees of those branches.
+fn load(
+    session: &Session<'_>,
+    employee_id: Option<&str>,
+    branches: Option<&[String]>,
+) -> Result<Vec<Account>> {
+    let branches = branches.map(|list| serde_json::to_string(list).expect("strings serialise"));
     let mut statement = session.connection().prepare(
         "SELECT e.id,u.id,u.login,u.status='active' AND e.status='active',u.password_hash<>?3,a.must_change,a.last_sign_in_at
          FROM employee e
          JOIN app_user u ON u.business_id=e.business_id AND u.id=e.linked_user_id
          JOIN user_auth a ON a.business_id=u.business_id AND a.user_id=u.id
-         WHERE e.business_id=?1 AND (?2 IS NULL OR e.id=?2) ORDER BY lower(e.full_name),e.id",
+         WHERE e.business_id=?1 AND (?2 IS NULL OR e.id=?2)
+           AND (?4 IS NULL OR e.home_branch_id IN (SELECT value FROM json_each(?4))) ORDER BY lower(e.full_name),e.id",
     )?;
     let mut accounts = statement
         .query_map(
-            params![session.business_id, employee_id, NO_PASSWORD],
+            params![session.business_id, employee_id, NO_PASSWORD, branches],
             |row| {
                 Ok(Account {
                     employee_id: row.get(0)?,
@@ -156,8 +222,8 @@ fn load(session: &Session<'_>, employee_id: Option<&str>) -> Result<Vec<Account>
 
 pub fn list_accounts(db: &Database, actor: &Actor) -> Result<Vec<Account>> {
     context::read(db, actor, |session| {
-        manage(session)?;
-        load(session, None)
+        let branches = looks_after(session)?;
+        load(session, None, branches.as_deref())
     })
 }
 
@@ -213,119 +279,174 @@ fn choices(session: &Session<'_>, roles: &[RoleChoice]) -> Result<Vec<RoleChoice
 /// Adds or changes the sign-in account of an active employee.
 pub fn save_account(db: &mut Database, actor: &Actor, input: &AccountInput) -> Result<Account> {
     // Checked before the slow hashing, and again inside the transaction.
-    context::read(db, actor, manage)?;
-    let login = normalise_login(&input.login).map_err(|_| {
-        OpsError::invalid(
-            "login",
-            "Use 3 to 64 letters, digits, dots, hyphens or underscores.",
-        )
-    })?;
+    context::read(db, actor, |session| looks_after(session).map(|_| ()))?;
+    let login = normalise_login(&input.login).map_err(|_| bad_login())?;
     let hash = input.temporary_password.as_ref().map(hash).transpose()?;
     let fresh_ids: Vec<String> = (0..=input.roles.len())
         .map(|_| new_id().map_err(storage))
         .collect::<Result<_>>()?;
     context::write(db, actor, "Change staff sign-in", |session| {
-        manage(session)?;
-        let connection = session.connection();
-        let employee: Option<(String, String, Option<String>)> = connection
-            .query_row(
-                "SELECT full_name,status,linked_user_id FROM employee WHERE business_id=?1 AND id=?2",
-                params![session.business_id, input.employee_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        let (name, status, linked) = employee.ok_or(OpsError::NotFound("employee"))?;
-        if status != "active" {
-            return Err(OpsError::conflict("Reactivate this employee first."));
-        }
-        let roles = choices(session, &input.roles)?;
-        let mut touched: Vec<String> = roles.iter().map(|r| r.role_id.clone()).collect();
-        let existing = linked.is_some();
-        if let Some(user) = &linked {
-            guard_target(session, user)?;
-            touched.extend(roles_of(session, user)?.into_iter().map(|r| r.role_id));
-        }
-        within_reach(session, &touched)?;
-
-        let taken: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND login=?2 AND id IS NOT ?3)",
-            params![session.business_id, login, linked],
-            |row| row.get(0),
-        )?;
-        if taken {
-            return Err(OpsError::invalid(
-                "login",
-                "Someone already uses this username.",
-            ));
-        }
-        let user = match linked {
-            Some(user) => {
-                connection.execute(
-                    "UPDATE app_user SET login=?3,display_name=?4,updated_at=?5 WHERE business_id=?1 AND id=?2",
-                    params![session.business_id, user, login, name, session.now],
-                )?;
-                user
-            }
-            None => {
-                let user = fresh_ids[0].clone();
-                if hash.is_none() {
-                    return Err(OpsError::invalid(
-                        "temporaryPassword",
-                        "Choose a first password for this employee.",
-                    ));
-                }
-                connection.execute(
-                    "INSERT INTO app_user(id,business_id,login,display_name,password_hash,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?6)",
-                    params![user, session.business_id, login, name, NO_PASSWORD, session.now],
-                )?;
-                connection.execute(
-                    "UPDATE employee SET linked_user_id=?3,updated_at=?4 WHERE business_id=?1 AND id=?2",
-                    params![session.business_id, input.employee_id, user, session.now],
-                )?;
-                user
-            }
-        };
-        if let Some(hash) = &hash {
-            set_password(
-                connection,
-                &session.business_id,
-                &user,
-                hash,
-                true,
-                &session.now,
-            )?;
-        }
-        connection.execute(
-            "DELETE FROM user_role WHERE business_id=?1 AND user_id=?2",
-            params![session.business_id, user],
-        )?;
-        for (choice, id) in roles.iter().zip(&fresh_ids[1..]) {
-            connection.execute(
-                "INSERT INTO user_role(id,business_id,user_id,role_id,scope_branch_id,created_at) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![id, session.business_id, user, choice.role_id, choice.branch_id, session.now],
-            )?;
-        }
-        let given: Vec<_> = roles_of(session, &user)?
-            .into_iter()
-            .map(|r| match r.branch_name {
-                Some(branch) => format!("{} ({branch})", r.role_name),
-                None => r.role_name,
-            })
-            .collect();
-        session.audit_event(
-            if existing {
-                "employee.sign_in_changed"
-            } else {
-                "employee.sign_in_added"
-            },
-            "employee",
-            Some(&input.employee_id),
-            Some(json!({"username": login, "roles": given, "newPassword": hash.is_some()})),
-        )?;
-        load(session, Some(&input.employee_id))?
-            .pop()
-            .ok_or(OpsError::NotFound("account"))
+        store_account(session, input, &login, hash.as_deref(), &fresh_ids)
     })
+}
+
+fn wanted_json(roles: &[RoleChoice]) -> String {
+    json!(
+        roles
+            .iter()
+            .map(|r| json!([r.role_id, r.branch_id]))
+            .collect::<Vec<_>>()
+    )
+    .to_string()
+}
+
+fn store_account(
+    session: &Session<'_>,
+    input: &AccountInput,
+    login: &str,
+    hash: Option<&str>,
+    fresh_ids: &[String],
+) -> Result<Account> {
+    let branches = looks_after(session)?;
+    let connection = session.connection();
+    let employee: Option<(String, String, Option<String>, Option<String>)> = connection
+        .query_row(
+            "SELECT full_name,status,linked_user_id,home_branch_id FROM employee WHERE business_id=?1 AND id=?2",
+            params![session.business_id, input.employee_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let (name, status, linked, home) = employee.ok_or(OpsError::NotFound("employee"))?;
+    if status != "active" {
+        return Err(OpsError::conflict("Reactivate this employee first."));
+    }
+    let mut wanted = input.roles.clone();
+    if let Some([only]) = branches.as_deref() {
+        // Someone in charge of one branch gives roles there, and need not say so.
+        for choice in &mut wanted {
+            choice.branch_id.get_or_insert_with(|| only.clone());
+        }
+    }
+    let roles = choices(session, &wanted)?;
+    let existing = linked.is_some();
+    let held = match &linked {
+        Some(user) => {
+            guard_target(session, user)?;
+            roles_of(session, user)?
+        }
+        None => Vec::new(),
+    };
+    let touched = roles
+        .iter()
+        .map(|r| (r.role_id.clone(), r.branch_id.clone()))
+        .chain(
+            held.iter()
+                .map(|r| (r.role_id.clone(), r.branch_id.clone())),
+        );
+    match &branches {
+        None => within_reach(session, &touched.map(|(role, _)| role).collect::<Vec<_>>())?,
+        Some(list) => {
+            if !home.as_ref().is_some_and(|home| list.contains(home)) {
+                return Err(refused("This employee belongs to another branch."));
+            }
+            within_branches(session, list, &touched.collect::<Vec<_>>())?;
+        }
+    }
+
+    let taken: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND login=?2 AND id IS NOT ?3)",
+        params![session.business_id, login, linked],
+        |row| row.get(0),
+    )?;
+    if taken {
+        return Err(OpsError::invalid(
+            "login",
+            "Someone already uses this username.",
+        ));
+    }
+    let user = match linked {
+        Some(user) => {
+            connection.execute(
+                "UPDATE app_user SET login=?3,display_name=?4,updated_at=?5 WHERE business_id=?1 AND id=?2",
+                params![session.business_id, user, login, name, session.now],
+            )?;
+            user
+        }
+        None => {
+            let user = fresh_ids[0].clone();
+            // Whoever works on another branch's computer chooses a password there.
+            let elsewhere = session.is_connected()
+                && home
+                    .as_ref()
+                    .is_some_and(|home| *home != session.device_branch_id);
+            if hash.is_none() && !elsewhere {
+                return Err(OpsError::invalid(
+                    "temporaryPassword",
+                    "Choose a first password for this employee.",
+                ));
+            }
+            connection.execute(
+                "INSERT INTO app_user(id,business_id,login,display_name,password_hash,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?6)",
+                params![user, session.business_id, login, name, NO_PASSWORD, session.now],
+            )?;
+            connection.execute(
+                "UPDATE employee SET linked_user_id=?3,updated_at=?4 WHERE business_id=?1 AND id=?2",
+                params![session.business_id, input.employee_id, user, session.now],
+            )?;
+            user
+        }
+    };
+    if let Some(hash) = hash {
+        set_password(
+            connection,
+            &session.business_id,
+            &user,
+            hash,
+            true,
+            &session.now,
+        )?;
+    }
+    // What stays the same is left alone. What goes is recorded, so that every
+    // branch takes it away.
+    connection.execute(
+        "INSERT INTO user_role_removal(id,business_id,user_id,removed_at)
+         SELECT ur.id,ur.business_id,ur.user_id,?4 FROM user_role ur
+         WHERE ur.business_id=?1 AND ur.user_id=?2 AND NOT EXISTS (
+           SELECT 1 FROM json_each(?3) j WHERE j.value->>0=ur.role_id AND j.value->>1 IS ur.scope_branch_id)",
+        params![session.business_id, user, wanted_json(&roles), session.now],
+    )?;
+    let kept = roles_of(session, &user)?;
+    let new_roles = roles.iter().filter(|c| {
+        !kept
+            .iter()
+            .any(|k| k.role_id == c.role_id && k.branch_id == c.branch_id)
+    });
+    for (choice, id) in new_roles.zip(&fresh_ids[1..]) {
+        connection.execute(
+            "INSERT INTO user_role(id,business_id,user_id,role_id,scope_branch_id,created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![id, session.business_id, user, choice.role_id, choice.branch_id, session.now],
+        )?;
+    }
+    let given: Vec<_> = roles_of(session, &user)?
+        .into_iter()
+        .map(|r| match r.branch_name {
+            Some(branch) => format!("{} ({branch})", r.role_name),
+            None => r.role_name,
+        })
+        .collect();
+    session.audit_event(
+        if existing {
+            "employee.sign_in_changed"
+        } else {
+            "employee.sign_in_added"
+        },
+        "employee",
+        Some(&input.employee_id),
+        Some(json!({"username": login, "roles": given, "newPassword": hash.is_some()})),
+    )?;
+    load(session, Some(&input.employee_id), None)?
+        .pop()
+        .ok_or(OpsError::NotFound("account"))
 }
 
 /// Nobody changes the owner's account or their own through this service.
@@ -374,4 +495,181 @@ pub(crate) fn password_changed(tx: &Transaction<'_>, actor: &Actor) -> Result<()
             None,
         )
     })
+}
+
+/// What a branch manager is called, unless the owner renames the role.
+pub const BRANCH_MANAGER: &str = "Branch Manager";
+
+/// Only the owner decides what roles allow and which branches there are.
+const NOT_FOR_MANAGERS: &str =
+    "'role.create','role.manage','role.view','branch.create','sync.resolve'";
+
+/// The role for the manager of a branch: everything, but only in that branch.
+fn manager_role(session: &Session<'_>) -> Result<String> {
+    let connection = session.connection();
+    let found: Option<String> = connection
+        .query_row(
+            "SELECT id FROM role WHERE business_id=?1 AND name=?2 AND is_system=0",
+            params![session.business_id, BRANCH_MANAGER],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(role) = found {
+        return Ok(role);
+    }
+    let role = new_id().map_err(storage)?;
+    connection.execute(
+        "INSERT INTO role(id,business_id,name,is_system,created_at) VALUES (?1,?2,?3,0,?4)",
+        params![role, session.business_id, BRANCH_MANAGER, session.now],
+    )?;
+    connection.execute(
+        &format!(
+            "INSERT INTO role_permission(business_id,role_id,permission_code)
+             SELECT ?1,?2,code FROM permission_catalog WHERE code NOT IN ({NOT_FOR_MANAGERS})"
+        ),
+        params![session.business_id, role],
+    )?;
+    session.audit_event(
+        "role.created",
+        "role",
+        Some(&role),
+        Some(json!({"name": BRANCH_MANAGER})),
+    )?;
+    Ok(role)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagerInput {
+    /// Someone who already works for the business; otherwise a new employee.
+    pub employee_id: Option<String>,
+    pub full_name: String,
+    pub phone: Option<String>,
+    pub login: String,
+}
+
+/// Puts someone at the head of a branch, as part of a larger change. They get no
+/// password here: they choose one on the computer of their branch.
+pub fn appoint_manager(
+    session: &Session<'_>,
+    branch_id: &str,
+    input: &ManagerInput,
+) -> Result<Account> {
+    if !session.is_owner {
+        return Err(refused("Only the owner chooses who manages a branch."));
+    }
+    let connection = session.connection();
+    let employee_id = match &input.employee_id {
+        Some(id) => {
+            let changed = connection.execute(
+                "UPDATE employee SET home_branch_id=?3,updated_at=?4 WHERE business_id=?1 AND id=?2 AND status='active'",
+                params![session.business_id, id, branch_id, session.now],
+            )?;
+            if changed == 0 {
+                return Err(OpsError::NotFound("employee"));
+            }
+            id.clone()
+        }
+        None => {
+            let name = input.full_name.trim();
+            if name.is_empty() || name.chars().count() > 160 {
+                return Err(OpsError::invalid(
+                    "fullName",
+                    "Write the manager's full name.",
+                ));
+            }
+            let phone = input
+                .phone
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty());
+            let id = new_id().map_err(storage)?;
+            connection.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE EXISTS(
+                   SELECT 1 FROM employee WHERE business_id=?2 AND employee_number=printf('EMP-%03d',i)))
+                 INSERT INTO employee(id,business_id,employee_number,full_name,phone,job_title,home_branch_id,status,created_at,updated_at)
+                 SELECT ?1,?2,printf('EMP-%03d',max(i)),?3,?4,?5,?6,'active',?7,?7 FROM n",
+                params![id, session.business_id, name, phone, BRANCH_MANAGER, branch_id, session.now],
+            )?;
+            session.audit_event(
+                "employee.created",
+                "employee",
+                Some(&id),
+                Some(json!({"full_name": name, "job_title": BRANCH_MANAGER})),
+            )?;
+            id
+        }
+    };
+    let held = load(session, Some(&employee_id), None)?.pop();
+    let mut roles: Vec<RoleChoice> = held
+        .iter()
+        .flat_map(|account| &account.roles)
+        .map(|r| RoleChoice {
+            role_id: r.role_id.clone(),
+            branch_id: r.branch_id.clone(),
+        })
+        .collect();
+    roles.push(RoleChoice {
+        role_id: manager_role(session)?,
+        branch_id: Some(branch_id.to_owned()),
+    });
+    let login = match &held {
+        Some(account) => account.login.clone(),
+        None => normalise_login(&input.login).map_err(|_| bad_login())?,
+    };
+    let ids: Vec<String> = (0..=roles.len())
+        .map(|_| new_id().map_err(storage))
+        .collect::<Result<_>>()?;
+    let wanted = AccountInput {
+        employee_id,
+        login: login.clone(),
+        temporary_password: None,
+        roles,
+    };
+    store_account(session, &wanted, &login, None, &ids)
+}
+
+/// Someone with an invitation chooses a password on this computer. Who may ask is
+/// for the caller to know. A manager invited to a branch is then in charge of its
+/// computer.
+pub fn accept_invitation(
+    connection: &rusqlite::Connection,
+    business_id: &str,
+    branch_id: &str,
+    user_id: &str,
+    password_hash: &str,
+) -> Result<String> {
+    let found: Option<(String, bool)> = connection
+        .query_row(
+            "SELECT u.login, u.id IS NOT b.owner_user_id AND EXISTS(
+                 SELECT 1 FROM user_role ur JOIN role_permission rp
+                   ON rp.business_id=ur.business_id AND rp.role_id=ur.role_id
+                 WHERE ur.business_id=u.business_id AND ur.user_id=u.id AND ur.scope_branch_id=?3
+                   AND rp.permission_code='role.assign')
+             FROM app_user u JOIN business b ON b.id=u.business_id
+             WHERE u.business_id=?1 AND u.id=?2 AND u.status='active'
+               AND NOT EXISTS (SELECT 1 FROM employee e WHERE e.business_id=u.business_id
+                               AND e.linked_user_id=u.id AND e.status='inactive')",
+            params![business_id, user_id, branch_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((login, manages)) = found else {
+        return Err(OpsError::conflict(
+            "This invitation is for someone who can no longer sign in. Ask the owner.",
+        ));
+    };
+    connection.execute(
+        "INSERT OR IGNORE INTO user_auth(business_id,user_id) VALUES (?1,?2)",
+        params![business_id, user_id],
+    )?;
+    let now: String =
+        connection.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
+            row.get(0)
+        })?;
+    set_password(connection, business_id, user_id, password_hash, false, &now)?;
+    if manages {
+        context::put_in_charge(connection, user_id)?;
+    }
+    Ok(login)
 }

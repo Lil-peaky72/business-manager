@@ -8,8 +8,10 @@ import { EmployeesScreen } from "../admin/EmployeesScreen";
 import { MoneyModule } from "../money/MoneyModule";
 import { InvoicesScreen } from "../purchasing/InvoicesScreen";
 import { ReportsModule } from "../reports/ReportsModule";
+import { NoticeBoard } from "../NoticeBoard";
 import { Shell } from "../Shell";
-import { SetupScreen } from "../auth/AuthScreens";
+import { LoginScreen, SetupScreen } from "../auth/AuthScreens";
+import { readInvitation } from "./invitation";
 import { BackupPanel } from "./BackupPanel";
 import { ComputersPanel } from "./ComputersPanel";
 import pkg from "../../package.json";
@@ -19,13 +21,19 @@ import app from "../../src-tauri/tauri.conf.json";
 type Handler = (args: Record<string, unknown>) => unknown;
 let handlers: Record<string, Handler>;
 const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name === command).map(([, args]) => args as Record<string, unknown>);
-const owner = { userId: "u-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false };
+const owner = { userId: "u-1", displayName: "Derick Mwesiga", isOwner: true, inCharge: true, mustChangePassword: false };
 const quiet = { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null, needsInternet: false, connectBy: null, connectDaysLeft: null };
-const me = { isOwner: true, any: [] as string[], businessWide: [] as string[], currency: "TZS", today: "2026-12-30", roles: [] as string[] };
+const me = { isOwner: true, inCharge: true, any: [] as string[], businessWide: [] as string[], currency: "TZS", today: "2026-12-30", roles: [] as string[] };
 const upToDate = { current: "0.3.0", found: null as null | { version: string; notes: string; notesSw: string | null }, stage: "idle", percent: null as number | null };
-const allow = (codes: string[], isOwner = false) => ({ access: accessOf({ ...me, isOwner, any: codes, businessWide: codes }), notify: vi.fn(), go: vi.fn() });
+const allow = (codes: string[], isOwner = false, inCharge = isOwner) => ({ access: accessOf({ ...me, isOwner, inCharge, any: codes, businessWide: codes }), notify: vi.fn(), go: vi.fn() });
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+const heard = new Date(Date.now() - 3 * 3_600_000).toISOString();
+const connected = { state: "synced", joined: false, branchId: "b-1" as string | null, serverUrl: "https://abcdefghijklmnopqrst.supabase.co/functions/v1/bm", waiting: 0, setAside: 0, conflicts: 0, lastSuccessAt: heard, lastError: null };
+const alone = { ...connected, state: "local_only", branchId: null, serverUrl: null };
+const newCode = `BM1-${"a1".repeat(16)}-${"0f".repeat(8)}`;
+const personCode = `BM2-${"b2".repeat(16)}-${"0f".repeat(8)}`;
 
 beforeEach(() => {
   handlers = {
@@ -33,13 +41,49 @@ beforeEach(() => {
     support_contact: () => ({ email: "vendor@example.com", phone: "+255700000000", vendorIsTold: true }), open_support: () => null, update_state: () => upToDate,
     business_details: () => ({ name: "Test Traders", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "", phone: "", email: "", isActive: true, costingMethod: "fifo" }),
     dashboard: () => ({ today: "2026-12-30", currency: "TZS", salesThisMonth: null, productsInStock: null, team: null, roles: [], staffRoles: 1, staffRolesWithPermissions: 1 }),
-    system_health: () => ({ percent: "100", checkedAt: "2026-12-30T00:00:00Z", checks: [] }), list_alerts: () => [],
+    system_health: () => ({ percent: "100", checkedAt: "2026-12-30T00:00:00Z", checks: [] }), list_alerts: () => [], list_notices: () => [],
     list_branches: () => [{ id: "b-1", code: "MAIN", name: "Main", isActive: true }],
   };
   invokeMock.mockReset();
   invokeMock.mockImplementation(async (command: string, args: Record<string, unknown> = {}) => { const handler = handlers[command]; if (!handler) throw new Error(`unexpected command ${command}`); return handler(args); });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe("notice board", () => {
+  const notice = { id: "n-1", text: "We close at 4 on Friday.", audience: "business", audienceName: null as string | null, forMe: false, postedBy: "Derick Mwesiga", postedAt: new Date().toISOString(), shownUntil: null, mayRemove: true };
+
+  it("lets the owner write to the business, a branch or one employee, and take it down", async () => {
+    let board: object[] = [];
+    handlers.list_notices = () => board;
+    handlers.notice_audiences = () => ({ wholeBusiness: true, branches: [{ id: "b-1", name: "Main" }, { id: "b-2", name: "Arusha" }], employees: [{ id: "e-1", name: "Asha Ali" }] });
+    handlers.post_notice = ({ input }) => { board = [{ ...notice, ...(input as object), audience: "employee", audienceName: "Asha Ali" }]; return board; };
+    handlers.remove_notice = () => { board = []; return board; };
+    const { access, notify } = allow(["notice.post"], true);
+    render(<NoticeBoard access={access} notify={notify} />);
+    expect(await screen.findByText("No notices now.")).toBeTruthy();
+    press("＋ Write a notice");
+    fireEvent.change(await screen.findByLabelText("Notice"), { target: { value: "Call me." } });
+    expect([...(screen.getByLabelText("Who should see it?") as HTMLSelectElement).options].map((option) => option.text)).toEqual(["The whole business", "Main", "Arusha", "Asha Ali"]);
+    type("Who should see it?", "employee:e-1");
+    press("Post notice");
+    expect(await screen.findByText("Call me.")).toBeTruthy();
+    expect(screen.getByText("For Asha Ali")).toBeTruthy();
+    expect(calls("post_notice")[0]).toMatchObject({ input: { text: "Call me.", branchId: null, employeeId: "e-1", shownUntil: null } });
+    press("Take down");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Take down" }));
+    expect(await screen.findByText("No notices now.")).toBeTruthy();
+    expect(calls("remove_notice")).toEqual([{ id: "n-1" }]);
+  });
+
+  it("shows an employee what is meant for them, with nothing to write or take down", async () => {
+    handlers.list_notices = () => [{ ...notice, id: "n-2", text: "Well done, Asha.", audience: "employee", audienceName: "Asha Ali", forMe: true, mayRemove: false }, { ...notice, mayRemove: false }];
+    const { access, notify } = allow(["sale.create"]);
+    render(<NoticeBoard access={access} notify={notify} />);
+    expect(await screen.findByText("For you")).toBeTruthy();
+    expect(screen.getByText("For the whole business")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
 
 describe("signing in", () => {
   it("makes staff replace a temporary password before anything else", async () => {
@@ -113,7 +157,7 @@ describe("signing in", () => {
   it("offers three ways to start on a new computer", async () => {
     handlers.business_registered = () => false;
     render(<Shell appVersion="1" />);
-    expect(await screen.findByRole("button", { name: /Set up a new business/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Start a new business/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Join my business/ })).toBeTruthy();
     press(/Restore a backup/);
     expect(screen.getByLabelText("Backup file")).toBeTruthy();
@@ -122,7 +166,7 @@ describe("signing in", () => {
   it("tells a new customer what the vendor hears, and offers both languages", async () => {
     handlers.business_registered = () => false;
     render(<Shell appVersion="1" />);
-    fireEvent.click(await screen.findByRole("button", { name: /Set up a new business/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Start a new business/ }));
     expect(await screen.findByText(/tells its vendor your business name, this computer's number and the version/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "English" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Kiswahili" }).getAttribute("aria-pressed")).toBe("false");
@@ -222,7 +266,7 @@ describe("licence", () => {
   });
   it("tells staff to speak to the owner, without the owner's buttons", async () => {
     handlers.licence_notice = () => ending;
-    handlers.my_permissions = () => ({ ...me, isOwner: false });
+    handlers.my_permissions = () => ({ ...me, isOwner: false, inCharge: false });
     render(<Shell appVersion="1" />);
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText(/Tell the owner/)).toBeTruthy();
@@ -259,7 +303,7 @@ describe("licence", () => {
     await waitFor(() => expect(calls("open_support")[0]).toMatchObject({ by: "email" }));
     expect(screen.getByRole("button", { name: /Download my information/ })).toBeTruthy();
     cleanup();
-    handlers.current_session = () => ({ ...owner, isOwner: false });
+    handlers.current_session = () => ({ ...owner, isOwner: false, inCharge: false });
     render(<Shell appVersion="1" />);
     expect(await screen.findByText(/Ask the owner to contact help and support/)).toBeTruthy();
     expect(await screen.findByText("+255700000000")).toBeTruthy();
@@ -294,6 +338,8 @@ describe("staff sign-in", () => {
   it("gives a username, a temporary password and chosen roles", async () => {
     handlers.list_employees = () => [{ id: "e-1", employee_number: "E1", full_name: "Asha Ali", phone: null, email: null, job_title: "Seller", home_branch_id: null, linked_user_id: null, status: "active" }];
     handlers.list_roles = () => [{ id: "r-0", name: "Owner", isSystem: true }, { id: "r-1", name: "Seller", isSystem: false }, { id: "r-2", name: "Cashier", isSystem: false }];
+    handlers.sync_status = () => alone;
+    handlers.list_branches = () => [];
     handlers.list_staff_accounts = () => [];
     handlers.save_staff_account = ({ input }) => ({ ...(input as object), login: "asha", userId: "u-2", roles: [] });
     const props = allow(["employee.view", "role.assign", "role.view"]);
@@ -309,6 +355,48 @@ describe("staff sign-in", () => {
     expect(await screen.findByText(password)).toBeTruthy();
     expect(calls("save_staff_account")[0]).toEqual({ input: { employeeId: "e-1", login: "asha", temporaryPassword: password, roles: [{ roleId: "r-1", branchId: null }] } });
   });
+
+  const person = { id: "e-1", employee_number: "E1", full_name: "Asha Ali", phone: null, email: null, job_title: "Seller", home_branch_id: "b-2" as string | null, linked_user_id: null, status: "active" };
+  const seller = { id: "r-1", name: "Seller", isSystem: false };
+  const branch = (id: string, code: string, name: string) => ({ id, code, name, isActive: true });
+
+  it("sends an invitation to someone who works at another branch", async () => {
+    handlers.list_employees = () => [person];
+    handlers.list_roles = () => [seller];
+    handlers.list_staff_accounts = () => [];
+    handlers.list_branches = () => [branch("b-1", "MAIN", "Main"), branch("b-2", "ARU", "Arusha")];
+    handlers.sync_status = () => connected;
+    handlers.sign_in_place = () => ({ businessName: "Darlene", branchName: "Main", takesInvitations: true, byManager: false });
+    handlers.save_staff_account = ({ input }) => ({ ...(input as object), userId: "u-9" });
+    handlers.invite_person = () => ({ code: personCode, branchName: "Arusha", person: "Asha Ali", login: "asha", expiresAt: "" });
+    render(<EmployeesScreen {...allow(["employee.view", "role.assign", "role.view"], true)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign-in for Asha Ali" }));
+    expect(screen.queryByLabelText("Temporary password")).toBeNull();
+    press("Save sign-in");
+    const text = (await screen.findByLabelText("Invitation") as HTMLTextAreaElement).value;
+    expect(text).toContain("Asha Ali, you are invited to Darlene, Arusha.");
+    expect(readInvitation(text)).toEqual({ address: "", code: personCode, newDevice: false });
+    expect(calls("save_staff_account")[0]).toEqual({ input: { employeeId: "e-1", login: "asha", temporaryPassword: null, roles: [{ roleId: "r-1", branchId: "b-2" }] } });
+    expect(calls("invite_person")).toEqual([{ userId: "u-9", branchId: "b-2" }]);
+  });
+
+  it("lets the manager of a branch add people only there, and no other manager", async () => {
+    handlers.list_employees = () => [person];
+    handlers.list_roles = () => [seller, { id: "r-9", name: "Branch Manager", isSystem: false }];
+    handlers.list_staff_accounts = () => [];
+    handlers.list_branches = () => [branch("b-2", "ARU", "Arusha")];
+    handlers.sync_status = () => ({ ...connected, joined: true, branchId: "b-2" });
+    handlers.create_employee = () => person;
+    const { access, ...rest } = allow(["employee.view", "employee.create", "role.assign"], false, true);
+    render(<EmployeesScreen {...rest} access={{ ...access, canEverywhere: () => false }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign-in for Asha Ali" }));
+    expect(screen.getByLabelText("Temporary password")).toBeTruthy();
+    expect(screen.queryByLabelText("Branch Manager")).toBeNull();
+    press("＋ Add employee");
+    expect(screen.queryByLabelText("Works at")).toBeNull();
+    type("Employee number", "ARU-1"); type("Full name", "Juma Ali"); press("Save employee");
+    await waitFor(() => expect(calls("create_employee")[0]).toMatchObject({ input: { homeBranchId: "b-2" } }));
+  });
 });
 
 describe("backup", () => {
@@ -317,7 +405,7 @@ describe("backup", () => {
     handlers.backup_status = () => ({ codeConfirmedAt: ready ? "2026-12-30T00:00:00Z" : null, settings: null, sameDrive: null, overdue: false, backups: [] });
     handlers.new_recovery_code = () => ({ id: "k-1", code: "AAAA-BBBB" });
     handlers.confirm_recovery_code = ({ code }) => { if (code !== "aaaa bbbb") throw { code: "invalid", message: "That is not the recovery code. Check each group.", field: "code" }; ready = true; return null; };
-    render(<BackupPanel notify={vi.fn()} onSignedOut={vi.fn()} />);
+    render(<BackupPanel owner notify={vi.fn()} onSignedOut={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Make my recovery code" }));
     press("Show my code");
     expect(await screen.findByText("AAAA")).toBeTruthy();
@@ -384,8 +472,6 @@ describe("supplier invoice", () => {
   });
 });
 
-const heard = new Date(Date.now() - 3 * 3_600_000).toISOString();
-const connected = { state: "synced", joined: false, serverUrl: "https://abcdefghijklmnopqrst.supabase.co/functions/v1/bm", waiting: 0, setAside: 0, conflicts: 0, lastSuccessAt: heard, lastError: null };
 const figures = { branchId: "b-1", name: "Main", isHere: true, sales: 3, sold: "9,000", returned: "1,000", net: "8,000", cash: "5,000", bank: "0", mobileMoney: "3,000", lastSaleAt: heard, lastSeenAt: heard };
 describe("several branches", () => {
   it("shows the owner every branch, and says which one was not heard from", async () => {
@@ -438,19 +524,57 @@ describe("several branches", () => {
     expect(await screen.findByText("Up to date with your other computers")).toBeTruthy();
   });
 
-  it("joins with one text, whatever stands around it", async () => {
-    handlers.join_service = () => null;
-    const ready = vi.fn();
-    render(<SetupScreen onReady={ready} />);
+  it("opens a branch with its manager, and gives the whole message to send", async () => {
+    handlers.sync_status = () => connected;
+    handlers.sign_in_place = () => ({ businessName: "Darlene", branchName: "Main", takesInvitations: true, byManager: false });
+    handlers.list_branches = () => [{ id: "b-1", code: "MAIN", name: "Main", isActive: true }];
+    handlers.list_computers = () => [{ deviceId: "d-1", branchId: "b-1", numberPrefix: "MAIN", status: "active", enrolledAt: heard, lastSeenAt: heard }];
+    handlers.list_staff_accounts = () => [];
+    handlers.open_branch = () => ({ code: newCode, branchName: "Arusha Mjini", person: "Amina Juma", login: "amina", expiresAt: "" });
+    render(<ComputersPanel access={allow(["device.view"], true).access} notify={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "＋ Add a branch" }));
+    fireEvent.change(await screen.findByLabelText("Branch name"), { target: { value: "Arusha Mjini" } });
+    type("Manager's full name", "Amina Juma");
+    press("Make invitation");
+    const text = (await screen.findByLabelText("Invitation") as HTMLTextAreaElement).value;
+    expect(calls("open_branch")).toEqual([{ input: { branchId: null, name: "Arusha Mjini", numberPrefix: "ARUSHAMJINI", manager: { employeeId: null, fullName: "Amina Juma", phone: null, login: "amina" } } }]);
+    expect(text).toContain("releases/latest");
+    // The link to download the program is not taken for the address of the service.
+    expect(readInvitation(`Habari!\n${text}\nAsante https://example.com`)).toEqual({ address: connected.serverUrl, code: newCode, newDevice: true });
+  });
+
+  it("lets someone join with the whole message, straight into their own account", async () => {
+    handlers.join_service = () => "amina";
+    handlers.login = () => ({ ...owner, displayName: "Amina", isOwner: false });
+    const entered = vi.fn();
+    render(<SetupScreen onReady={vi.fn()} onLogin={entered} />);
     press(/Join my business/);
-    const code = `BM1-${"a1".repeat(16)}-${"0f".repeat(8)}`;
-    const join = (text: string) => { type("Invitation", text); type("Owner's password on this computer", "my own long words"); type("Type it again", "my own long words"); press("Join"); };
-    join(code);
+    const join = (text: string) => { type("Invitation", text); type("Your own password", "my own long words"); type("Type it again", "my own long words"); press("Join"); };
+    join(newCode);
     expect(await screen.findByText(/not the whole invitation/)).toBeTruthy();
+    join(`Karibu\n${personCode}`);
+    expect(await screen.findByText(/that your branch already has/)).toBeTruthy();
     expect(calls("join_service")).toHaveLength(0);
-    join(`Habari! Fungua hii: https://abc.supabase.co/functions/v1/bm\n${code}\nAsante`);
-    await waitFor(() => expect(ready).toHaveBeenCalled());
-    expect(calls("join_service")[0]).toMatchObject({ serverUrl: "https://abc.supabase.co/functions/v1/bm", code });
+    join(`Habari! Fungua hii: https://abc.supabase.co/functions/v1/bm\n${newCode}\nAsante`);
+    await waitFor(() => expect(entered).toHaveBeenCalled());
+    expect(calls("join_service")[0]).toEqual({ serverUrl: "https://abc.supabase.co/functions/v1/bm", code: newCode, password: "my own long words" });
+    expect(calls("login")[0]).toMatchObject({ login: "amina", password: "my own long words" });
+  });
+
+  it("says whose sign-in page it is, and takes an invitation there", async () => {
+    handlers.sign_in_place = () => ({ businessName: "Darlene", branchName: "Arusha", takesInvitations: true, byManager: true });
+    handlers.accept_invitation = () => "juma";
+    handlers.login = () => ({ ...owner, displayName: "Juma", isOwner: false });
+    const entered = vi.fn();
+    render(<LoginScreen message={null} onLogin={entered} />);
+    expect(await screen.findByText("Sign in to Darlene · Arusha.")).toBeTruthy();
+    press("Forgot your password?");
+    expect(screen.getByText(/ask your manager for a new temporary password/)).toBeTruthy();
+    press("← Back to sign in");
+    press("I have an invitation");
+    type("Invitation", `Juma, karibu\n${personCode}`); type("Your own password", "my own long words"); type("Type it again", "my own long words"); press("Join");
+    await waitFor(() => expect(entered).toHaveBeenCalled());
+    expect(calls("accept_invitation")).toEqual([{ code: personCode, password: "my own long words" }]);
   });
 });
 

@@ -176,7 +176,7 @@ const CATEGORIES: [(&str, &[&str]); 22] = [
     ("reports", &["report."]),
     ("employees", &["employee."]),
     ("roles", &["role."]),
-    ("settings", &["business."]),
+    ("settings", &["business.", "notice."]),
     ("sync", &["sync."]),
     ("licence", &["licence."]),
     ("backup", &["backup.", "recovery."]),
@@ -278,6 +278,10 @@ const ENTITY_LABEL: &str = "
     WHEN 'user_role' THEN (SELECT u.display_name || ' · ' || r.name FROM app_user u, role r
         WHERE u.business_id=a.business_id AND r.business_id=a.business_id
           AND u.id=json_extract(a.after_json,'$.user_id') AND r.id=json_extract(a.after_json,'$.role_id'))
+    WHEN 'notice' THEN (SELECT COALESCE(e.full_name,b.name,f.name) FROM notice x JOIN business f ON f.id=x.business_id
+        LEFT JOIN employee e ON e.business_id=x.business_id AND e.id=x.employee_id
+        LEFT JOIN branch b ON b.business_id=x.business_id AND b.id=x.branch_id
+        WHERE x.business_id=a.business_id AND x.id=a.entity_id)
     WHEN 'permission' THEN (SELECT label FROM permission_catalog x WHERE x.code=a.entity_id)
   END";
 

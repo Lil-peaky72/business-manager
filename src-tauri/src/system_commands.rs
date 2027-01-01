@@ -17,11 +17,11 @@ use business_manager_recovery::{
     Planned, RecoveryError, RestoreReport,
 };
 use business_manager_sync::{
-    self as sync, AllBranches, Client, ConflictView, DeviceView, HttpTransport, Invitation,
-    JoinRequest, Outcome, RecoveryReport, StockEverywhere, SyncError, SyncStatus,
+    self as sync, AllBranches, BranchInput, Client, ConflictView, DeviceView, HttpTransport,
+    Invitation, JoinRequest, Outcome, RecoveryReport, StockEverywhere, SyncError, SyncStatus,
 };
 use ed25519_dalek::SigningKey;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 use zeroize::Zeroizing;
 
@@ -169,6 +169,40 @@ async fn run<T: Send + 'static>(
     result
 }
 
+/// Shown before anyone signs in, so it holds only the names on the door.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInPlace {
+    business_name: String,
+    /// The branch this computer belongs to, once there are several.
+    branch_name: Option<String>,
+    /// Invitations can be used here.
+    takes_invitations: bool,
+    /// A branch manager looks after this computer, and not the owner.
+    by_manager: bool,
+}
+
+impl SignInPlace {
+    fn read(connection: &rusqlite::Connection) -> rusqlite::Result<Self> {
+        connection.query_row(
+            "SELECT b.name,c.status IS 'active',
+                    (SELECT r.name FROM device d JOIN branch r ON r.business_id=d.business_id AND r.id=d.branch_id
+                     WHERE d.business_id=c.business_id AND d.id=c.device_id)
+                     AS branch
+             FROM business b LEFT JOIN sync_connection c ON c.id=1 LIMIT 1",
+            [],
+            |row| {
+                Ok(Self {
+                    business_name: row.get(0)?,
+                    takes_invitations: row.get(1)?,
+                    branch_name: row.get(2)?,
+                    by_manager: context::person_in_charge(connection)?.is_some(),
+                })
+            },
+        )
+    }
+}
+
 macro_rules! commands {
     ($($(#[$note:meta])* $name:ident($($arg:ident: $ty:ty),*) -> $out:ty => |$host:ident| $body:expr;)*) => {$(
         $(#[$note])*
@@ -194,18 +228,32 @@ commands! {
         sync::connect(&host.database, &actor, &client, &server_url, &code.0).map_err(sync_error)
     };
     /// For a computer that holds no business yet, so there is no one to sign in.
-    join_service(server_url: String, code: Hidden, owner_password: Hidden) -> () => |host| {
+    /// Returns the username to sign in with.
+    join_service(server_url: String, code: Hidden, password: Hidden) -> String => |host| {
         let client = host.client(&server_url)?;
-        let request = JoinRequest { server_url: &server_url, code: &code.0, owner_password: &owner_password.0 };
+        let request = JoinRequest { server_url: &server_url, code: &code.0, password: &password.0 };
         sync::join(&host.database, &client, &request).map_err(sync_error)
+    };
+    /// For someone with an invitation, on a computer that has already joined.
+    accept_invitation(code: Hidden, password: Hidden) -> String => |host| {
+        sync::accept(&host.database, &host.connected_client()?, &code.0, &password.0).map_err(sync_error)
+    };
+    /// What the sign-in page says about this computer.
+    sign_in_place() -> SignInPlace => |host| {
+        host.database.with_operations(|db| Ok(db.read(SignInPlace::read)?))
     };
     sync_now() -> Outcome => |host| {
         host.actor()?;
         sync::sync_once(&host.database, &host.connected_client()?).map_err(sync_error)
     };
-    invite_computer(branch_id: String, number_prefix: String) -> Invitation => |host| {
+    open_branch(input: BranchInput) -> Invitation => |host| {
         let actor = host.actor()?;
-        sync::invite(&host.database, &actor, &branch_id, &number_prefix).map_err(sync_error)
+        sync::open_branch(&host.database, &actor, &input).map_err(sync_error)
+    };
+    /// Without a person, for the owner who asks.
+    invite_person(user_id: Option<String>, branch_id: String) -> Invitation => |host| {
+        let actor = host.actor()?;
+        sync::invite_person(&host.database, &actor, user_id.as_deref(), &branch_id).map_err(sync_error)
     };
     list_computers() -> Vec<DeviceView> => |host| {
         let actor = host.actor()?;
@@ -373,18 +421,11 @@ commands! {
 impl Host {
     fn owner(&self) -> Result<(), OpsError> {
         let actor = self.actor()?;
-        self.database.with_operations(|db| {
-            context::read(db, &actor, |session| {
-                if session.is_owner {
-                    Ok(())
-                } else {
-                    Err(OpsError::denied("owner"))
-                }
-            })
-        })
+        self.database
+            .with_operations(|db| context::read(db, &actor, |session| session.require_in_charge()))
     }
 
-    /// A working business is replaced only by its signed-in owner. On a new
+    /// A working business is replaced only by whoever is in charge here. On a new
     /// computer, or when the records cannot be opened, the code is enough.
     fn may_restore(&self) -> Result<(), OpsError> {
         if self.database.is_open() && self.identity.is_registered().unwrap_or(true) {

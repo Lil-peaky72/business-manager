@@ -241,6 +241,46 @@ describe("sharing and conflicts", () => {
   });
 });
 
+describe("people", () => {
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+  it("says for whom the invitation to a new computer was made", async () => {
+    const a = await new Computer(w).enrol();
+    const [code, old, manager] = [id(), id(), id()];
+    const command = (secret: string, prefix: string) => ({ codeHash: sha256Hex(secret), deviceId: id(), branchId: id(), numberPrefix: prefix, expiresAt: tomorrow() });
+    await a.accepted([a.event("device.invited", [], { command: { ...command(code, "ONE"), userId: manager } }), a.event("device.invited", [], { command: command(old, "OLD") })]);
+    const join = async (secret: string) => { const c = new Computer(w); return (await c.call("POST", "/v1/join", { code: secret, publicKey: c.publicKey })).body.userId; };
+    assert.deepEqual([await join(code), await join(old)], [manager, null]);
+  });
+
+  it("lets a person in on the computer of their branch, and nowhere else", async () => {
+    const a = await new Computer(w).enrol(); const b = await a.second(); const stranger = await new Computer(w).enrol();
+    const [code, person] = [id(), id()];
+    const invited = (from: Computer, secret: string, userId: string, actor = from.owner) => from.event("person.invited", [], { actor, command: { codeHash: sha256Hex(secret), branchId: b.branchId, userId, expiresAt: tomorrow() } });
+    await a.accepted([a.event("employee.sign_in_added", [a.row("app_user", { id: person, login: "amina", version: 1 })]), invited(a, code, person)]);
+    const ask = async (c: Computer, secret = code) => { const { status, body } = await c.call("POST", "/v1/person", { code: secret }); return status === 200 ? body.userId : body.code; };
+    assert.deepEqual([await ask(a), await ask(stranger), await ask(b, id())], ["invalid_code", "invalid_code", "invalid_code"]);
+    // Again on the same computer, in case the first answer was lost.
+    assert.deepEqual([await ask(b), await ask(b)], [person, person]);
+    // Nor does it let a new computer in.
+    const c = new Computer(w);
+    assert.equal((await c.call("POST", "/v1/join", { code, publicKey: c.publicKey })).body.code, "invalid_code");
+  });
+
+  it("takes such invitations only from the owner, and only for someone it knows", async () => {
+    const a = await new Computer(w).enrol(); const b = await a.second();
+    const command = { codeHash: sha256Hex(id()), branchId: b.branchId, userId: id(), expiresAt: tomorrow() };
+    assert.deepEqual((await a.send([a.event("person.invited", [], { command })])).map((v) => v.reason), ["unknown_person"]);
+    assert.deepEqual((await b.send([b.event("person.invited", [], { command, actor: id() })])).map((v) => v.reason), ["not_the_owner"]);
+  });
+
+  it("passes on that a role was taken away", async () => {
+    const a = await new Computer(w).enrol(); const b = await a.second();
+    const gone = id();
+    await a.accepted([a.event("employee.sign_in_changed", [a.row("user_role_removal", { id: gone, user_id: id(), removed_at: "2027-01-01T00:00:00Z" })])]);
+    assert.ok((await b.feed()).events.some((e) => e.payload.rows.some((r: any) => r.t === "user_role_removal" && r.r.id === gone)));
+  });
+});
+
 describe("recovery", () => {
   it("gives a restored computer its own events back, a new epoch and a new prefix", async () => {
     const a = await new Computer(w).enrol();

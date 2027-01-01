@@ -18,6 +18,7 @@ pub mod insight;
 pub mod integrity;
 pub mod locations;
 pub mod money;
+pub mod notices;
 pub mod payables;
 pub mod payments;
 pub mod pricing;

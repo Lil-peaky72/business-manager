@@ -29,7 +29,7 @@ it("says phone where the texts say computer", () => {
 });
 
 it("keeps backups in the app's own folder and sends a copy out of the phone", async () => {
-  render(<BackupPanel notify={() => {}} onSignedOut={() => {}} />);
+  render(<BackupPanel owner notify={() => {}} onSignedOut={() => {}} />);
   await screen.findByText("Step 2: How often");
   expect(screen.queryByText("Backup folder")).toBeNull();
   expect(screen.queryByText(/USB/)).toBeNull();

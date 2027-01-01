@@ -73,7 +73,7 @@ pub(crate) fn require_owner(session: &Session<'_>) -> business_manager_operation
 /// code, if any, stays in use. Backups made earlier keep their earlier code.
 pub fn new_code(db: &mut Database, actor: &Actor) -> Result<NewCode> {
     context::read(db, actor, |session| {
-        require_owner(session)?;
+        session.require_in_charge()?;
         Ok(())
     })?;
     // Sealing is slow on purpose, so it happens before the transaction.
@@ -87,7 +87,7 @@ pub fn new_code(db: &mut Database, actor: &Actor) -> Result<NewCode> {
     )?;
     let sealed = serde_json::to_string(&sealed).expect("plain data serialises");
     context::write(db, actor, "Create recovery code", |session| {
-        require_owner(session)?;
+        session.require_in_charge()?;
         session.connection().execute(
             "DELETE FROM recovery_key WHERE business_id=?1 AND confirmed_at IS NULL",
             [&session.business_id],
@@ -111,7 +111,7 @@ fn wrong_code() -> OpsError {
 /// Proves that the owner has the code by typing it back.
 pub fn confirm_code(db: &mut Database, actor: &Actor, id: &str, code: &str) -> Result<()> {
     let sealed: String = context::read(db, actor, |session| {
-        require_owner(session)?;
+        session.require_in_charge()?;
         session
             .connection()
             .query_row(
@@ -127,7 +127,7 @@ pub fn confirm_code(db: &mut Database, actor: &Actor, id: &str, code: &str) -> R
     open_with_passphrase(&normalise(code), &sealed, &context_of(&actor.business_id))
         .map_err(|_| wrong_code())?;
     context::write(db, actor, "Confirm recovery code", |session| {
-        require_owner(session)?;
+        session.require_in_charge()?;
         session.connection().execute(
             "UPDATE recovery_key SET confirmed_at=?3 WHERE business_id=?1 AND id=?2",
             params![session.business_id, id, session.now],
@@ -162,7 +162,8 @@ pub(crate) fn active_key(connection: &Connection, business_id: &str) -> Result<O
     }))
 }
 
-/// Lets an owner who forgot the password back in with the recovery code. There
+/// Lets whoever is in charge of this computer back in with its recovery code after
+/// forgetting the password: the owner, or on a branch's computer its manager. There
 /// is no other way in: neither the vendor nor a support person has one.
 pub fn reset_owner_password(db: &mut Database, code: &str, new_password: &str) -> Result<()> {
     let weak = |_| {
@@ -179,6 +180,8 @@ pub fn reset_owner_password(db: &mut Database, code: &str, new_password: &str) -
         .optional()
     })?;
     let (business, owner) = owner.ok_or(OpsError::NotFound("business"))?;
+    // The code of a branch's computer never opens the owner's account.
+    let owner = db.read(context::person_in_charge)?.unwrap_or(owner);
     let key = db
         .read(|c| Ok(active_key(c, &business)))??
         .ok_or_else(|| OpsError::conflict("No recovery code was set up on this computer."))?;

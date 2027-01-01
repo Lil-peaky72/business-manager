@@ -22,7 +22,7 @@ const texts: Record<RecordType, string> = {
   drawing: t("Money the owner takes for personal use. It is not an expense."), opening: t("What an account really held when you started using this program. Recorded once for each account."),
 };
 /** Records one movement of money. */
-export function RecordForm({ type, accounts, currency, isOwner, startAccount = "", onClose, onDone }: { type: RecordType; accounts: Account[]; currency: string; isOwner: boolean; startAccount?: string; onClose: () => void; onDone: (record: MoneyRecord) => void }) {
+export function RecordForm({ type, accounts, currency, inCharge, startAccount = "", onClose, onDone }: { type: RecordType; accounts: Account[]; currency: string; inCharge: boolean; startAccount?: string; onClose: () => void; onDone: (record: MoneyRecord) => void }) {
   const [requestId] = useState(newRequestId);
   const usable = accounts.filter((row) => row.isActive && (type !== "opening" || !row.hasOpening));
   const [form, setForm] = useState({ accountId: startAccount || (usable.find((row) => row.isDefault) ?? usable[0])?.id || "", toAccountId: "", categoryId: "", amount: "", payee: "", reference: "", note: "" });
@@ -33,7 +33,7 @@ export function RecordForm({ type, accounts, currency, isOwner, startAccount = "
   const targets = accounts.filter((row) => row.isActive && row.branchId === from?.branchId && row.id !== from?.id);
   const save = () => submit(async () => onDone(await recordMoney(requestId, {
     docType: type, accountId: form.accountId, toAccountId: type === "transfer" ? form.toAccountId || null : null, categoryId: type === "expense" ? form.categoryId || null : null, amount: form.amount.trim(),
-    payee: type === "expense" ? form.payee.trim() || null : null, reference: form.reference.trim() || null, note: form.note.trim() || null, postNow: type !== "expense" || isOwner,
+    payee: type === "expense" ? form.payee.trim() || null : null, reference: form.reference.trim() || null, note: form.note.trim() || null, postNow: type !== "expense" || inCharge,
   })));
   return <FormPanel title={recordNames[type]} text={texts[type]} onClose={onClose}><Loaded from={categories}>{(kinds) => <form className="employee-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     {type === "expense" && <Field label={t("What was it for?")} error={errorFor("categoryId")} hint={kinds.length ? undefined : t("Add a kind of expense first, with the Kinds of expense button.")}><select required value={form.categoryId} onChange={(event) => set({ categoryId: event.target.value })}><option value="">{t("Choose")}</option>{kinds.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
@@ -43,14 +43,14 @@ export function RecordForm({ type, accounts, currency, isOwner, startAccount = "
     {type === "expense" && <Field label={t("Paid to (optional)")} error={errorFor("payee")}><input value={form.payee} maxLength={160} onChange={(event) => set({ payee: event.target.value })} /></Field>}
     {type !== "opening" && <Field label={t("Receipt or reference number (optional)")} error={errorFor("reference")}><input value={form.reference} maxLength={80} onChange={(event) => set({ reference: event.target.value })} /></Field>}
     <Field label={t("Note (optional)")} error={errorFor("note")}><input value={form.note} maxLength={500} onChange={(event) => set({ note: event.target.value })} /></Field>
-    {type === "expense" && !isOwner && <p className="inline-note">{t("Someone else approves this before the money leaves the account.")}</p>}
+    {type === "expense" && !inCharge && <p className="inline-note">{t("Someone else approves this before the money leaves the account.")}</p>}
     <FormError failure={failure} shown={["categoryId", "accountId", "toAccountId", "amount", "payee", "reference", "note"]} />
-    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{t("Cancel")}</button><button className="button primary" disabled={busy || !form.accountId}>{busy ? t("Recording…") : type === "expense" && !isOwner ? t("Ask for approval") : t("Record")}</button></div>
+    <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{t("Cancel")}</button><button className="button primary" disabled={busy || !form.accountId}>{busy ? t("Recording…") : type === "expense" && !inCharge ? t("Ask for approval") : t("Record")}</button></div>
   </form>}</Loaded></FormPanel>;
 }
 
 /** Counting: open a shift, close it, or compare an account with its cash or statement. */
-export function CountForm({ mode, account, currency, isOwner, onClose, onDone }: { mode: "open" | "close" | "check"; account: Account; currency: string; isOwner: boolean; onClose: () => void; onDone: (text: string) => void }) {
+export function CountForm({ mode, account, currency, inCharge, onClose, onDone }: { mode: "open" | "close" | "check"; account: Account; currency: string; inCharge: boolean; onClose: () => void; onDone: (text: string) => void }) {
   const [requestId, setRequestId] = useState(newRequestId);
   const [counted, setCounted] = useState("");
   const [reason, setReason] = useState("");
@@ -61,7 +61,7 @@ export function CountForm({ mode, account, currency, isOwner, onClose, onDone }:
     event.preventDefault();
     void submit(async () => {
       if (mode === "open") { await openShift(requestId, account.id, counted.trim()); onDone(t("Shift opened on {0}.", word(account.name))); return; }
-      const count = await submitCount(requestId, { accountId: account.id, counted: counted.trim(), reason: reason.trim() || null, closeShift: mode === "close", acceptNow: isOwner });
+      const count = await submitCount(requestId, { accountId: account.id, counted: counted.trim(), reason: reason.trim() || null, closeShift: mode === "close", acceptNow: inCharge });
       const same = count.difference === "0";
       onDone(`${mode === "close" ? t("Shift closed") : t("Account checked")}. ${same ? t("It matches the records.") : (count.status === "pending" ? t("Difference {0} {1}, waiting for a decision.", currency, count.difference) : t("Difference {0} {1}, accepted.", currency, count.difference))}`);
     });

@@ -382,17 +382,6 @@ pub fn notice_seen(db: &mut Database, actor: &Actor) -> Result<()> {
     })
 }
 
-fn owner_only(session: &Session<'_>) -> Result<()> {
-    if session.is_owner {
-        Ok(())
-    } else {
-        Err(OpsError::Denied {
-            permission: "owner".to_owned(),
-            message: "Only the owner can manage the licence.".to_owned(),
-        })
-    }
-}
-
 fn load(
     session: &Session<'_>,
     trusted: &TrustedKeys,
@@ -489,7 +478,7 @@ pub fn licence_status(
     device_key: &SigningKey,
 ) -> Result<LicenceStatus> {
     context::read(db, actor, |session| {
-        owner_only(session)?;
+        session.require_in_charge()?;
         load(session, trusted, device_key)
     })
 }
@@ -502,7 +491,7 @@ pub fn activation_request(
     app_version: &str,
 ) -> Result<String> {
     context::read(db, actor, |session| {
-        owner_only(session)?;
+        session.require_in_charge()?;
         let business_name = session.connection().query_row(
             "SELECT name FROM business WHERE id=?1",
             [&session.business_id],
@@ -590,7 +579,7 @@ pub fn import_licence(
     text: &str,
 ) -> Result<LicenceStatus> {
     context::write(db, actor, "Import licence", |session| {
-        owner_only(session)?;
+        session.require_in_charge()?;
         if trusted.is_empty() {
             return Err(OpsError::conflict(
                 "This version cannot check licences yet. Install the released version.",
