@@ -74,7 +74,7 @@ export async function open() {
   return {
     run, shows,
     sees: (text, seconds) => until(`“${text}” on the screen`, () => shows(text), seconds),
-    call: (command, args = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`),
+    call: (command, args = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).catch((error) => { throw JSON.stringify(error); })`),
     press: async (text, within = "document") => {
       await until(`the button ${text}`, () => run(`(() => { const button = [...(${within}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute("aria-label") === ${JSON.stringify(text)}) && !b.disabled); button?.click(); return !!button; })()`));
       await pause(500);
@@ -107,6 +107,8 @@ export async function signOut(page) {
 }
 /** Something to sell in the branch of this phone. These screens are tested elsewhere. */
 export async function openingStock(page, branchId, piece, quantity) {
-  const place = await page.call("create_location", { input: { branchId, kind: "shopfloor", name: "Shop", address: null, notes: null } });
+  // A branch that the owner opened has its first place already.
+  const place = (await page.call("list_locations")).find((row) => row.branchId === branchId)
+    ?? await page.call("create_location", { input: { branchId, kind: "shopfloor", name: "Shop", address: null, notes: null } });
   await page.call("create_stock_document", { requestId: "try-phone-stock-1", input: { docType: "opening", locationId: place.id, supplierName: null, reference: null, reason: null, postNow: false, countedAsOf: null, lines: [{ productUnitId: piece, quantity, unitCost: null, direction: null }] } });
 }
