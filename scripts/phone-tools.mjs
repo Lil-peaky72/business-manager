@@ -58,7 +58,12 @@ export async function open() {
   let next = 0;
   const waiting = new Map();
   socket.onmessage = ({ data }) => { const message = JSON.parse(data); waiting.get(message.id)?.(message); waiting.delete(message.id); };
+  // Otherwise a question to a page that is gone would wait for ever.
+  const gone = { error: "the page was closed" };
+  const mine = socket;
+  mine.onclose = () => { for (const done of waiting.values()) done(gone); waiting.clear(); };
   const run = async (code) => {
+    if (mine.readyState !== WebSocket.OPEN) throw new Error(gone.error);
     const { result, error } = await new Promise((done) => { const id = ++next; waiting.set(id, done); socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: code, awaitPromise: true, returnByValue: true, userGesture: true } })); });
     const thrown = result?.exceptionDetails;
     if (error || thrown) throw new Error(JSON.stringify(error ?? thrown.exception?.value ?? thrown.exception?.description ?? thrown));
@@ -69,12 +74,14 @@ export async function open() {
   return {
     run, shows,
     sees: (text, seconds) => until(`“${text}” on the screen`, () => shows(text), seconds),
-    call: (command, args = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`),
+    call: (command, args = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).catch((error) => { throw JSON.stringify(error); })`),
     press: async (text, within = "document") => {
       await until(`the button ${text}`, () => run(`(() => { const button = [...(${within}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent.trim() === ${JSON.stringify(text)} || b.getAttribute("aria-label") === ${JSON.stringify(text)}) && !b.disabled); button?.click(); return !!button; })()`));
       await pause(500);
     },
     type: (label, value) => until(`the field ${label}`, () => run(`(() => { const label = [...document.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith(${JSON.stringify(label)})); const field = document.querySelector(${JSON.stringify(`[aria-label=${JSON.stringify(label)}]`)}) ?? label?.querySelector("input,select,textarea"); if (!field) return false; field.focus(); const kind = field instanceof HTMLSelectElement ? HTMLSelectElement : field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(kind.prototype, "value").set.call(field, ${JSON.stringify(value)}); field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); return true; })()`)),
+    /** Waits until the page has drawn what it shows, and says how long that took. */
+    drawn: async (what) => say(`drew ${what} in ${await run("new Promise((done) => { const began = performance.now(); requestAnimationFrame(() => requestAnimationFrame(() => done(Math.round(performance.now() - began)))); })")} ms`),
     fits: () => run("document.documentElement.scrollWidth <= window.innerWidth"),
     reload: async () => { await run("location.reload()"); await pause(2000); },
   };
@@ -85,17 +92,25 @@ export async function explain(error, page) {
   console.error(error.message);
   console.error("in front:", inFront());
   if (page) console.error(await Promise.race([page.run("document.body.innerText"), pause(5000)]).catch(() => "the page did not answer"));
+  console.error(adb("logcat", "-b", "crash", "-d").split("\n").slice(-60).join("\n"));
   console.error(adb("logcat", "-d", "-t", "400").split("\n").filter((line) => /RustStdout|AndroidRuntime|Tauri|chromium|DEBUG|businessmanager/i.test(line)).slice(-80).join("\n"));
 }
 /** Signs in, and waits for the pages behind it. */
-export async function signIn(page) {
-  await page.type("Username", owner.login);
-  await page.type("Password", owner.password);
+export async function signIn(page, who = owner) {
+  await page.type("Username", who.login);
+  await page.type("Password", who.password);
   await page.press("Sign in");
   await until("the workspace", () => page.run("!!document.querySelector('.app-shell')"), 90);
 }
+export async function signOut(page) {
+  await page.press("Your account");
+  await page.press("Sign out", "document.querySelector('.popover-panel')");
+  await page.sees("Welcome back");
+}
 /** Something to sell in the branch of this phone. These screens are tested elsewhere. */
 export async function openingStock(page, branchId, piece, quantity) {
-  const place = await page.call("create_location", { input: { branchId, kind: "shopfloor", name: "Shop", address: null, notes: null } });
+  // A branch that the owner opened has its first place already.
+  const place = (await page.call("list_locations")).find((row) => row.branchId === branchId)
+    ?? await page.call("create_location", { input: { branchId, kind: "shopfloor", name: "Shop", address: null, notes: null } });
   await page.call("create_stock_document", { requestId: "try-phone-stock-1", input: { docType: "opening", locationId: place.id, supplierName: null, reference: null, reason: null, postNow: false, countedAsOf: null, lines: [{ productUnitId: piece, quantity, unitCost: null, direction: null }] } });
 }

@@ -275,6 +275,7 @@ fn ensure_actor(
 fn ensure_target_branch(
     tx: &Transaction<'_>,
     actor: &AccessActor,
+    permission: &str,
     branch_id: Option<&str>,
     is_owner: bool,
 ) -> Result<(), AccessError> {
@@ -288,10 +289,32 @@ fn ensure_target_branch(
             return Err(AccessError::NotFound);
         }
     }
-    if !is_owner && actor.branch_id.as_deref() != branch_id {
+    if !is_owner && !acts_for(tx, actor, permission, branch_id)? {
         return Err(AccessError::Unauthorized);
     }
     Ok(())
+}
+
+/// Whether someone who is not the owner looks after this branch's people.
+/// Without a branch, an employee belongs to the main shop.
+fn acts_for(
+    connection: &rusqlite::Connection,
+    actor: &AccessActor,
+    permission: &str,
+    branch_id: Option<&str>,
+) -> Result<bool, AccessError> {
+    if actor.branch_id.as_deref() == branch_id {
+        return Ok(true);
+    }
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_role ur JOIN role_permission rp
+                  ON rp.business_id=ur.business_id AND rp.role_id=ur.role_id
+                WHERE ur.business_id=?1 AND ur.user_id=?2 AND ur.scope_branch_id IS NULL
+                  AND rp.permission_code=?5)
+             OR (?3 IS NULL AND EXISTS(SELECT 1 FROM branch WHERE business_id=?1 AND id=?4 AND code='MAIN'))",
+        params![actor.business_id, actor.user_id, branch_id, actor.branch_id, permission],
+        |row| row.get(0),
+    )?)
 }
 
 fn employee_by_id(
@@ -323,11 +346,24 @@ fn employee_by_id(
 }
 
 fn ensure_employee_scope(
+    tx: &Transaction<'_>,
     actor: &AccessActor,
+    permission: &str,
     employee: &Employee,
     is_owner: bool,
 ) -> Result<(), AccessError> {
-    if is_owner || actor.branch_id.as_deref() == employee.home_branch_id.as_deref() {
+    if is_owner {
+        return Ok(());
+    }
+    // A branch manager answers to the owner, not to another manager.
+    let manages: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_role ur JOIN role_permission rp
+           ON rp.business_id=ur.business_id AND rp.role_id=ur.role_id
+         WHERE ur.business_id=?1 AND ur.user_id=?2 AND rp.permission_code='role.assign')",
+        params![actor.business_id, employee.linked_user_id],
+        |row| row.get(0),
+    )?;
+    if !manages && acts_for(tx, actor, permission, employee.home_branch_id.as_deref())? {
         return Ok(());
     }
     Err(AccessError::Unauthorized)
@@ -394,7 +430,7 @@ impl AccessControl {
         }
         db.transaction(|tx| {
             let owner = ensure_actor(tx, actor, "employee.create")?;
-            ensure_target_branch(tx, actor, input.home_branch_id.as_deref(), owner)?;
+            ensure_target_branch(tx, actor, "employee.create", input.home_branch_id.as_deref(), owner)?;
             if let Some(user_id) = input.linked_user_id.as_deref() {
                 let active: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND id=?2 AND status='active')",
@@ -435,8 +471,14 @@ impl AccessControl {
         db.transaction(|tx| {
             let owner = ensure_actor(tx, actor, "employee.update")?;
             let before = employee_by_id(tx, &actor.business_id, employee_id)?;
-            ensure_employee_scope(actor, &before, owner)?;
-            ensure_target_branch(tx, actor, input.home_branch_id.as_deref(), owner)?;
+            ensure_employee_scope(tx, actor, "employee.update", &before, owner)?;
+            ensure_target_branch(
+                tx,
+                actor,
+                "employee.update",
+                input.home_branch_id.as_deref(),
+                owner,
+            )?;
             if let Some(user_id) = input.linked_user_id.as_deref() {
                 let valid: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND id=?2)",
@@ -516,7 +558,7 @@ impl AccessControl {
             };
             let owner = ensure_actor(tx, actor, permission)?;
             let before = employee_by_id(tx, &actor.business_id, employee_id)?;
-            ensure_employee_scope(actor, &before, owner)?;
+            ensure_employee_scope(tx, actor, permission, &before, owner)?;
             let next = if active { "active" } else { "inactive" };
             if before.status == next {
                 return Ok(before);
@@ -588,11 +630,17 @@ impl AccessControl {
             let mut statement = connection.prepare(
                 "SELECT id,employee_number,full_name,phone,email,job_title,home_branch_id,linked_user_id,status
                  FROM employee WHERE business_id=?1 AND (?2=1 OR status='active')
-                 AND (?3 IS NULL OR home_branch_id IS NULL OR home_branch_id=?3)
+                 AND (EXISTS(SELECT 1 FROM business WHERE id=?1 AND owner_user_id=?4)
+                      OR EXISTS(SELECT 1 FROM user_role ur JOIN role_permission rp
+                           ON rp.business_id=ur.business_id AND rp.role_id=ur.role_id
+                         WHERE ur.business_id=?1 AND ur.user_id=?4 AND ur.scope_branch_id IS NULL
+                           AND rp.permission_code='employee.view')
+                      OR home_branch_id=?3
+                      OR (home_branch_id IS NULL AND EXISTS(SELECT 1 FROM branch WHERE business_id=?1 AND id=?3 AND code='MAIN')))
                  ORDER BY full_name,id",
             )?;
             let rows = statement.query_map(
-                params![actor.business_id, include_inactive, actor.branch_id],
+                params![actor.business_id, include_inactive, actor.branch_id, actor.user_id],
                 |row| Ok(Employee {
                     id: row.get(0)?, employee_number: row.get(1)?, full_name: row.get(2)?,
                     phone: row.get(3)?, email: row.get(4)?, job_title: row.get(5)?,
@@ -704,7 +752,7 @@ impl AccessControl {
     ) -> Result<(), AccessError> {
         db.transaction(|tx| {
             let owner = ensure_actor(tx, actor, "role.assign")?;
-            ensure_target_branch(tx, actor, scope_branch_id, owner)?;
+            ensure_target_branch(tx, actor, "role.assign", scope_branch_id, owner)?;
             let target_active: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM app_user WHERE business_id=?1 AND id=?2 AND status='active')",
                 params![actor.business_id, target_user_id],
@@ -748,7 +796,7 @@ impl AccessControl {
     ) -> Result<(), AccessError> {
         db.transaction(|tx| {
             let owner = ensure_actor(tx, actor, "role.assign")?;
-            ensure_target_branch(tx, actor, scope_branch_id, owner)?;
+            ensure_target_branch(tx, actor, "role.assign", scope_branch_id, owner)?;
             let assignment_id: Option<String> = tx.query_row(
                 "SELECT id FROM user_role WHERE business_id=?1 AND user_id=?2 AND role_id=?3
                  AND scope_branch_id IS ?4",
@@ -756,8 +804,9 @@ impl AccessControl {
                 |row| row.get(0),
             ).optional()?;
             let Some(assignment_id) = assignment_id else { return Err(AccessError::NotFound); };
-            tx.execute("DELETE FROM user_role WHERE business_id=?1 AND id=?2",
-                params![actor.business_id, assignment_id])?;
+            // Recorded, so that every branch takes it away.
+            tx.execute("INSERT INTO user_role_removal(id,business_id,user_id,removed_at) VALUES (?1,?2,?3,?4)",
+                params![assignment_id, actor.business_id, target_user_id, now])?;
             append_audit(tx, actor, audit_id, "role.revoked", "user_role",
                 Some(&assignment_id), now, reason, None,
                 Some(serde_json::json!({"user_id": target_user_id, "role_id": role_id, "branch_id": scope_branch_id})))?;
@@ -845,7 +894,10 @@ impl AccessControl {
     }
 
     pub fn list_roles(db: &Database, actor: &AccessActor) -> Result<Vec<Role>, AccessError> {
-        if !Self::has_permission(db, actor, "role.view")? {
+        // Whoever gives employees their roles must see which there are.
+        if !Self::has_permission(db, actor, "role.view")?
+            && !Self::has_permission(db, actor, "role.assign")?
+        {
             return Err(AccessError::Unauthorized);
         }
         db.read(|connection| {
@@ -909,9 +961,8 @@ impl AccessControl {
                     SELECT 1 FROM device d JOIN branch b
                       ON b.business_id=d.business_id AND b.id=d.branch_id
                     WHERE d.business_id=?1 AND d.id=?2 AND d.status='active' AND b.is_active=1
-                      AND (?3 IS NULL OR d.branch_id=?3)
                 )",
-                params![actor.business_id, actor.device_id, actor.branch_id],
+                params![actor.business_id, actor.device_id],
                 |row| row.get(0),
             )?;
             if !device_active { return Ok(false); }
@@ -1199,6 +1250,66 @@ mod tests {
             .unwrap_err(),
             AccessError::Unauthorized
         );
+    }
+
+    #[test]
+    fn a_branch_manager_keeps_only_the_people_of_that_branch() {
+        let (mut db, owner) = setup();
+        let now = "2027-01-01T08:00:00Z";
+        db.transaction(|tx| -> Result<(), AccessError> {
+            tx.execute_batch(
+                "INSERT INTO branch(id,business_id,code,name,created_at,updated_at) VALUES ('branch-2','biz','ARU','Arusha','2027','2027');
+                 INSERT INTO app_user(id,business_id,login,display_name,password_hash,status,created_at,updated_at)
+                   VALUES ('second','biz','second','Second manager','x','active','2027','2027');
+                 INSERT INTO role(id,business_id,name,is_system,created_at) VALUES ('mgr','biz','Branch Manager',0,'2027');
+                 INSERT INTO role_permission(business_id,role_id,permission_code)
+                   SELECT 'biz','mgr',code FROM permission_catalog WHERE code LIKE 'employee.%' OR code='role.assign';
+                 INSERT INTO user_role(id,business_id,user_id,role_id,scope_branch_id,created_at)
+                   VALUES ('a1','biz','staff','mgr','branch-2','2027'),('a2','biz','second','mgr','branch-2','2027');",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let of = |number: &str, branch: Option<&str>, user: Option<&str>| EmployeeInput {
+            employee_number: number.into(),
+            home_branch_id: branch.map(Into::into),
+            ..employee_input(user)
+        };
+        let mut hire = |actor: &AccessActor, id: &str, input: &EmployeeInput| {
+            AccessControl::create_employee(&mut db, actor, id, &format!("audit-{id}"), input, now)
+        };
+        let manager = AccessActor {
+            user_id: "staff".into(),
+            branch_id: Some("branch-2".into()),
+            ..owner.clone()
+        };
+        hire(&owner, "shop", &of("1", None, None)).unwrap();
+        hire(&owner, "main", &of("2", Some("branch-1"), None)).unwrap();
+        hire(&owner, "other", &of("3", Some("branch-2"), Some("second"))).unwrap();
+        hire(&manager, "mine", &of("4", Some("branch-2"), None)).unwrap();
+        for elsewhere in [None, Some("branch-1")] {
+            assert_eq!(
+                hire(&manager, "no", &of("5", elsewhere, None)).unwrap_err(),
+                AccessError::Unauthorized
+            );
+        }
+        let seen = |actor: &AccessActor| -> Vec<String> {
+            let all = AccessControl::list_employees(&db, actor, true).unwrap();
+            let mut ids: Vec<String> = all.into_iter().map(|e| e.id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(seen(&manager), ["mine", "other"]);
+        assert_eq!(seen(&owner), ["main", "mine", "other", "shop"]);
+        let mut stop = |id: &str| {
+            let audit = format!("stop-{id}");
+            AccessControl::set_employee_active(&mut db, &manager, id, &audit, false, now, None)
+        };
+        assert!(stop("mine").is_ok());
+        // Not someone of the main shop, and not the other manager of her own branch.
+        for other in ["shop", "main", "other"] {
+            assert_eq!(stop(other).unwrap_err(), AccessError::Unauthorized);
+        }
     }
 
     #[test]

@@ -660,6 +660,8 @@ pub struct SyncStatus {
     pub state: &'static str,
     /// This computer joined a business that another one had connected.
     pub joined: bool,
+    /// The branch this computer records for, once it is connected.
+    pub branch_id: Option<String>,
     pub server_url: Option<String>,
     pub waiting: i64,
     pub set_aside: i64,
@@ -690,6 +692,7 @@ pub fn status(db: &Database, actor: &Actor) -> Result<SyncStatus> {
             return Ok(SyncStatus {
                 state: "local_only",
                 joined: false,
+                branch_id: None,
                 server_url: None,
                 waiting: 0,
                 set_aside: 0,
@@ -701,6 +704,7 @@ pub fn status(db: &Database, actor: &Actor) -> Result<SyncStatus> {
         let joined = count("SELECT count(*) FROM audit_log WHERE action='sync.joined'")? > 0;
         Ok(SyncStatus {
             joined,
+            branch_id: Some(session.device_branch_id.clone()),
             state: match status.as_str() {
                 "recovering" => "recovering",
                 "revoked" => "revoked",
@@ -710,7 +714,7 @@ pub fn status(db: &Database, actor: &Actor) -> Result<SyncStatus> {
                 _ if waiting > 0 => "pending",
                 _ => "synced",
             },
-            server_url: session.is_owner.then_some(server_url),
+            server_url: session.in_charge.then_some(server_url),
             waiting,
             set_aside,
             conflicts,
@@ -733,9 +737,18 @@ pub struct ConflictView {
     pub needs_choice: bool,
 }
 
+/// A clash waits on the computer that sent the second version, so whoever is in
+/// charge of it must be able to settle it.
+fn may_decide(session: &context::Session<'_>) -> business_manager_operations::Result<()> {
+    if session.in_charge {
+        return Ok(());
+    }
+    session.require("sync.resolve", Scope::Business)
+}
+
 pub fn conflicts(db: &Database, actor: &Actor) -> Result<Vec<ConflictView>> {
     Ok(context::read(db, actor, |session| {
-        session.require("sync.resolve", Scope::Business)?;
+        may_decide(session)?;
         let mut statement = session.connection().prepare(
             "SELECT event_id,kind,created_at,detail FROM sync_exception WHERE business_id=?1 AND state<>'resolved' AND kind<>'waiting_for_record' ORDER BY rowid",
         )?;
@@ -762,7 +775,7 @@ pub fn resolve(db: &mut Database, actor: &Actor, id: &str, keep: &str, note: &st
         actor,
         "Resolve sync conflict",
         |session| {
-            session.require("sync.resolve", Scope::Business)?;
+            may_decide(session)?;
             let found: Option<(String, String)> = session
             .connection()
             .query_row(

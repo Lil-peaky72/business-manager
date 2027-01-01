@@ -14,22 +14,22 @@ const intros: Record<string, [string, string]> = {
   profile: [t("Business profile"), t("The details shown on your dashboard and on printed pages.")],
   cost: [t("Stock cost"), t("How the cost of goods sold and the value of stock are worked out.")],
   backup: [t("Backup & recovery"), t("So that a lost or broken computer does not mean lost records.")],
-  computers: [t("Computers"), t("This computer, and the ones at your other branches.")],
+  computers: [t("Computers"), t("How this computer exchanges records with the other branches.")],
   licence: [t("Licence"), t("What this copy of the program is licensed for.")],
   health: [t("System health"), t("Whether your records agree with each other.")],
 };
 
 export function SettingsScreen({ tab, onSignedOut, ...props }: Props & { tab?: string | undefined; onSignedOut: (text: string) => void }) {
-  const owner = props.access.me.isOwner;
-  const tabs = [{ id: "profile", label: t("Business profile") }, ...(owner ? [{ id: "cost", label: t("Stock cost") }, { id: "backup", label: t("Backup & recovery") }] : []), { id: "computers", label: t("Computers") }, ...(owner ? [{ id: "licence", label: t("Licence") }] : []), { id: "health", label: t("System health") }];
+  const { isOwner: owner, inCharge } = props.access.me;
+  const tabs = [{ id: "profile", label: t("Business profile") }, ...(owner ? [{ id: "cost", label: t("Stock cost") }] : []), ...(inCharge ? [{ id: "backup", label: t("Backup & recovery") }] : []), { id: "computers", label: owner ? t("Branches") : t("Computers") }, ...(inCharge ? [{ id: "licence", label: t("Licence") }] : []), { id: "health", label: t("System health") }];
   const [chosen, setChosen] = useState(tab ?? "profile");
   const current = tabs.some((item) => item.id === chosen) ? chosen : "profile";
-  const [title, text] = intros[current]!;
+  const [title, text] = current === "computers" && owner ? [t("Branches"), t("This computer, and the ones at your other branches.")] : intros[current]!;
   return <div className="module"><ModuleTabs label={t("Business settings")} tabs={tabs} current={current} onSelect={setChosen} />
     <section className="page-stack"><PageIntro title={title} subtitle={text} />
       {current === "profile" && <Profile {...props} />}
       {current === "cost" && <StockCost {...props} />}
-      {current === "backup" && <BackupPanel notify={props.notify} onSignedOut={onSignedOut} />}
+      {current === "backup" && <BackupPanel owner={owner} notify={props.notify} onSignedOut={onSignedOut} />}
       {current === "computers" && <ComputersPanel access={props.access} notify={props.notify} />}
       {current === "licence" && <LicencePanel notify={props.notify} />}
       {current === "health" && <SystemHealth />}

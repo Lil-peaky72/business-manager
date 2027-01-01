@@ -16,7 +16,7 @@ try {
   await picture("first-screen");
 
   // A new business, by the form.
-  await page.run("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Set up a new business')).click()");
+  await page.run("[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Start a new business')).click()");
   await page.type("Business name", "Duka la Asha");
   await page.type("Owner full name", "Asha Ali");
   await page.type("Owner username", owner.login);
@@ -42,6 +42,15 @@ try {
   await page.sees("Welcome back, Asha");
   await picture("dashboard");
   need(await page.fits(), "the dashboard fits the width of the phone");
+  await page.drawn("the dashboard");
+  await page.press("＋ Write a notice");
+  await page.drawn("the form for a notice");
+  await page.type("Notice", "Karibu! Tunafungua saa 2.");
+  await page.drawn("what was typed");
+  await picture("write-a-notice");
+  await page.press("Post notice");
+  await page.sees("For the whole business");
+  need(await page.fits(), "the notice board fits the width of the phone");
 
   // A sale, by the buttons, without internet. Losing the SIM card's signal must not close the page.
   await page.run("window.stillHere = true");

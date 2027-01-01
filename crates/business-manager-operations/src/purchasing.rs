@@ -174,7 +174,7 @@ fn order_row(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<OrderRow>
             end_reason: row.get(18)?,
             lines: Vec::new(),
             can_edit: draft && allows("purchase.create"),
-            can_approve: draft && approver && (session.is_owner || !own),
+            can_approve: draft && approver && (session.in_charge || !own),
             can_receive: approved && allows("goods_receipt.post"),
             can_close: approved && received_state != "none" && approver,
             can_cancel: (draft && (approver || own))
@@ -417,7 +417,7 @@ pub fn approve_order(db: &mut Database, actor: &Actor, order: &RecordRef) -> Res
             return Err(OpsError::conflict("This order is no longer a draft."));
         }
         check_version(order.version, before.version)?;
-        if found.created_by == session.user_id && !session.is_owner {
+        if found.created_by == session.user_id && !session.in_charge {
             return Err(OpsError::Denied {
                 permission: "purchase.approve".to_owned(),
                 message: "You cannot approve your own purchase order.".to_owned(),

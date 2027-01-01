@@ -137,6 +137,11 @@ main.notice { flex: 1; overflow: auto; max-width: 620px; margin: 0 auto; padding
 .quick-grid .green { border-color: #d6eedd; background: #edf8f0; }.quick-grid .green svg { color: #0a8f3b; }.quick-grid .blue { border-color: #d3e4f8; background: #ebf4fe; }.quick-grid .blue svg { color: #0c7ff2; }
 .quick-grid .violet { border-color: #dfdcf8; background: #f0effd; }.quick-grid .violet svg { color: #5b50d6; }.quick-grid .gold { border-color: #f5e4c6; background: #fef6e8; }.quick-grid .gold svg { color: #f09a05; }
 .quick-grid button:hover { filter: brightness(.97); box-shadow: 0 3px 10px #1c2c4a1c; }
+.board ul { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.board li { display: flex; align-items: flex-start; gap: 14px; padding: 10px 13px; border-left: 4px solid #9dc9ad; border-radius: 7px; background: #f6faf7; }.board li.personal { border-left-color: #e3b53c; background: #fffaeb; }
+.board li div { flex: 1; min-width: 0; }.board li p { margin: 0 0 4px; font-size: 15px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }.board li small { color: #56616f; font-size: 13px; }.board li b { color: #24513a; }
+.board-empty { margin: 0; padding: 3px 0 2px; color: var(--muted); font-size: 14.5px; }.board>.text-button { margin-top: 8px; }
+.board-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; margin-bottom: 15px; padding-bottom: 15px; border-bottom: 1px solid #e6eaf2; }.board-form>:first-child,.board-form>.form-actions,.board-form>.form-error { grid-column: 1 / -1; }
 .activity-list { display: grid; grid-template-columns: minmax(0,1fr); margin: -9px 0 0; padding: 0; list-style: none; }
 .activity-list li { display: flex; align-items: center; gap: 21px; min-height: 53px; padding: 5px 2px; border-bottom: 1px solid #e9edf4; }
 .activity-list li:last-child { border-bottom: 0; }
@@ -308,7 +313,7 @@ td small { margin-top: 4px; color: #66746c; font-size: 12.5px; }
 .change-out strong { color: #9b5a3e; }
 .waiting-status { color: #80600f; background: #fbf4df; }
 .plain-status { color: #5d6b63; background: #eff2f0; }
-.field textarea { width: 100%; border: 1px solid #dce5df; border-radius: 7px; padding: 8px 10px; outline: 0; color: #263c30; background: white; font: inherit; font-size: 14px; resize: vertical; }
+.field textarea { width: 100%; border: 1px solid #dce5df; border-radius: 7px; padding: 8px 10px; outline: 0; color: #263c30; background: white; font: inherit; font-size: 14px; font-weight: 400; resize: vertical; }
 .field textarea:focus { border-color: #6c9a7c; box-shadow: 0 0 0 3px #286c4615; }
 .field { align-content: start; }
 .field>label { display: grid; gap: 6px; }
@@ -379,6 +384,7 @@ td small { margin-top: 4px; color: #66746c; font-size: 12.5px; }
 .confirm-dialog p.recovery-code { margin: 0; color: var(--ink); font-size: 19px; }
 .confirm-dialog.wide { width: min(94vw,610px); }.form-actions { flex-wrap: wrap; }
 .long-text,.field .long-text { width: 100%; font-weight: 400; border: 1px solid #dce5df; border-radius: 7px; padding: 9px 11px; color: #263c30; background: #fff; font: 400 13px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; resize: vertical; }
+.message-text { field-sizing: content; }.form-panel { scroll-margin-top: 84px; }.workspace { overflow-anchor: none; }
 .method-choice { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }.method-choice button { display: grid; align-content: start; gap: 8px; padding: 17px; border: 1.5px solid var(--line); border-radius: 11px; color: var(--ink); background: #fff; text-align: left; line-height: 1.5; }.method-choice button:hover { border-color: #a9cdb6; }.method-choice .selected { border-color: var(--green); background: #f0faf3; }.method-choice strong { font-size: 16px; }.method-choice em { margin-left: 9px; padding: 2px 9px; border-radius: 99px; color: #fff; background: var(--green); font-size: 12px; font-style: normal; }.method-choice span { font-size: 14.5px; }.method-choice small { color: var(--muted); font-size: 13.5px; }
 .role-picks { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 0; padding: 12px 14px 14px; border: 1px solid #e6ece7; border-radius: 9px; }.role-picks legend { padding: 0 5px; color: #506258; font-size: 13.5px; font-weight: 700; }.role-picks>div { display: flex; align-items: center; gap: 9px; }
 .report-notes { display: grid; gap: 5px; margin: 20px 0 0; padding: 11px 13px 11px 30px; border: 1px solid #e6ece7; border-radius: 8px; color: #56645c; background: #f8faf8; font-size: 13px; }.unknown { color: #7d8a82; font-style: italic; }

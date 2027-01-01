@@ -23,7 +23,10 @@ use business_manager_db::Database;
 use business_manager_operations::OpsError;
 
 pub use client::{Client, HttpTransport, Reply, Request, Transport};
-pub use connect::{Invitation, JoinRequest, connect, device_key_id, invite, join, revoke_device};
+pub use connect::{
+    BranchInput, Invitation, JoinRequest, accept, connect, device_key_id, invite_person, join,
+    open_branch, revoke_device,
+};
 pub use engine::{
     ConflictView, DeviceView, Outcome, SyncStatus, conflicts, devices, is_due, resolve,
     service_address, status, sync_once,

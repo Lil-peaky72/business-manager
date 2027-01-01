@@ -21,15 +21,15 @@ let answers: Record<string, unknown>;
 beforeEach(() => {
   answers = {
     business_registered: true, logout: null,
-    current_session: { userId: "owner-1", displayName: "Derick Mwesiga", isOwner: true, mustChangePassword: false },
+    current_session: { userId: "owner-1", displayName: "Derick Mwesiga", isOwner: true, inCharge: true, mustChangePassword: false },
     update_state: { current: "0.3.0", found: null, stage: "idle", percent: null },
     support_contact: { email: null, phone: null, vendorIsTold: false },
     licence_notice: { closed: false, closesOn: null, daysLeft: null, show: false, trial: false, message: null, contact: null, needsInternet: false, connectBy: null, connectDaysLeft: null },
-    my_permissions: { isOwner: true, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-07", roles: ["Owner"] },
+    my_permissions: { isOwner: true, inCharge: true, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-07", roles: ["Owner"] },
     business_details: { name: "Test Wholesale", currency: "TZS", timeZone: "Africa/Dar_es_Salaam", locale: "en-TZ", taxNumber: "", address: "Arusha", phone: "", email: "", isActive: true, costingMethod: "moving_average" },
     dashboard: { today: "2026-12-07", currency: "TZS", salesThisMonth: figure("8,450,000", "12.5"), productsInStock: figure("2,340", "-3.2"), team: figure("3", null), roles: [{ role: "Owner", count: 1 }, { role: "Driver", count: 1 }, { role: "Seller", count: 1 }], staffRoles: 4, staffRolesWithPermissions: 4 },
     system_health: { percent: "100", checkedAt: "2026-12-07T08:00:00Z", checks: ["database_file", "linked_records", "stock_ledger", "customer_balances", "audit_history"].map((code) => ({ code, ok: true })) },
-    list_alerts: [{ kind: "transfers_in_transit", count: 2 }], search_everything: [],
+    list_notices: [], list_alerts: [{ kind: "transfers_in_transit", count: 2 }], search_everything: [],
     search_audit: { events: [{ id: "e1", occurredAt: "2026-12-07T06:00:00Z", localTime: "2026-12-07 09:00", action: "employee.created", category: "employees", actorUserId: "owner-1", actorName: "Derick Mwesiga", entityType: "employee", entityId: "x", entityLabel: "Amina Juma", branchName: "Main", reason: null, before: null, after: { job_title: "Seller" }, hashHex: "00" }], hasMore: false },
     audit_actors: [], list_employees: [], list_permissions: [], role_permissions: [], list_locations: [], product_options: [], list_categories: [], list_units: [], list_branches: [], list_transfers: [], list_money_accounts: [], list_expense_categories: [], available_reports: [],
     list_purchase_orders: { items: [], hasMore: false }, cash_position: { dateFrom: "2026-12-07", dateTo: "2026-12-07", currency: "TZS", generatedAt: "", opening: "0", closing: "0", pendingExpenses: "0", accounts: [] },

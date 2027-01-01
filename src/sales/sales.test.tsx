@@ -25,7 +25,7 @@ let handlers: Record<string, (args: any) => unknown>;
 const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name === command).map(([, args]) => args as Record<string, any>);
 const notify = vi.fn();
 const go = vi.fn<(route: Route) => void>();
-const props = (codes = ALL) => ({ access: accessOf({ isOwner: codes === ALL, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-29", roles: [] }), notify, go });
+const props = (codes = ALL) => ({ access: accessOf({ isOwner: codes === ALL, inCharge: codes === ALL, any: codes, businessWide: codes, currency: "TZS", today: "2026-12-29", roles: [] }), notify, go });
 
 beforeEach(() => {
   handlers = {

@@ -23,6 +23,7 @@ use business_manager_operations::money::{
     self, Account, AccountInput, CashEntry, CashPosition, Count, CountInput, ExpenseCategory,
     MoneyFilter, MoneyRecord, RecordInput, Shift,
 };
+use business_manager_operations::notices::{self, Audiences, Notice, NoticeInput};
 use business_manager_operations::payables::{
     self, CreditInput, Invoice, InvoiceInput, InvoiceShare, SupplierCredit, SupplierOpeningInput,
     SupplierPayment, SupplierPaymentInput, SupplierRefundInput, SupplierReturn,
@@ -102,6 +103,14 @@ commands! {
         settings::set_costing_method(db, actor, method);
     dashboard() -> Dashboard => |db, actor|
         insight::dashboard(db, actor);
+    list_notices() -> Vec<Notice> => |db, actor|
+        notices::list(db, actor);
+    notice_audiences() -> Audiences => |db, actor|
+        notices::audiences(db, actor);
+    post_notice(request_id: String, input: NoticeInput) -> Vec<Notice> => |db, actor|
+        notices::post(db, actor, &request_id, &input);
+    remove_notice(id: String) -> Vec<Notice> => |db, actor|
+        notices::remove(db, actor, &id);
     list_alerts() -> Vec<Alert> => |db, actor|
         insight::alerts(db, actor);
     search_everything(query: String) -> Vec<Hit> => |db, actor|

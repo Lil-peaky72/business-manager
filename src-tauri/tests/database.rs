@@ -41,11 +41,11 @@ fn open(context: &DatabaseContext) -> Result<DatabaseInfo, DatabaseError> {
 #[test]
 fn creates_an_encrypted_database_and_reopens_it_with_the_same_key() {
     let (dir, context) = context();
-    assert_eq!(open(&context).unwrap().schema_version, 13);
+    assert_eq!(open(&context).unwrap().schema_version, 15);
     let key = fs::read(dir.path().join(KEY_FILE)).unwrap();
     let header = fs::read(dir.path().join(DATABASE_FILE)).unwrap();
     assert!(!header.starts_with(b"SQLite format 3"));
-    assert_eq!(open(&context).unwrap().schema_version, 13);
+    assert_eq!(open(&context).unwrap().schema_version, 15);
     assert_eq!(fs::read(dir.path().join(KEY_FILE)).unwrap(), key);
 }
 
@@ -151,5 +151,5 @@ fn a_copy_before_an_update_opens_and_only_the_last_two_stay() {
     fs::copy(&left[1], dir.path().join(DATABASE_FILE)).unwrap();
     database.reopen().unwrap();
     assert!(database.is_open());
-    assert_eq!(database.verify().unwrap().schema_version, 13);
+    assert_eq!(database.verify().unwrap().schema_version, 15);
 }

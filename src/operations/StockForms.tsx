@@ -38,8 +38,8 @@ function LocationSelect({ name, locations, defaultValue }: { name: string; locat
   return <select name={name} required defaultValue={defaultValue ?? locations[0]?.id}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.branchName}</option>)}</select>;
 }
 /** The owner may approve their own request; everyone else needs a second person. */
-function PostNow({ isOwner }: { isOwner: boolean }) {
-  return isOwner ? <label className="check-row"><input type="checkbox" name="postNow" />{" "}{t("Approve and post now, as the owner")}</label> : <p className="inline-note">{t("Someone else with approval permission must approve this before stock changes.")}</p>;
+function PostNow({ inCharge }: { inCharge: boolean }) {
+  return inCharge ? <label className="check-row"><input type="checkbox" name="postNow" />{" "}{t("Approve and post now")}</label> : <p className="inline-note">{t("Someone else with approval permission must approve this before stock changes.")}</p>;
 }
 
 const forms = {
@@ -48,7 +48,7 @@ const forms = {
   adjustment: { title: t("Adjust stock"), text: t("Damage, loss, expiry or found stock."), button: t("Submit adjustment"), units: (product: ProductOption) => product.units },
 } as const;
 
-export function DocumentForm({ docType, locations, products, isOwner, currency, onClose, onSaved }: { docType: Exclude<DocumentType, "count">; locations: Location[]; products: ProductOption[]; isOwner: boolean; currency: string; onClose: () => void; onSaved: (text: string) => void }) {
+export function DocumentForm({ docType, locations, products, inCharge, currency, onClose, onSaved }: { docType: Exclude<DocumentType, "count">; locations: Location[]; products: ProductOption[]; inCharge: boolean; currency: string; onClose: () => void; onSaved: (text: string) => void }) {
   const { busy, failure, submit, errorFor } = useSubmit();
   const [requestId] = useState(newRequestId);
   const editor = useLines();
@@ -75,21 +75,21 @@ export function DocumentForm({ docType, locations, products, isOwner, currency, 
     {adjustment && <Field label={t("Reason")} error={errorFor("reason")}><input name="reason" required maxLength={240} /></Field>}
     <LineEditor editor={editor} products={adjustment ? products : products.filter((product) => product.isActive)} unitsOf={form.units} cost={adjustment ? undefined : currency} direction={adjustment} />
     {!adjustment && <p className="inline-note">{t("Unit cost is kept for later costing. No valuation or margin is calculated from it yet.")}</p>}
-    {adjustment && <PostNow isOwner={isOwner} />}
+    {adjustment && <PostNow inCharge={inCharge} />}
     <FormError failure={failure} shown={["supplierName", "reference", "reason"]} />
     <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{t("Cancel")}</button><button className="button primary" disabled={busy}>{busy ? t("Posting…") : form.button}</button></div>
   </form></FormPanel>;
 }
 
-export function CountForm({ locations, products, isOwner, onClose, onSaved }: { locations: Location[]; products: ProductOption[]; isOwner: boolean; onClose: () => void; onSaved: (text: string) => void }) {
+export function CountForm({ locations, products, inCharge, onClose, onSaved }: { locations: Location[]; products: ProductOption[]; inCharge: boolean; onClose: () => void; onSaved: (text: string) => void }) {
   const [locationId, setLocationId] = useState(locations[0]?.id ?? "");
   return <FormPanel title={t("Count stock")} text={t("Fill in only what you counted. Differences are worked out from the moment this sheet was opened.")} onClose={onClose}>
     <div className="picker-row"><Field label={t("Location")}><select value={locationId} onChange={(event) => setLocationId(event.target.value)}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.branchName}</option>)}</select></Field></div>
-    <CountSheet key={locationId} locationId={locationId} products={products} isOwner={isOwner} onClose={onClose} onSaved={onSaved} />
+    <CountSheet key={locationId} locationId={locationId} products={products} inCharge={inCharge} onClose={onClose} onSaved={onSaved} />
   </FormPanel>;
 }
 
-function CountSheet({ locationId, products, isOwner, onClose, onSaved }: { locationId: string; products: ProductOption[]; isOwner: boolean; onClose: () => void; onSaved: (text: string) => void }) {
+function CountSheet({ locationId, products, inCharge, onClose, onSaved }: { locationId: string; products: ProductOption[]; inCharge: boolean; onClose: () => void; onSaved: (text: string) => void }) {
   const position = useLoad(() => stockPosition(locationId), [locationId]);
   const { busy, failure, submit, errorFor } = useSubmit();
   const [requestId] = useState(newRequestId);
@@ -120,7 +120,7 @@ function CountSheet({ locationId, products, isOwner, onClose, onSaved }: { locat
         <td><strong>{product.name}</strong><small>{product.sku}</small></td><td className="number">{expected.get(product.id) ?? "0"} {product.baseUnitSymbol}</td><td><span className="with-unit"><input aria-label={t("Counted {0}", product.name)} inputMode="decimal" value={counted[product.id] ?? ""} onChange={(event) => setCounted({ ...counted, [product.id]: event.target.value })} /> {product.baseUnitSymbol}</span></td>
       </tr>)}</tbody></table></div> : <Empty title={t("No matching products")} text={t("Try another search.")} />}
       <Field label={t("Note (optional)")} error={errorFor("reason")}><input name="reason" maxLength={240} /></Field>
-      <PostNow isOwner={isOwner} />
+      <PostNow inCharge={inCharge} />
       <FormError failure={failure} shown={["reason"]} />
       <div className="form-actions"><span className="empty-inline">{t("{0} counted", filled.length)}</span><button type="button" className="button secondary" onClick={onClose}>{t("Cancel")}</button><button className="button primary" disabled={busy}>{busy ? t("Submitting…") : t("Submit count")}</button></div>
     </form>;

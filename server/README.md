@@ -24,6 +24,16 @@ Supabase pauses a free project that nobody used for a week, and keeps no backups
 
 Both files are made from the source by `npm run supabase`. Never edit them.
 
+### Updating it
+
+Version 0.5.0 of the app needs version 0.5.0 of both files. Do this before the computers get the new version: the new service understands the old app, but the old service sets aside what it does not know, such as a notice.
+
+1. **SQL Editor:** paste [`schema/002_people.sql`](schema/002_people.sql) and press **Run**. The records stay. `1-database.sql` is only for an empty project.
+2. **Edge Functions, `bm`, Code:** replace everything with the new [`supabase/2-function.ts`](supabase/2-function.ts), and deploy.
+3. Check that **Verify JWT with legacy secret** is still off.
+
+On your own server: stop the service, replace its files, run `schema/002_people.sql` with the owner role, and start it again.
+
 ## On your own server
 
 Needs Node 22.18 or newer and PostgreSQL 16. The only dependency at run time is `pg`.

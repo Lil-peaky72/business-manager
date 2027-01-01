@@ -3,8 +3,9 @@
 use bm_core::actor::Actor;
 use business_manager_db::{Database, outbox};
 use business_manager_identity::password;
+use business_manager_identity::staff::{self, ManagerInput};
 use business_manager_operations::context::{self, Session};
-use business_manager_operations::{OpsError, audit};
+use business_manager_operations::{OpsError, audit, locations};
 use ed25519_dalek::VerifyingKey;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -21,18 +22,39 @@ pub fn device_key_id(public_key: &[u8]) -> String {
 }
 
 /// `BM1-{secret}-{service key id}`: a one-time secret and which service to trust.
+/// `BM2-…` is for a person, on a computer that has already joined.
 pub(crate) struct Code {
     pub secret: String,
     pub key_id: String,
 }
+const COMPUTER: &str = "BM1";
+const PERSON: &str = "BM2";
+
+fn wrong_place(message: &str) -> SyncError {
+    SyncError::Refused {
+        code: "wrong_place".into(),
+        message: message.into(),
+    }
+}
 
 pub(crate) fn parse_code(code: &str) -> Result<Code> {
+    parse(code, COMPUTER)
+}
+
+fn parse(code: &str, wanted: &str) -> Result<Code> {
     let cleaned: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let mut parts = cleaned.split('-');
     match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("BM1"), Some(secret), Some(key_id), None)
+        (Some(kind @ (COMPUTER | PERSON)), Some(secret), Some(key_id), None)
             if secret.len() == 32 && key_id.len() == 16 =>
         {
+            if kind != wanted {
+                return Err(wrong_place(if kind == PERSON {
+                    "This invitation is for the phone or computer that your branch already has. Use it there, on the sign-in page."
+                } else {
+                    "This invitation is for a new phone or computer, which has no business on it yet."
+                }));
+            }
             Ok(Code {
                 secret: secret.to_lowercase(),
                 key_id: key_id.to_lowercase(),
@@ -73,6 +95,9 @@ pub(crate) struct Enrolled {
     pub branch_id: String,
     pub number_prefix: String,
     pub epoch: i64,
+    /// For whom a new computer was invited.
+    #[serde(default)]
+    pub user_id: Option<String>,
 }
 
 pub(crate) fn require_owner(session: &Session<'_>) -> business_manager_operations::Result<()> {
@@ -175,73 +200,176 @@ pub struct Invitation {
     /// Shown once. It works once, until it expires.
     pub code: String,
     pub branch_name: String,
+    /// For whom it is, and the username they will sign in with.
+    pub person: String,
+    pub login: String,
     pub expires_at: String,
 }
 
-/// Lets one new computer join for a branch. Works once the service has received it.
-pub fn invite(
-    store: &impl Store,
-    actor: &Actor,
-    branch_id: &str,
-    number_prefix: &str,
-) -> Result<Invitation> {
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchInput {
+    /// A branch that has no computer and no records yet; otherwise a new one.
+    pub branch_id: Option<String>,
+    pub name: String,
+    /// Starts the branch's document numbers.
+    pub number_prefix: String,
+    pub manager: ManagerInput,
+}
+
+/// Opens a branch: the branch itself, its manager, and the invitation with which
+/// the manager sets up the branch's own phone or computer. All of it or nothing.
+pub fn open_branch(store: &impl Store, actor: &Actor, input: &BranchInput) -> Result<Invitation> {
     let secret = random_hex(16)?;
     let new_device = random_hex(16)?;
     store.with(|db| {
-        Ok(context::write(db, actor, "Invite a computer", |session| {
+        Ok(context::write(db, actor, "Open a branch", |session| {
             require_owner(session)?;
-            let prefix = number_prefix.trim().to_uppercase();
+            let prefix = input.number_prefix.trim().to_uppercase();
             if !(2..=12).contains(&prefix.len()) || !prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
                 return Err(OpsError::invalid(
                     "numberPrefix",
-                    "Use 2 to 12 letters and digits to start this computer's document numbers.",
+                    "Use 2 to 12 letters and digits to start this branch's document numbers.",
                 ));
             }
-            let connection = session.connection();
-            let service_key: Vec<u8> = connection
-                .query_row("SELECT server_key FROM sync_connection WHERE id=1", [], |row| row.get(0))
-                .optional()?
-                .ok_or_else(|| OpsError::conflict("Connect this computer to the service first."))?;
-            let branch_name: String = connection
-                .query_row(
-                    "SELECT name FROM branch WHERE business_id=?1 AND id=?2 AND is_active=1",
-                    params![session.business_id, branch_id],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or(OpsError::NotFound("branch"))?;
-            if branch_id == session.device_branch_id {
+            let (trusted, expires_at) = invitation_basis(session)?;
+            let branch = match &input.branch_id {
+                Some(id) => active_branch(session, id)?,
+                None => {
+                    let made = locations::add_branch(session, &prefix, &input.name)?;
+                    (made.id, made.name)
+                }
+            };
+            if branch.0 == session.device_branch_id {
                 return Err(OpsError::conflict(
                     "This branch already has a computer. A branch's stock and cash are kept by one computer.",
                 ));
             }
-            let expires_at: String = connection.query_row(
-                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 day')",
-                [],
-                |row| row.get(0),
-            )?;
+            locations::add_first_location(session, &branch.0, "Shop")?;
+            let manager = staff::appoint_manager(session, &branch.0, &input.manager)?;
             outbox::command(
-                connection,
+                session.connection(),
                 "device.invited",
                 &session.user_id,
                 &json!({
-                    "codeHash": sha256_hex(secret.as_bytes()), "deviceId": new_device, "branchId": branch_id,
-                    "numberPrefix": prefix, "expiresAt": expires_at,
+                    "codeHash": sha256_hex(secret.as_bytes()), "deviceId": new_device, "branchId": branch.0,
+                    "numberPrefix": prefix, "expiresAt": expires_at, "userId": manager.user_id,
                 }),
             )?;
             session.audit_event(
                 "sync.computer_invited",
                 "branch",
-                Some(branch_id),
-                Some(json!({"prefix": prefix, "expires": expires_at})),
+                Some(&branch.0),
+                Some(json!({"prefix": prefix, "expires": expires_at, "username": manager.login})),
             )?;
             Ok(Invitation {
-                code: format!("BM1-{secret}-{}", device_key_id(&service_key)),
-                branch_name,
+                code: format!("{COMPUTER}-{secret}-{trusted}"),
+                branch_name: branch.1,
+                person: name_of(session, &manager.user_id)?,
+                login: manager.login,
                 expires_at,
             })
         })?)
     })
+}
+
+/// Lets one person choose a password on the computer that a branch already has:
+/// a new employee, someone who forgot theirs, or the owner.
+pub fn invite_person(
+    store: &impl Store,
+    actor: &Actor,
+    user_id: Option<&str>,
+    branch_id: &str,
+) -> Result<Invitation> {
+    let secret = random_hex(16)?;
+    store.with(|db| {
+        Ok(context::write(db, actor, "Invite a person", |session| {
+            require_owner(session)?;
+            let user_id = user_id.unwrap_or(&session.user_id);
+            let (trusted, expires_at) = invitation_basis(session)?;
+            let (branch_id, branch_name) = active_branch(session, branch_id)?;
+            if branch_id == session.device_branch_id {
+                return Err(OpsError::conflict(
+                    "Someone who signs in on this computer gets a temporary password here instead.",
+                ));
+            }
+            let login: String = session
+                .connection()
+                .query_row(
+                    "SELECT login FROM app_user WHERE business_id=?1 AND id=?2 AND status='active'",
+                    params![session.business_id, user_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(OpsError::NotFound("account"))?;
+            outbox::command(
+                session.connection(),
+                "person.invited",
+                &session.user_id,
+                &json!({
+                    "codeHash": sha256_hex(secret.as_bytes()), "branchId": branch_id,
+                    "userId": user_id, "expiresAt": expires_at,
+                }),
+            )?;
+            session.audit_event(
+                "sync.person_invited",
+                "branch",
+                Some(&branch_id),
+                Some(json!({"username": login, "expires": expires_at})),
+            )?;
+            Ok(Invitation {
+                code: format!("{PERSON}-{secret}-{trusted}"),
+                branch_name,
+                person: name_of(session, user_id)?,
+                login,
+                expires_at,
+            })
+        })?)
+    })
+}
+
+/// Which service to trust, and until when an invitation made now works.
+fn invitation_basis(
+    session: &Session<'_>,
+) -> business_manager_operations::Result<(String, String)> {
+    let service_key: Vec<u8> = session
+        .connection()
+        .query_row(
+            "SELECT server_key FROM sync_connection WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| OpsError::conflict("Connect this computer to the service first."))?;
+    let expires_at = session.connection().query_row(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 day')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok((device_key_id(&service_key), expires_at))
+}
+
+fn active_branch(
+    session: &Session<'_>,
+    branch_id: &str,
+) -> business_manager_operations::Result<(String, String)> {
+    session
+        .connection()
+        .query_row(
+            "SELECT id,name FROM branch WHERE business_id=?1 AND id=?2 AND is_active=1",
+            params![session.business_id, branch_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(OpsError::NotFound("branch"))
+}
+
+fn name_of(session: &Session<'_>, user_id: &str) -> business_manager_operations::Result<String> {
+    Ok(session.connection().query_row(
+        "SELECT display_name FROM app_user WHERE business_id=?1 AND id=?2",
+        params![session.business_id, user_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Cuts a computer off. It takes effect when the service receives this.
@@ -287,13 +415,19 @@ pub fn revoke_device(
 pub struct JoinRequest<'a> {
     pub server_url: &'a str,
     pub code: &'a str,
-    /// The owner's password on this computer. Passwords never travel, so it is
-    /// chosen here by whoever holds the one-time code.
-    pub owner_password: &'a str,
+    /// Passwords never travel, so whoever was invited chooses one here.
+    pub password: &'a str,
 }
 
-/// Sets up a computer that holds no business yet, for the branch it was invited to.
-pub fn join(store: &impl Store, client: &Client, request: &JoinRequest<'_>) -> Result<()> {
+fn checked_hash(chosen: &str) -> Result<String> {
+    let weak = |_| OpsError::invalid("password", "Choose a password of at least 12 characters.");
+    password::check_policy(chosen).map_err(weak)?;
+    Ok(password::hash(chosen).map_err(weak)?)
+}
+
+/// Sets up a computer that holds no business yet, for the branch and the person
+/// it was invited for. Returns the username to sign in with.
+pub fn join(store: &impl Store, client: &Client, request: &JoinRequest<'_>) -> Result<String> {
     let code = parse_code(request.code)?;
     let empty: bool = store.with(|db| {
         Ok(db.read(|c| {
@@ -305,14 +439,7 @@ pub fn join(store: &impl Store, client: &Client, request: &JoinRequest<'_>) -> R
     if !empty {
         return Err(OpsError::conflict("This computer already holds a business.").into());
     }
-    let weak = |_| {
-        OpsError::invalid(
-            "ownerPassword",
-            "Choose a password of at least 12 characters.",
-        )
-    };
-    password::check_policy(request.owner_password).map_err(weak)?;
-    let hash = password::hash(request.owner_password).map_err(weak)?;
+    let hash = checked_hash(request.password)?;
     let trusted = trusted_key(client, &code)?;
     let enrolled: Enrolled = client.call(
         "POST",
@@ -321,20 +448,37 @@ pub fn join(store: &impl Store, client: &Client, request: &JoinRequest<'_>) -> R
         &json!({"code": code.secret, "publicKey": client.public_key()}),
         &trusted,
     )?;
+    let Some(person) = enrolled.user_id.clone() else {
+        return Err(SyncError::Refused {
+            code: "old_invitation".into(),
+            message: "This invitation was made by an older version. Update the main computer and its central service, then make a new one.".into(),
+        });
+    };
     let shared = engine::fetch_shared(client, &enrolled.device_id, &trusted)?;
-    store.with(|db| set_up(db, &enrolled, &trusted, request.server_url, &hash, &shared))
+    store.with(|db| {
+        set_up(
+            db,
+            &enrolled,
+            &person,
+            &trusted,
+            request.server_url,
+            &hash,
+            &shared,
+        )
+    })
 }
 
 fn set_up(
     db: &mut Database,
     enrolled: &Enrolled,
+    person: &str,
     trusted: &VerifyingKey,
     server_url: &str,
     password_hash: &str,
     shared: &engine::Shared,
-) -> Result<()> {
+) -> Result<String> {
     let business = &enrolled.business_id;
-    db.replicate(|tx| -> Result<()> {
+    let login = db.replicate(|tx| -> Result<String> {
         for event in &shared.events {
             engine::apply_shared(tx, business, event)?;
         }
@@ -352,14 +496,11 @@ fn set_up(
             "INSERT INTO owner_bootstrap(id,business_id,user_id) SELECT 1,id,owner_user_id FROM business WHERE id=?1",
             [business],
         )?;
-        tx.execute(
-            "UPDATE app_user SET password_hash=?2 WHERE business_id=?1
-               AND id=(SELECT owner_user_id FROM business WHERE id=?1)",
-            params![business, password_hash],
-        )?;
+        // The owner gets no password here, and can come with an invitation too.
+        let login = staff::accept_invitation(tx, business, &enrolled.branch_id, person, password_hash)?;
         engine::save_cursor(tx, business, shared.position)?;
         insert_connection(tx, enrolled, server_url, trusted)?;
-        Ok(())
+        Ok(login)
     })?;
     // From here changes are queued like any other, starting with this branch's accounts.
     db.transaction(|tx| -> Result<()> {
@@ -369,11 +510,6 @@ fn set_up(
              FROM (VALUES ('Cash','cash'),('Bank','bank'),('Mobile money','mobile_money')) k",
             params![business, enrolled.branch_id],
         )?;
-        let owner: String = tx.query_row(
-            "SELECT owner_user_id FROM business WHERE id=?1",
-            [business],
-            |row| row.get(0),
-        )?;
         let now: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| row.get(0))?;
         audit::append(
             tx,
@@ -382,7 +518,7 @@ fn set_up(
                 business_id: business,
                 branch_id: Some(&enrolled.branch_id),
                 device_id: &enrolled.device_id,
-                actor_user_id: &owner,
+                actor_user_id: person,
                 action: "sync.joined",
                 entity_type: "device",
                 entity_id: Some(&enrolled.device_id),
@@ -393,5 +529,59 @@ fn set_up(
             },
         )?;
         Ok(())
+    })?;
+    Ok(login)
+}
+
+/// Someone with an invitation chooses a password on this computer, which has
+/// already joined. Returns the username to sign in with.
+pub fn accept(store: &impl Store, client: &Client, code: &str, chosen: &str) -> Result<String> {
+    let code = parse(code, PERSON)?;
+    let hash = checked_hash(chosen)?;
+    let link = store.with(|db| engine::link(db))?;
+    if device_key_id(link.trusted.as_bytes()) != code.key_id {
+        return Err(wrong_place("This invitation is for another business."));
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Accepted {
+        user_id: String,
+    }
+    let accepted: Accepted = client.call(
+        "POST",
+        "/v1/person",
+        &link.device_id,
+        &json!({"code": code.secret}),
+        &link.trusted,
+    )?;
+    // A new employee, or a new role, may not have arrived here yet.
+    crate::sync_once(store, client)?;
+    store.with(|db| {
+        db.transaction(|tx| -> Result<String> {
+            let (branch, now): (String, String) = tx.query_row(
+                "SELECT branch_id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM device WHERE business_id=?1 AND id=?2",
+                params![link.business_id, link.device_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let login = staff::accept_invitation(tx, &link.business_id, &branch, &accepted.user_id, &hash)?;
+            audit::append(
+                tx,
+                &audit::Entry {
+                    id: &random_hex(16)?,
+                    business_id: &link.business_id,
+                    branch_id: Some(&branch),
+                    device_id: &link.device_id,
+                    actor_user_id: &accepted.user_id,
+                    action: "employee.invitation_used",
+                    entity_type: "user",
+                    entity_id: Some(&accepted.user_id),
+                    occurred_at: &now,
+                    reason: None,
+                    before_json: None,
+                    after_json: Some(json!({"username": login}).to_string()),
+                },
+            )?;
+            Ok(login)
+        })
     })
 }

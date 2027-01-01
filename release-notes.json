@@ -1,13 +1,15 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "en": [
-    "Join your business from another branch with one text, sent by WhatsApp.",
-    "The owner sees the sales, money and stock of all branches, in Reports.",
-    "Business Settings, Computers shows how to connect your branches for free."
+    "Each branch can have its own manager, who adds the employees of that branch and sees only that branch.",
+    "Employees and branches join with one message and choose their own password.",
+    "A notice board on the dashboard: for the whole business, a branch or one employee.",
+    "If you connected your branches before: update your central service first. Help and support can show you how."
   ],
   "sw": [
-    "Jiunge na biashara yako kutoka tawi lingine kwa ujumbe mmoja, unaotumwa kwa WhatsApp.",
-    "Mwenye biashara anaona mauzo, fedha na stoki ya matawi yote, kwenye Ripoti.",
-    "Mipangilio, Kompyuta inaonyesha jinsi ya kuunganisha matawi yako bila malipo."
+    "Kila tawi linaweza kuwa na meneja wake, anayeongeza wafanyakazi wa tawi hilo na kuona tawi hilo tu.",
+    "Wafanyakazi na matawi wanajiunga kwa ujumbe mmoja na kuchagua nenosiri lao wenyewe.",
+    "Ubao wa matangazo kwenye dashibodi: kwa biashara yote, tawi au mfanyakazi mmoja.",
+    "Kama uliunganisha matawi yako awali: sasisha kwanza huduma yako kuu. Msaada unaweza kukuonyesha jinsi."
   ]
 }

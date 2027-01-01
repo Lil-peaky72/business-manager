@@ -122,6 +122,7 @@ const SHARED = /* @__PURE__ */ new Set([
 	"role",
 	"employee",
 	"user_role",
+	"user_role_removal",
 	"unit",
 	"category",
 	"product",
@@ -131,7 +132,8 @@ const SHARED = /* @__PURE__ */ new Set([
 	"customer",
 	"supplier",
 	"supplier_contact",
-	"expense_category"
+	"expense_category",
+	"notice"
 ]);
 const BRANCH = /* @__PURE__ */ new Set([
 	"stock_document",
@@ -507,7 +509,7 @@ async function runCommand(x, command, actor) {
 		if (typeof value !== "string" || !value) throw new Untrusted("unreadable");
 		return value;
 	};
-	if (event.type === "device.invited" || event.type === "device.revoked") {
+	if (event.type === "device.invited" || event.type === "device.revoked" || event.type === "person.invited") {
 		if (!owner || actor !== owner) throw new Untrusted("not_the_owner");
 	}
 	if (event.type === "device.invited") {
@@ -523,13 +525,24 @@ async function runCommand(x, command, actor) {
 			branchId: branch,
 			why: taken.rowCount ? "branch_or_prefix_in_use" : "branch_has_records"
 		});
-		await c.query(`INSERT INTO enrolment_code(code_hash,kind,business_id,device_id,branch_id,number_prefix,expires_at) VALUES ($1,'join',$2,$3,$4,$5,LEAST($6::timestamptz, now()+interval '2 days'))`, [
+		await c.query(`INSERT INTO enrolment_code(code_hash,kind,business_id,device_id,branch_id,number_prefix,expires_at,user_id) VALUES ($1,'join',$2,$3,$4,$5,LEAST($6::timestamptz, now()+interval '2 days'),$7)`, [
 			text("codeHash"),
 			businessId,
 			text("deviceId"),
 			branch,
 			text("numberPrefix"),
-			text("expiresAt")
+			text("expiresAt"),
+			typeof command["userId"] === "string" ? command["userId"] : null
+		]);
+	} else if (event.type === "person.invited") {
+		const [branch, person] = [text("branchId"), text("userId")];
+		if (!await stored(c, businessId, "app_user", person)) throw new Untrusted("unknown_person");
+		await c.query(`INSERT INTO enrolment_code(code_hash,kind,business_id,branch_id,expires_at,user_id) VALUES ($1,'person',$2,$3,LEAST($4::timestamptz, now()+interval '2 days'),$5)`, [
+			text("codeHash"),
+			businessId,
+			branch,
+			text("expiresAt"),
+			person
 		]);
 	} else if (event.type === "device.revoked") {
 		if (text("deviceId") === deviceId) throw new Untrusted("unreadable");
@@ -923,13 +936,16 @@ async function join(pool, body) {
 			Buffer.from(field(body, "publicKey", KEY), "hex"),
 			code.number_prefix
 		]);
-		return enrolled({
-			businessId: code.business_id,
-			deviceId: code.device_id,
-			branchId: code.branch_id,
-			numberPrefix: code.number_prefix,
-			epoch: 1
-		});
+		return {
+			...enrolled({
+				businessId: code.business_id,
+				deviceId: code.device_id,
+				branchId: code.branch_id,
+				numberPrefix: code.number_prefix,
+				epoch: 1
+			}),
+			userId: code.user_id
+		};
 	});
 }
 async function replace(pool, body) {
@@ -993,6 +1009,15 @@ async function route(pool, key, request, budget) {
 			case "GET /v1/recovery":
 				if (device.status !== "recovering") refuse(409, "not_recovering", "This computer is not being restored.");
 				return readOwn(c, device, number(url.searchParams.get("epoch")), number(url.searchParams.get("after")));
+			case "POST /v1/person": {
+				const { rows } = await c.query("SELECT accept_person($1,$2,$3,$4) AS user_id", [
+					sha256Hex(field(parse(request.body), "code", HEX32)),
+					device.businessId,
+					device.branchId,
+					device.deviceId
+				]);
+				return { userId: rows[0]?.user_id ?? badCode() };
+			}
 			case "POST /v1/recovered":
 				if (parse(request.body)["epoch"] !== device.epoch) refuse(409, "wrong_epoch", "Start the recovery again.");
 				await c.query("UPDATE device SET status='active' WHERE device_id=$1 AND status='recovering'", [device.deviceId]);

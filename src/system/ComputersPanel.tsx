@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { CircleAlert, CircleCheck, CloudOff } from "lucide-react";
 import type { Access } from "../access";
-import { listBranches, type Branch } from "../operations/api";
+import { listBranches } from "../operations/api";
 import { ConfirmDialog, Facts, Field, FormError, FormPanel, Loaded, Pill, textOf, timeAgo, useLoad, useSubmit, type Ask } from "../ui";
-import { catchUpAfterRestore, disconnectComputer, finishRestore, inviteComputer, listComputers, listSyncConflicts, resolveSyncConflict, syncNow, syncStatus, type Computer, type Conflict, type Invitation, type SyncStatus } from "./api";
+import { catchUpAfterRestore, disconnectComputer, finishRestore, invitePerson, listComputers, listSyncConflicts, resolveSyncConflict, syncNow, syncStatus, type Computer, type Conflict, type Invitation, type SyncStatus } from "./api";
 import { CenterSetup } from "./CenterSetup";
+import { AddBranch, InvitationMessage } from "./Invite";
 import { say, t } from "../i18n";
 
 const words: Record<SyncStatus["state"], [string, string]> = {
@@ -26,10 +27,10 @@ export function ComputersPanel({ access, notify }: { access: Access; notify: (te
       <div className={`panel state-panel ${data.state === "local_only" ? "" : good ? "good" : "warn"}`}><Icon size={38} aria-hidden="true" /><div><h3>{words[data.state][0]}</h3><p>{words[data.state][1] || (data.lastSuccessAt ? t("Last exchange {0}", timeAgo(data.lastSuccessAt).toLowerCase()) : t("Not exchanged yet"))}</p></div>{connected && data.state !== "recovering" && <button className="button primary" disabled={busy} onClick={() => void now()}>{busy ? t("Exchanging…") : t("Exchange now")}</button>}</div>
       <FormError failure={failure} />
       {connected && <div className="panel"><Facts items={[[t("Central service"), data.serverUrl], [t("Waiting to be sent"), String(data.waiting)], [t("Refused by the service"), data.setAside ? String(data.setAside) : null], [t("Last exchange"), data.lastSuccessAt ? timeAgo(data.lastSuccessAt) : t("Not yet")], [t("Last problem"), data.lastError && say(data.lastError)]]} /></div>}
-      {data.state === "recovering" && owner && <FinishRestore onDone={async (text) => { await status.reload(); notify(text); }} />}
+      {data.state === "recovering" && access.me.inCharge && <FinishRestore onDone={async (text) => { await status.reload(); notify(text); }} />}
       {data.state === "local_only" && owner && <CenterSetup notify={notify} onDone={async () => { await status.reload(); notify(t("Connected. Your records are now being sent to your own central service.")); }} />}
-      {data.conflicts > 0 && access.canEverywhere("sync.resolve") && <Conflicts onDone={async () => { await status.reload(); notify(t("Decision recorded.")); }} />}
-      {connected && data.state !== "recovering" && access.can("device.view") && <Computers owner={owner} address={data.serverUrl ?? ""} notify={notify} />}
+      {data.conflicts > 0 && (access.me.inCharge || access.canEverywhere("sync.resolve")) && <Conflicts onDone={async () => { await status.reload(); notify(t("Decision recorded.")); }} />}
+      {connected && data.state !== "recovering" && access.canEverywhere("device.view") && <Computers owner={owner && !data.joined} here={data.branchId} address={data.serverUrl ?? ""} notify={notify} />}
     </>;
   }}</Loaded>;
 }
@@ -43,27 +44,21 @@ function FinishRestore({ onDone }: { onDone: (text: string) => Promise<void> }) 
     <div className="panel"><div className="panel-heading"><div><h3>{t("2. Compare, then finish")}</h3><p>{t("Count the cash and a few products. Record what you found, then start working.")}</p></div></div><form className="inline-create" onSubmit={finish}><Field label={t("What did you check?")} error={errorFor("note")}><input name="note" required maxLength={240} /></Field><button className={caughtUp ? "button primary" : "button secondary"} disabled={busy}>{t("Finish")}</button></form><FormError failure={failure} shown={["code", "note"]} /></div></>;
 }
 
-function Computers({ owner, address, notify }: { owner: boolean; address: string; notify: (text: string) => void }) {
+function Computers({ owner, here, address, notify }: { owner: boolean; here: string | null; address: string; notify: (text: string) => void }) {
   const loaded = useLoad(async () => { const [computers, branches] = await Promise.all([listComputers(), listBranches()]); return { computers, branches }; }, []);
-  const [inviting, setInviting] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [mine, setMine] = useState<Invitation | null>(null);
+  const { busy, failure, submit } = useSubmit();
   const [ask, setAsk] = useState<Ask | null>(null);
   const cut = (row: Computer, branch: string) => setAsk({ title: t("Disconnect the computer at {0}?", branch), text: t("Use this for a computer that was lost, stolen or replaced. It can no longer send or receive anything."), confirm: t("Disconnect"), reason: "required", run: async (reason) => { await disconnectComputer(row.deviceId, reason); await loaded.reload(); notify(t("Computer disconnected.")); } });
-  return <div className="panel"><div className="panel-heading"><div><h3>{t("Your computers")}</h3><p>{t("One for each branch. Each keeps its own branch's stock and cash.")}</p></div>{owner && <button className="button secondary" onClick={() => setInviting(true)}>{t("＋ Add a computer")}</button>}</div>
+  return <div className="panel"><div className="panel-heading"><div><h3>{t("Your branches")}</h3><p>{t("Each has one phone or computer, which keeps that branch's stock and cash. Its employees share it.")}</p></div>{owner && <button className="button primary" onClick={() => { setMine(null); setAdding(true); }}>{t("＋ Add a branch")}</button>}</div>
     <Loaded from={loaded}>{({ computers, branches }) => { const nameOf = (id: string) => branches.find((row) => row.id === id)?.name ?? t("Unknown branch"); return <>
-      {inviting && <Invite branches={branches.filter((row) => row.isActive)} address={address} notify={notify} onClose={() => setInviting(false)} />}
-      <div className="table-wrap"><table><thead><tr><th>{t("Branch")}</th><th>{t("Document numbers start with")}</th><th>{t("Last seen")}</th><th>{t("State")}</th><th /></tr></thead><tbody>{computers.map((row) => <tr key={row.deviceId}><td><strong>{nameOf(row.branchId)}</strong><small>{t("Since {0}", timeAgo(row.enrolledAt).toLowerCase())}</small></td><td>{row.numberPrefix}</td><td>{row.lastSeenAt ? timeAgo(row.lastSeenAt) : t("Never")}</td><td><Pill tone={row.status === "active" ? "good" : row.status === "recovering" ? "wait" : "bad"}>{row.status === "active" ? t("Connected") : row.status === "recovering" ? t("Restoring") : t("Disconnected")}</Pill></td><td className="row-actions">{owner && row.status !== "revoked" && <button className="table-action" onClick={() => cut(row, nameOf(row.branchId))}>{t("Disconnect")}</button>}</td></tr>)}</tbody></table></div></>; }}</Loaded>
+      {adding && <AddBranch computers={computers} address={address} notify={notify} onClose={() => { setAdding(false); void loaded.reload(); }} />}
+      {mine && <FormPanel title={t("Sign in at {0}", mine.branchName)} text={t("With this you choose a password for yourself there. You then see everything on that phone or computer.")} onClose={() => setMine(null)}><InvitationMessage made={mine} address={address} newDevice={false} notify={notify} /></FormPanel>}
+      <FormError failure={failure} />
+      <div className="table-wrap"><table><thead><tr><th>{t("Branch")}</th><th>{t("Document numbers start with")}</th><th>{t("Last seen")}</th><th>{t("State")}</th><th /></tr></thead><tbody>{computers.map((row) => <tr key={row.deviceId}><td><strong>{nameOf(row.branchId)}</strong><small>{t("Since {0}", timeAgo(row.enrolledAt).toLowerCase())}</small></td><td>{row.numberPrefix}</td><td>{row.lastSeenAt ? timeAgo(row.lastSeenAt) : t("Never")}</td><td><Pill tone={row.status === "active" ? "good" : row.status === "recovering" ? "wait" : "bad"}>{row.status === "active" ? t("Connected") : row.status === "recovering" ? t("Restoring") : t("Disconnected")}</Pill></td><td className="row-actions">{owner && row.status !== "revoked" && row.branchId !== here && <><button className="table-action" disabled={busy} onClick={() => void submit(async () => { setAdding(false); setMine(await invitePerson(null, row.branchId)); })}>{t("Sign in there")}</button><button className="table-action" onClick={() => cut(row, nameOf(row.branchId))}>{t("Disconnect")}</button></>}</td></tr>)}</tbody></table></div></>; }}</Loaded>
     {ask && <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />}</div>;
 }
-function Invite({ branches, address, notify, onClose }: { branches: Branch[]; address: string; notify: (text: string) => void; onClose: () => void }) {
-  const send = (text: string) => void navigator.clipboard.writeText(text).then(() => notify(t("Invitation copied. Send it by WhatsApp.")), () => notify(t("It could not be copied. Try again.")));
-  const [made, setMade] = useState<Invitation | null>(null);
-  const { busy, failure, submit, errorFor } = useSubmit();
-  const save = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const data = new FormData(event.currentTarget); void submit(async () => setMade(await inviteComputer(textOf(data, "branchId"), textOf(data, "numberPrefix")))); };
-  return <FormPanel title={t("Add a computer")} text={t("Install Business Manager on the new computer or phone, then choose “Join my business” there.")} onClose={onClose}>
-    {made ? <div className="form-stack"><p>{t("Invitation for {0}. It works once, for one day:", made.branchName)}</p><textarea className="long-text" aria-label={t("Invitation")} readOnly rows={5} value={`${address}\n${made.code}`} onFocus={(event) => event.target.select()} /><p className="inline-note">{t("Send it only to the person setting up that computer or phone. It gives access to your records.")}</p><div className="form-actions"><button type="button" className="button primary" onClick={() => send(`${address}\n${made.code}`)}>{t("Copy invitation")}</button></div></div>
-      : <form className="employee-form" onSubmit={save}><Field label={t("Branch")} error={errorFor("branchId")}><select name="branchId">{branches.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field><Field label={t("Start its document numbers with")} error={errorFor("numberPrefix")} hint={t("2 to 12 letters and digits, used by no other computer.")}><input name="numberPrefix" required maxLength={12} placeholder="ARUSHA" /></Field><FormError failure={failure} shown={["branchId", "numberPrefix"]} /><div className="form-actions"><button className="button primary" disabled={busy}>{busy ? t("Making it…") : t("Make invitation")}</button></div></form>}</FormPanel>;
-}
-
 const conflictText: Record<string, [string, string]> = {
   edited_elsewhere: [t("Changed on two computers"), t("Choose which version to keep.")], name_taken: [t("Same name or number used twice"), t("Rename the record on this computer first, then keep it.")],
   stock_negative: [t("Stock went below zero"), t("Count this product and record the difference, then note it here.")], over_credit_limit: [t("A customer went over their limit"), t("Another branch also sold to them on credit. Note what you decided.")], cannot_apply: [t("A record could not be stored here"), t("Rename the record here that uses the same name or number. The other one is then stored by itself.")],

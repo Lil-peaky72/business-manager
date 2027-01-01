@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::client::Client;
-use crate::connect::{Enrolled, parse_code, require_owner, trusted_key};
+use crate::connect::{Enrolled, parse_code, trusted_key};
 use crate::engine::{self, Outcome};
 use crate::wire::WireEvent;
 use crate::{Result, Store, SyncError, random_hex};
@@ -138,7 +138,7 @@ pub fn recover(store: &impl Store, client: &Client, code: &str) -> Result<Recove
     })
 }
 
-/// The owner confirms that stock and cash were counted. Only then may this
+/// Whoever is in charge of this computer confirms that stock and cash were counted. Only then may this
 /// computer record again, and only if its records agree with each other.
 pub fn finish_recovery(
     store: &impl Store,
@@ -152,7 +152,7 @@ pub fn finish_recovery(
     }
     let (link, epoch) = store.with(|db| {
         let epoch: i64 = context::read(db, actor, |session| {
-            require_owner(session)?;
+            session.require_in_charge()?;
             let failed: Vec<String> =
                 integrity::record_checks(session.connection(), &session.business_id)?
                     .into_iter()

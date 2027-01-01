@@ -47,7 +47,7 @@ async function authenticate(pool: Pool, request: Incoming): Promise<Device> {
 
 const enrolled = (d: { businessId: string; deviceId: string; branchId: string; numberPrefix: string; epoch: number }): Json => ({ businessId: d.businessId, deviceId: d.deviceId, branchId: d.branchId, numberPrefix: d.numberPrefix, epoch: d.epoch });
 const badCode = (): never => refuse(403, "invalid_code", "That code is wrong, was already used or has expired.");
-interface Redeemed { business_id: string | null; device_id: string | null; branch_id: string | null; number_prefix: string | null }
+interface Redeemed { business_id: string | null; device_id: string | null; branch_id: string | null; number_prefix: string | null; user_id: string | null }
 const redeem = async (c: PoolClient, code: string, kind: string): Promise<Redeemed | undefined> => (await c.query<Redeemed>("SELECT * FROM redeem_code($1,$2)", [sha256Hex(code), kind])).rows[0];
 
 async function enrol(pool: Pool, body: Json): Promise<Json> {
@@ -69,7 +69,7 @@ async function join(pool: Pool, body: Json): Promise<Json> {
     await enterBusiness(c, code.business_id!);
     await c.query("INSERT INTO device(device_id,business_id,branch_id,public_key,number_prefix,epoch,status) VALUES ($1,$2,$3,$4,$5,1,'active')",
       [code.device_id, code.business_id, code.branch_id, Buffer.from(field(body, "publicKey", KEY), "hex"), code.number_prefix]);
-    return enrolled({ businessId: code.business_id!, deviceId: code.device_id!, branchId: code.branch_id!, numberPrefix: code.number_prefix!, epoch: 1 });
+    return { ...enrolled({ businessId: code.business_id!, deviceId: code.device_id!, branchId: code.branch_id!, numberPrefix: code.number_prefix!, epoch: 1 }), userId: code.user_id };
   });
 }
 /** A restored computer takes over its own place with a new key, epoch and prefix. */
@@ -121,6 +121,11 @@ async function route(pool: Pool, key: ServerKey, request: Incoming, budget?: num
       case "GET /v1/recovery":
         if (device.status !== "recovering") refuse(409, "not_recovering", "This computer is not being restored.");
         return readOwn(c, device, number(url.searchParams.get("epoch")), number(url.searchParams.get("after")));
+      case "POST /v1/person": {
+        // Someone with an invitation, on the computer that their branch already has.
+        const { rows } = await c.query<{ user_id: string | null }>("SELECT accept_person($1,$2,$3,$4) AS user_id", [sha256Hex(field(parse(request.body), "code", HEX32)), device.businessId, device.branchId, device.deviceId]);
+        return { userId: rows[0]?.user_id ?? badCode() };
+      }
       case "POST /v1/recovered":
         if (parse(request.body)["epoch"] !== device.epoch) refuse(409, "wrong_epoch", "Start the recovery again.");
         await c.query("UPDATE device SET status='active' WHERE device_id=$1 AND status='recovering'", [device.deviceId]);

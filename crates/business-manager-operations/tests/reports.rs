@@ -272,7 +272,7 @@ fn reports_stay_inside_the_users_permissions_and_branches() {
     );
     assert_eq!(choices(&f, &f.owner), ALL_REPORTS);
     let mut backwards = f.request(ReportKind::Cash);
-    backwards.date_from = Some("2027-01-01".into());
+    backwards.date_from = Some("9999-12-31".into());
     refused!(
         reports::run_report(&f.w.db, &f.owner, &backwards),
         OpsError::Invalid {

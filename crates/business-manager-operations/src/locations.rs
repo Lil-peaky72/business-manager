@@ -108,46 +108,79 @@ pub fn list_branches(db: &Database, actor: &Actor) -> Result<Vec<Branch>> {
 
 pub fn create_branch(db: &mut Database, actor: &Actor, code: &str, name: &str) -> Result<Branch> {
     context::write(db, actor, "Create branch", |session| {
-        session.require("branch.create", Scope::Business)?;
-        let code = text(code, "code", "Branch code", 12)?.to_ascii_uppercase();
-        if !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return Err(OpsError::invalid(
-                "code",
-                "Branch code can use letters, digits and hyphens.",
-            ));
-        }
-        let name = text(name, "name", "Branch name", 160)?;
-        let taken: bool = session.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM branch WHERE business_id=?1 AND (code=?2 OR lower(name)=lower(?3)))",
-            params![session.business_id, code, name],
-            |row| row.get(0),
-        )?;
-        if taken {
-            return Err(OpsError::conflict(
-                "A branch with this code or name already exists.",
-            ));
-        }
-        let id = new_id()?;
-        session.connection().execute(
-            "INSERT INTO branch(id,business_id,code,name,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?5)",
-            params![id, session.business_id, code, name, session.now],
-        )?;
-        session.audit(
-            "branch.created",
-            "branch",
-            Some(&id),
-            Some(&id),
-            None,
-            None,
-            Some(json!({"code": code, "name": name})),
-        )?;
-        Ok(Branch {
-            id,
-            code,
-            name,
-            is_active: true,
-        })
+        add_branch(session, code, name)
     })
+}
+
+/// Creates a branch as part of a larger change.
+pub fn add_branch(session: &Session<'_>, code: &str, name: &str) -> Result<Branch> {
+    session.require("branch.create", Scope::Business)?;
+    let code = text(code, "code", "Branch code", 12)?.to_ascii_uppercase();
+    if !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(OpsError::invalid(
+            "code",
+            "Branch code can use letters, digits and hyphens.",
+        ));
+    }
+    let name = text(name, "name", "Branch name", 160)?;
+    let taken: bool = session.connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM branch WHERE business_id=?1 AND (code=?2 OR lower(name)=lower(?3)))",
+        params![session.business_id, code, name],
+        |row| row.get(0),
+    )?;
+    if taken {
+        return Err(OpsError::conflict(
+            "A branch with this code or name already exists.",
+        ));
+    }
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO branch(id,business_id,code,name,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?5)",
+        params![id, session.business_id, code, name, session.now],
+    )?;
+    session.audit(
+        "branch.created",
+        "branch",
+        Some(&id),
+        Some(&id),
+        None,
+        None,
+        Some(json!({"code": code, "name": name})),
+    )?;
+    Ok(Branch {
+        id,
+        code,
+        name,
+        is_active: true,
+    })
+}
+
+/// The first place for goods of a new branch, so that its manager can start at once.
+pub fn add_first_location(session: &Session<'_>, branch_id: &str, name: &str) -> Result<()> {
+    session.require("warehouse.manage", Scope::Business)?;
+    let any: bool = session.connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM location WHERE business_id=?1 AND branch_id=?2)",
+        params![session.business_id, branch_id],
+        |row| row.get(0),
+    )?;
+    if any {
+        return Ok(());
+    }
+    let id = new_id()?;
+    session.connection().execute(
+        "INSERT INTO location(id,business_id,branch_id,kind,name,created_at,updated_at)
+         VALUES (?1,?2,?3,'shopfloor',?4,?5,?5)",
+        params![id, session.business_id, branch_id, name, session.now],
+    )?;
+    session.audit(
+        "location.created",
+        "location",
+        Some(&id),
+        Some(branch_id),
+        None,
+        None,
+        Some(json!({"name": name})),
+    )
 }
 
 pub fn list_locations(db: &Database, actor: &Actor) -> Result<Vec<Location>> {

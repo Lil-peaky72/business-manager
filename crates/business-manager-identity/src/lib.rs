@@ -118,6 +118,8 @@ pub struct SessionInfo {
     pub user_id: String,
     pub display_name: String,
     pub is_owner: bool,
+    /// The owner, or the branch manager who looks after this computer.
+    pub in_charge: bool,
     /// Nothing works until a password chosen by someone else is replaced.
     pub must_change_password: bool,
 }
@@ -196,6 +198,7 @@ struct Candidate {
     user_id: String,
     display_name: String,
     is_owner: bool,
+    in_charge: bool,
     must_change: bool,
     hash: String,
     epoch: i64,
@@ -404,6 +407,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
             user_id: candidate.user_id,
             display_name: candidate.display_name,
             is_owner: candidate.is_owner,
+            in_charge: candidate.in_charge,
             must_change_password: candidate.must_change,
         })
     }
@@ -414,7 +418,8 @@ impl<S: Store, C: Clock> Identity<S, C> {
                 c.query_row(
                     "SELECT u.business_id, u.id, u.display_name, u.password_hash,
                             a.auth_epoch, a.failed_attempts, a.locked_until,
-                            b.owner_user_id IS u.id, a.must_change
+                            b.owner_user_id IS u.id, a.must_change,
+                            b.owner_user_id IS u.id OR EXISTS(SELECT 1 FROM app_meta m WHERE m.key = 'device.in_charge' AND m.value = u.id)
                      FROM app_user u
                      JOIN business b ON b.id = u.business_id
                      JOIN user_auth a ON a.business_id = u.business_id AND a.user_id = u.id
@@ -433,6 +438,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
                             locked_until: r.get(6)?,
                             is_owner: r.get(7)?,
                             must_change: r.get(8)?,
+                            in_charge: r.get(9)?,
                         })
                     },
                 )
@@ -484,22 +490,23 @@ impl<S: Store, C: Clock> Identity<S, C> {
             *slot = None;
             return Err(IdentityError::NotAuthenticated);
         }
-        let row: Option<(String, bool, bool)> = self.store.with_database(|db| {
+        let row: Option<(String, bool, bool, bool)> = self.store.with_database(|db| {
             Ok(db.read(|c| {
                 c.query_row(
-                    "SELECT u.display_name, b.owner_user_id IS u.id, a.must_change
+                    "SELECT u.display_name, b.owner_user_id IS u.id, a.must_change,
+                            b.owner_user_id IS u.id OR EXISTS(SELECT 1 FROM app_meta m WHERE m.key = 'device.in_charge' AND m.value = u.id)
                      FROM app_user u
                      JOIN business b ON b.id = u.business_id
                      JOIN user_auth a ON a.business_id = u.business_id AND a.user_id = u.id
                      WHERE u.business_id = ?1 AND u.id = ?2 AND a.auth_epoch = ?3
                        AND u.status = 'active' AND b.status = 'active'",
                     params![session.business_id, session.user_id, session.epoch],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
             })?)
         })?;
-        let Some((display_name, is_owner, must_change_password)) = row else {
+        let Some((display_name, is_owner, must_change_password, in_charge)) = row else {
             *slot = None;
             return Err(IdentityError::NotAuthenticated);
         };
@@ -515,6 +522,7 @@ impl<S: Store, C: Clock> Identity<S, C> {
                 user_id: session.user_id.clone(),
                 display_name,
                 is_owner,
+                in_charge,
                 must_change_password,
             },
         ))

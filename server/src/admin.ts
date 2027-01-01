@@ -1,9 +1,10 @@
 // For whoever runs the service. It creates keys, the schema and one-time codes.
 // It never reads or prints business records.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import pg from "pg";
 import { adminDatabaseUrl, serverKey } from "./config.ts";
+import { schema } from "./schema.ts";
 import { keyId, sha256Hex } from "./crypto.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -29,7 +30,7 @@ switch (command) {
     break;
   }
   case "init-db":
-    await withDatabase((c) => c.query(readFileSync(new URL("../schema/001_init.sql", import.meta.url), "utf8")));
+    await withDatabase((c) => c.query(schema()));
     console.log("Schema created.");
     break;
   case "enrol-code": await code("enrol"); break;

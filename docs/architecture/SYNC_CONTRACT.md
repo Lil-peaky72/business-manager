@@ -34,7 +34,8 @@ All bodies are JSON. All except `/health` and `/v1/key` are signed.
 | `GET /health` | Database reachable |
 | `GET /v1/key` | The service's public key. The app accepts it only if it matches the code the owner typed |
 | `POST /v1/enrol` | First computer of a business, with a code from the operator |
-| `POST /v1/join` | Another branch's computer, with a code from the owner |
+| `POST /v1/join` | Another branch's computer, with a code from the owner (`BM1-…`). Answers who was invited |
+| `POST /v1/person` | One more person on a branch's computer, with a code from the owner (`BM2-…`). Answers who was invited |
 | `POST /v1/replace` | A restored computer takes its place back, with a code from the operator |
 | `POST /v1/events` | Up to 100 events; one verdict each |
 | `GET /v1/feed?after=` | Shared records changed since a position |
@@ -69,7 +70,7 @@ with `x-bm-device`, `x-bm-time` and `x-bm-nonce`. A used nonce or an old time is
 | Always works offline | Needs the service |
 |---|---|
 | Selling, payments, returns, stock, purchasing, expenses, counts, reports, backup, export | Seeing other branches' changes |
-| Changing shared records (may become a conflict) | Connecting, inviting and cutting off computers |
+| Changing shared records (may become a conflict) | Connecting, adding branches, inviting people and cutting off computers |
 | | Finishing the recovery of a connected computer |
 | **Not available once connected:** transfers of stock between branches, because each branch has its own ledger owner | |
 

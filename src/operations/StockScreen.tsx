@@ -55,8 +55,8 @@ export function StockScreen({ access, notify, go, view: startView }: ScreenProps
       return <>
         {ready ? <div className="action-bar" role="group" aria-label={t("Stock actions")}>{actions.filter((item) => access.can(item.needs)).map((item) => <button key={item.id} className={item.id === "receipt" ? "button primary" : "button secondary"} aria-pressed={action === item.id} onClick={() => setAction(action === item.id ? null : item.id)}>{item.label}</button>)}</div>
           : <p className="inline-note">{products.length ? t("Add a warehouse or shop floor under Warehouses & locations before recording stock.") : t("Add a product under Products, and a location under Warehouses & locations, before recording stock.")}</p>}
-        {action && action !== "count" && action !== "transfer" && <DocumentForm key={action} docType={action} locations={usable} products={products} isOwner={access.me.isOwner} currency={access.me.currency} onClose={close} onSaved={saved("entries")} />}
-        {action === "count" && <CountForm locations={usable} products={products} isOwner={access.me.isOwner} onClose={close} onSaved={saved("entries")} />}
+        {action && action !== "count" && action !== "transfer" && <DocumentForm key={action} docType={action} locations={usable} products={products} inCharge={access.me.inCharge} currency={access.me.currency} onClose={close} onSaved={saved("entries")} />}
+        {action === "count" && <CountForm locations={usable} products={products} inCharge={access.me.inCharge} onClose={close} onSaved={saved("entries")} />}
         {action === "transfer" && <TransferForm locations={usable} products={products} onClose={close} onSaved={saved("transfers")} />}
         {current && <div className="panel">
           <div className="segmented" role="tablist" aria-label={t("Stock views")}>{visible.map(([id, label]) => <button key={id} role="tab" aria-selected={id === current} className={id === current ? "selected" : ""} onClick={() => setView(id)}>{label}</button>)}</div>

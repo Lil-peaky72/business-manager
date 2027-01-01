@@ -19,12 +19,12 @@ export function AccountsScreen({ access, notify }: ScreenProps) {
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const reload = async () => { await Promise.all([accounts.reload(), position.reload()]); };
-  const { currency, isOwner } = access.me;
+  const { currency, inCharge } = access.me;
   const manage = access.can("cash.account.manage");
   return <section className="page-stack">
     <PageIntro title={t("Money accounts")} subtitle={t("Every sale, refund, supplier payment and expense moves one of these balances.")} action={<div className="toolbar-actions">{actions.filter(([, needs]) => access.can(needs)).map(([type]) => <button key={type} className={type === "transfer" ? "button primary" : "button secondary"} onClick={() => { setEditing(null); setDoing(type); }}>{type === "transfer" ? t("Move money") : recordNames[type]}</button>)}</div>} />
     <Loaded from={accounts}>{(rows) => <>
-      {doing && <RecordForm key={doing} type={doing} accounts={rows} currency={currency} isOwner={isOwner} onClose={() => setDoing(null)} onDone={async (record) => { setDoing(null); await reload(); notify(t("{0}: {1} {2} recorded.", record.number, record.currency, record.amount)); }} />}
+      {doing && <RecordForm key={doing} type={doing} accounts={rows} currency={currency} inCharge={inCharge} onClose={() => setDoing(null)} onDone={async (record) => { setDoing(null); await reload(); notify(t("{0}: {1} {2} recorded.", record.number, record.currency, record.amount)); }} />}
       {editing && <AccountForm key={editing === "new" ? "new" : editing.id} account={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={async (text) => { setEditing(null); await reload(); notify(text); }} />}
       {rows.length ? <div className="account-grid">{rows.map((row) => { const [Icon, tone, kind] = kindLooks[row.kind]; return <article key={row.id} className={`panel account-card ${tone}${row.isActive ? "" : " off"}`}>
         <span className="stat-icon"><Icon size={24} aria-hidden="true" /></span><div><h3>{word(row.name)}</h3><p>{kind} · {row.branchName}{row.isDefault && t(" · usual")}</p></div>

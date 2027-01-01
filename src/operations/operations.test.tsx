@@ -25,7 +25,7 @@ const calls = (command: string) => invokeMock.mock.calls.filter(([name]) => name
 
 beforeEach(() => {
   handlers = {
-    my_permissions: () => ({ isOwner: true, any: ALL, businessWide: ALL, currency: "TZS", today: "2026-12-29" }),
+    my_permissions: () => ({ isOwner: true, inCharge: true, any: ALL, businessWide: ALL, currency: "TZS", today: "2026-12-29" }),
     list_categories: () => [{ id: "c-1", name: "Drinks", parentId: null, isActive: true, version: 1, path: "Drinks", depth: 1, productCount: 0 }, { id: "c-2", name: "Soda", parentId: "c-1", isActive: true, version: 1, path: "Drinks / Soda", depth: 2, productCount: 0 }],
     list_units: () => [{ id: "u-1", name: "Bottle", symbol: "btl" }, { id: "u-2", name: "Crate", symbol: "crt" }],
     list_products: () => ({ items: [product], hasMore: false }),

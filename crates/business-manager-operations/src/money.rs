@@ -706,7 +706,7 @@ fn record_row(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<(MoneyRe
             decision_note: row.get(18)?,
             reversed_by_name: row.get(19)?,
             reversal_reason: row.get(20)?,
-            can_approve: pending && approver && (session.is_owner || !own),
+            can_approve: pending && approver && (session.in_charge || !own),
             can_reject: pending && (approver || own),
             can_reverse: status == "posted" && allows("cash.reverse"),
             status,
@@ -794,7 +794,7 @@ pub fn create_record(
         }
         account.require_active()?;
         let is_expense = input.doc_type == RecordType::Expense;
-        if is_expense && input.post_now && !session.is_owner {
+        if is_expense && input.post_now && !session.in_charge {
             return Err(OpsError::Denied {
                 permission: "expense.approve".to_owned(),
                 message: "Someone else must approve your expense.".to_owned(),
@@ -926,7 +926,7 @@ pub fn decide_expense(
         if before.status != "pending" {
             return Err(OpsError::conflict("This expense has already been decided."));
         }
-        if approve && own && !session.is_owner {
+        if approve && own && !session.in_charge {
             return Err(OpsError::Denied {
                 permission: "expense.approve".to_owned(),
                 message: "You cannot approve your own expense.".to_owned(),
@@ -1203,7 +1203,7 @@ fn count_row(session: &Session<'_>, row: &rusqlite::Row<'_>) -> Result<(Count, S
             decision_note: row.get(13)?,
             can_decide: status == "pending"
                 && session.allows("cash.adjust.approve", Scope::Branch(&branch_id))
-                && (session.is_owner || created_by != session.user_id),
+                && (session.in_charge || created_by != session.user_id),
             status,
             branch_id,
         },
@@ -1304,7 +1304,7 @@ pub fn submit_count(
                 ),
             ));
         }
-        if difference != 0 && input.accept_now && !session.is_owner {
+        if difference != 0 && input.accept_now && !session.in_charge {
             return Err(OpsError::Denied {
                 permission: "cash.adjust.approve".to_owned(),
                 message: "Someone else must accept the difference.".to_owned(),
@@ -1367,7 +1367,7 @@ pub fn decide_count(
                 "This difference has already been decided.",
             ));
         }
-        if created_by == session.user_id && !session.is_owner {
+        if created_by == session.user_id && !session.in_charge {
             return Err(OpsError::Denied {
                 permission: "cash.adjust.approve".to_owned(),
                 message: "You cannot accept your own difference.".to_owned(),

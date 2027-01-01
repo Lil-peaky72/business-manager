@@ -113,7 +113,13 @@ export function FormError({ failure, shown = [] }: { failure: Failure | null; sh
 
 /** A panel that holds one form. */
 export function FormPanel({ title, text, onClose, children }: { title: string; text: string; onClose: () => void; children: ReactNode }) {
-  return <section className="panel" aria-label={title}><div className="panel-heading"><div><h3>{title}</h3><p>{text}</p></div><button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}>×</button></div>{children}</section>;
+  // It opens above a list, which may be scrolled far down by then.
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const top = panel.current?.getBoundingClientRect().top ?? 0;
+    if (top < 70 || top > window.innerHeight * 0.6) panel.current?.scrollIntoView?.({ block: "start" });
+  }, [title, text]);
+  return <section className="panel form-panel" aria-label={title} ref={panel}><div className="panel-heading"><div><h3>{title}</h3><p>{text}</p></div><button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}>×</button></div>{children}</section>;
 }
 
 /** True while the sign-in page covers what someone left open. */

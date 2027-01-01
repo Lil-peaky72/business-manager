@@ -49,10 +49,12 @@ export const changeDatabaseKey = () => invoke<void>("change_database_key");
 export const exportAllRecords = (folder: string) => invoke<ExportResult>("export_all_records", { folder });
 export const resetOwnerPassword = (code: string, newPassword: string) => invoke<void>("reset_owner_password", { code, newPassword });
 
-export type SyncStatus = { state: "local_only" | "synced" | "pending" | "failed" | "conflict" | "recovering" | "revoked"; joined: boolean; serverUrl: string | null; waiting: number; setAside: number; conflicts: number; lastSuccessAt: string | null; lastError: string | null };
+export type SyncStatus = { state: "local_only" | "synced" | "pending" | "failed" | "conflict" | "recovering" | "revoked"; joined: boolean; branchId: string | null; serverUrl: string | null; waiting: number; setAside: number; conflicts: number; lastSuccessAt: string | null; lastError: string | null };
 export type Computer = { deviceId: string; branchId: string; numberPrefix: string; status: "active" | "recovering" | "revoked"; enrolledAt: string; lastSeenAt: string | null };
 export type Conflict = { id: string; kind: string; createdAt: string; detail: unknown; needsChoice: boolean };
-export type Invitation = { code: string; branchName: string; expiresAt: string };
+export type Invitation = { code: string; branchName: string; person: string; login: string; expiresAt: string };
+export type BranchInput = { branchId: string | null; name: string; numberPrefix: string; manager: { employeeId: string | null; fullName: string; phone: string | null; login: string } };
+export type SignInPlace = { businessName: string; branchName: string | null; takesInvitations: boolean; /** A branch manager looks after this computer, not the owner. */ byManager: boolean };
 export type RecoveryReport = { recovered: number; resent: number; completeUntil: string | null; numberPrefix: string };
 export type BranchRow = { branchId: string; name: string; isHere: boolean; sales: number; sold: string; returned: string; net: string; cash: string; bank: string; mobileMoney: string; lastSaleAt: string | null; lastSeenAt: string | null };
 /** Added up by the central service; only for the owner, on the first computer. */
@@ -61,8 +63,13 @@ export const stockEverywhere = (search: string) => invoke<{ branches: { id: stri
 export const syncStatus = () => invoke<SyncStatus>("sync_status");
 export const syncNow = () => invoke<{ sent: number; received: number; conflicts: number }>("sync_now");
 export const connectService = (serverUrl: string, code: string) => invoke<void>("connect_service", { serverUrl, code });
-export const joinService = (serverUrl: string, code: string, ownerPassword: string) => invoke<void>("join_service", { serverUrl, code, ownerPassword });
-export const inviteComputer = (branchId: string, numberPrefix: string) => invoke<Invitation>("invite_computer", { branchId, numberPrefix });
+/** Both return the username to sign in with. */
+export const joinService = (serverUrl: string, code: string, password: string) => invoke<string>("join_service", { serverUrl, code, password });
+export const acceptInvitation = (code: string, password: string) => invoke<string>("accept_invitation", { code, password });
+export const signInPlace = () => invoke<SignInPlace>("sign_in_place");
+export const openBranch = (input: BranchInput) => invoke<Invitation>("open_branch", { input });
+/** Without a person, for the owner who asks. */
+export const invitePerson = (userId: string | null, branchId: string) => invoke<Invitation>("invite_person", { userId, branchId });
 export const listComputers = () => invoke<Computer[]>("list_computers");
 export const disconnectComputer = (deviceId: string, reason: string) => invoke<void>("disconnect_computer", { deviceId, reason });
 export const listSyncConflicts = () => invoke<Conflict[]>("list_sync_conflicts");

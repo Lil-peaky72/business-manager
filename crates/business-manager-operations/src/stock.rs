@@ -903,7 +903,7 @@ fn document_row(
         reversal_reason: row.get(14)?,
         line_count: row.get(15)?,
         lines: Vec::new(),
-        can_approve: pending && approver && (session.is_owner || !own),
+        can_approve: pending && approver && (session.in_charge || !own),
         can_reject: pending && (approver || own),
         can_reverse: status == "posted"
             && session.allows("stock.reverse", Scope::Branch(&branch_id)),
@@ -1179,7 +1179,7 @@ pub(crate) fn insert_document(
 ) -> Result<Document> {
     location.require_active()?;
     let immediate = input.post_now && input.doc_type.needs_approval();
-    if immediate && !session.is_owner {
+    if immediate && !session.in_charge {
         return Err(OpsError::Denied {
             permission: "stock.adjust.approve".to_owned(),
             message: "Someone else must approve your adjustment or count.".to_owned(),
@@ -1279,7 +1279,7 @@ pub fn approve_document(
         if document.status != "pending" {
             return Err(OpsError::conflict("This request has already been decided."));
         }
-        if created_by == session.user_id && !session.is_owner {
+        if created_by == session.user_id && !session.in_charge {
             return Err(OpsError::Denied {
                 permission: "stock.adjust.approve".to_owned(),
                 message: "You cannot approve your own adjustment or count.".to_owned(),

@@ -429,6 +429,29 @@ fn milestone_5_operations_work_over_ipc() {
             (&json!("100"), 7)
         );
         assert!(call(&w, "list_alerts", json!({})).unwrap().is_array());
+        let notice = json!({"text": "We close at 4.", "branchId": null, "employeeId": null, "shownUntil": null});
+        let posted = call(
+            &w,
+            "post_notice",
+            json!({"requestId": "notice-0001", "input": notice}),
+        )
+        .unwrap();
+        assert_eq!(
+            (&posted[0]["audience"], &posted[0]["mayRemove"]),
+            (&json!("business"), &json!(true))
+        );
+        assert_eq!(
+            call(&w, "notice_audiences", json!({})).unwrap()["wholeBusiness"],
+            true
+        );
+        call(&w, "remove_notice", json!({"id": posted[0]["id"]})).unwrap();
+        assert_eq!(call(&w, "list_notices", json!({})).unwrap(), json!([]));
+        // Without a central service there is nobody to invite.
+        let place = call(&w, "sign_in_place", json!({})).unwrap();
+        assert_eq!(
+            (&place["takesInvitations"], &place["byManager"]),
+            (&json!(false), &json!(false))
+        );
         let hits = call(&w, "search_everything", json!({"query": "juma"})).unwrap();
         assert!(hits
             .as_array()

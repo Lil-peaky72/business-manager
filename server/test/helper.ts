@@ -1,12 +1,12 @@
 // A real service on a fresh PostgreSQL database, and a computer that talks to it.
 // BM_TEST_DATABASE_URL must point to a server where databases may be created.
 import { generateKeyPairSync, randomBytes, sign as signWith, type KeyObject } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { isSignedBy, keyId, replyText, requestText, ServerKey, sha256Hex } from "../src/crypto.ts";
 import type { Exception, Verdict, WireEvent } from "../src/events.ts";
 import { createService } from "../src/http.ts";
+import { schema } from "../src/schema.ts";
 
 export type Json = Record<string, unknown>;
 export const id = (): string => randomBytes(16).toString("hex");
@@ -30,7 +30,7 @@ export async function world(budget?: number): Promise<World> {
   const link = (user: string): string => { const url = new URL(base); url.username = user; url.password = password; url.pathname = `/${name}`; return url.toString(); };
   const admin = new pg.Client({ connectionString: link(`${name}_owner`), options: "-c search_path=bm_center" });
   await admin.connect();
-  await admin.query(readFileSync(new URL("../schema/001_init.sql", import.meta.url), "utf8"));
+  await admin.query(schema());
   const app = new pg.Pool({ connectionString: link(`${name}_app`), options: "-c search_path=bm_center" });
   const key = new ServerKey(randomBytes(32));
   const logs: string[] = [];

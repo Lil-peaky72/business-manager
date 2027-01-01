@@ -25,9 +25,9 @@ A phone keeps its own records, like any other computer. Two devices of one busin
 
 With the service, every branch sees the same products, prices, customers, suppliers and staff. **Stock, sales, payments and cash stay with their own branch:** they are sent to the service, which adds them up for the owner on the first computer, under **Reports, All branches**. No branch sees the figures of another. There is one device for each branch, so a phone cannot be a second till of the main shop.
 
-A phone joins like a computer. **Business Settings, Computers, Add a computer** on the first computer gives an invitation: one text with the address and a code that works once. On its first screen the phone chooses **Join my business** and pastes it. A phone counts as one computer in the licence, so the vendor adds it with **Add this computer**.
+A phone joins like a computer. **Business Settings, Branches, Add a branch** on the first computer makes the branch, its manager and an invitation that works once. On its first screen the phone chooses **Join my business** and pastes the message, and the manager chooses a password. The employees of the branch sign in on the same phone. See [Owner, branches and employees](BRANCHES_AND_STAFF.md). A phone counts as one computer in the licence, so the vendor adds it with **Add this computer**.
 
-`scripts/try-joining.mjs` checks this on every pull request: an emulated phone joins a shop through the service on a local Supabase, sells, and the owner sees it.
+`scripts/try-joining.mjs` checks this on every pull request: on an emulated phone a manager joins a shop through the service on a local Supabase and adds a seller, who signs in and sells, and the owner sees it.
 
 ## How it is built
 

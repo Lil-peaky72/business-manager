@@ -11,7 +11,7 @@ const size = (bytes: number) => (bytes < 1_000_000 ? t("{0} KB", Math.max(1, Mat
 const pathOf = (file: { folder: string; fileName: string }) => `${file.folder}/${file.fileName}`;
 
 /** Backup and recovery, for the owner. `onSignedOut` follows anything that ends the session. */
-export function BackupPanel({ notify, onSignedOut }: { notify: (text: string) => void; onSignedOut: (text: string) => void }) {
+export function BackupPanel({ owner, notify, onSignedOut }: { owner: boolean; notify: (text: string) => void; onSignedOut: (text: string) => void }) {
   const status = useLoad(backupStatus, []);
   const [restoring, setRestoring] = useState(false);
   const [making, setMaking] = useState(false);
@@ -31,7 +31,7 @@ export function BackupPanel({ notify, onSignedOut }: { notify: (text: string) =>
         <button className={data.codeConfirmedAt ? "button secondary" : "button primary"} onClick={() => setMaking(true)}>{data.codeConfirmedAt ? t("Make a new code") : t("Make my recovery code")}</button></div></div>
       {data.codeConfirmedAt && <Schedule key={JSON.stringify(data.settings)} status={data} onSaved={async () => { await status.reload(); notify(t("Backup settings saved.")); }} />}
       {data.backups.length > 0 && <div className="panel"><div className="panel-heading"><div><h3>{t("Backups made")}</h3><p>{t("Every file is locked with your recovery code")}</p></div></div><div className="table-wrap"><table><thead><tr><th>{t("File")}</th><th>{t("Made")}</th><th className="number">{t("Size")}</th><th>{t("State")}</th></tr></thead><tbody>{data.backups.map((row) => <tr key={row.id}><td><strong>{row.fileName}</strong>{!onPhone && <small>{row.folder}</small>}</td><td>{timeAgo(row.createdAt)}<small>{row.automatic ? t("By itself") : t("By you")}</small></td><td className="number">{size(row.sizeBytes)}</td><td><Pill tone={row.found ? "good" : "bad"}>{row.found ? t("In place") : t("Not found")}</Pill>{!row.currentCode && <small>{t("Needs your earlier code")}</small>}</td>{onPhone && row.found && <td className="row-actions"><button type="button" className="table-action" disabled={busy} onClick={() => void submit(() => shareFile(pathOf(row)))}>{t("Send a copy")}</button></td>}</tr>)}</tbody></table></div></div>}
-      <Download notify={notify} />
+      {owner && <Download notify={notify} />}
       <div className="panel"><div className="panel-heading"><div><h3>{t("Restore a backup")}</h3><p>{t("Replaces everything on this computer with what the backup holds. A copy of what is here now is kept.")}</p></div><button className="button secondary" onClick={() => setRestoring(!restoring)}>{restoring ? t("Cancel") : t("Restore…")}</button></div>
         {restoring && <RestoreForm onDone={(text) => onSignedOut(text)} />}</div>
       <div className="panel"><div className="panel-heading"><div><h3>{t("Change the key that locks this database")}</h3><p>{t("Do this if you think someone copied the files from this computer. Backups are not affected.")}</p></div><button className="button secondary" onClick={() => setAsk({ title: t("Change the database key?"), text: t("Everyone is signed out. Your records stay as they are. Do not switch the computer off while it works."), confirm: t("Change key"), reason: "none", run: async () => { await changeDatabaseKey(); onSignedOut(t("The database key was changed. Sign in again.")); } })}>{t("Change key")}</button></div></div>
