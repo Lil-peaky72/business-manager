@@ -36,13 +36,13 @@ The program asks GitHub for one small file. It sends nothing about the business;
 | `Business-Manager-<version>-setup.exe` | New customers. Holds everything, also the part of Windows that shows pages |
 | `Business-Manager-<version>-update.exe` | The program itself, for customers who already have it. About 9 MB instead of 307 MB |
 | `latest.json` | What customers' programs read |
-| `Business-Manager-<version>.apk` | Android phones, new and old customers. Prepared only when the secret `ANDROID_KEY` is there |
+| `Business-Manager-<version>.apk` | Android phones, new and old customers. |
 
 3. When the checks on `main` are green, the developer opens the draft and presses **Publish release**. Only then do customers see it. To stop offering a version, delete the release; computers that already installed it keep it.
 
 **Without secrets on GitHub:** the workflow [`desktop`](../../.github/workflows/desktop.yml) builds the same Windows files with an empty place for the notice channel. On a computer that has the keys, [`scripts/finish-release.sh`](../../scripts/finish-release.sh) fills them in, signs the update, and writes `latest.json` and the notes. The files are then added to a draft by hand. [`update check`](../../.github/workflows/update-check.yml) signs its update in this way.
 
-Secrets that the workflow `release` needs: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without them the workflow prepares nothing and says so. [Steps for the developer](../../licence-manager/README.md#publishing-a-new-version-free).
+Secrets that the workflow `release` needs: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `BM_NOTICE_CHANNEL`, `ANDROID_KEY` and `ANDROID_KEY_PASSWORD`. Without the first one it prepares nothing and says so. With it, all five are tried first, and a wrong one is named within a minute. An empty line at the end of a pasted value does no harm. [Steps for the developer](../../licence-manager/README.md#publishing-a-new-version-free).
 
 ## Limits
 

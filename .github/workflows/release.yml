@@ -11,22 +11,18 @@ permissions:
 concurrency:
   group: release
 jobs:
-  prepare:
-    runs-on: windows-latest
-    timeout-minutes: 60
+  # Is there a version to prepare, and are the keys for it right?
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       go: ${{ steps.plan.outputs.go }}
       version: ${{ steps.plan.outputs.version }}
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Is there something to prepare?
-        id: plan
-        shell: bash
+      - id: plan
         env:
+          GH_TOKEN: ${{ github.token }}
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           version=$(node -p "require('./package.json').version")
@@ -38,28 +34,53 @@ jobs:
           else
             echo "go=yes" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v4
+      # A value pasted on GitHub easily gets an empty line at its end, so this and
+      # every later step take that away.
+      - name: Do the five values on GitHub work?
         if: steps.plan.outputs.go
+        env:
+          CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          npm ci --ignore-scripts
+          bash scripts/check-release-values.sh
+  prepare:
+    needs: plan
+    if: needs.plan.outputs.go
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - if: steps.plan.outputs.go
-        run: rustup toolchain install stable --profile minimal
-      - if: steps.plan.outputs.go
-        run: npm ci
+      - run: rustup toolchain install stable --profile minimal
+      - run: npm ci
+      # In PowerShell, because Git's own Perl cannot build OpenSSL.
       - name: Full installer, for new customers
-        if: steps.plan.outputs.go
-        run: npm run desktop:build
+        shell: pwsh
+        run: |
+          $env:BM_NOTICE_CHANNEL = "$env:BM_NOTICE_CHANNEL".Trim()
+          npm run desktop:build
         env:
           BM_NOTICE_CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
       - name: Small signed update, for customers who have the program
-        if: steps.plan.outputs.go
         shell: bash
         env:
-          VERSION: ${{ steps.plan.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          export TAURI_SIGNING_PRIVATE_KEY=$(tr -d '[:space:]' <<< "$TAURI_SIGNING_PRIVATE_KEY")
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$(tr -d '\r\n' <<< "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
           built="src-tauri/target/release/bundle/nsis/Business Manager_${VERSION}_x64-setup.exe"
           mkdir out
           mv "$built" "out/Business-Manager-$VERSION-setup.exe"
@@ -70,10 +91,7 @@ jobs:
           node scripts/update-file.mjs "$update" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Business-Manager-$VERSION-update.exe" out/latest.json
           ls -l out
       - name: Draft release
-        if: steps.plan.outputs.go
         shell: bash
-        env:
-          VERSION: ${{ steps.plan.outputs.version }}
         run: |
           node scripts/release-notes.mjs notes.md
           files=("out/Business-Manager-$VERSION-setup.exe" "out/Business-Manager-$VERSION-update.exe" out/latest.json)
@@ -86,52 +104,45 @@ jobs:
           fi
   # The app for Android phones, added to the same draft.
   phone:
-    needs: prepare
-    if: needs.prepare.outputs.go
+    needs: [plan, prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION: ${{ needs.plan.outputs.version }}
       KEY: ${{ secrets.ANDROID_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - id: plan
-        run: |
-          if [ -n "$KEY" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"
-          else echo "::warning::The secret ANDROID_KEY is missing, so the phone app was not prepared. See licence-manager/README.md."; fi
       - uses: actions/setup-node@v4
-        if: steps.plan.outputs.go
         with:
           node-version: 22
           cache: npm
       - uses: actions/setup-java@v4
-        if: steps.plan.outputs.go
         with:
           distribution: temurin
           java-version: 17
       - name: Build
-        if: steps.plan.outputs.go
         env:
           BM_NOTICE_CHANNEL: ${{ secrets.BM_NOTICE_CHANNEL }}
         run: |
           rustup toolchain install stable --profile minimal
           rustup target add aarch64-linux-android armv7-linux-androideabi
           npm ci
+          export BM_NOTICE_CHANNEL=$(tr -d '[:space:]' <<< "$BM_NOTICE_CHANNEL")
           bash scripts/android-project.sh
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           export TARGET_RANLIB="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ranlib"
           npm run tauri -- android build --ci --apk --target aarch64 armv7
       - name: Sign, and add it to the draft
-        if: steps.plan.outputs.go
         env:
           PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           app="Business-Manager-$VERSION.apk"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/android.p12"
+          export PASSWORD=$(tr -d '\r\n' <<< "$PASSWORD")
+          tr -d '[:space:]' <<< "$KEY" | base64 -d > "$RUNNER_TEMP/android.p12"
           built=$(find src-tauri/gen/android -name "*release-unsigned.apk")
           "$tools/zipalign" -P 16 4 "$built" aligned.apk
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/android.p12" --ks-pass env:PASSWORD --out "$app" aligned.apk
