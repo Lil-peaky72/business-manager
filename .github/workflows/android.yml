@@ -86,7 +86,9 @@ jobs:
         run: |
           pgrep -a qemu || echo "the emulator itself is gone"
           free -m
-          sudo dmesg | tail -40
+          grep -iE "graphics|gpu|swift|angle" emulator.log | head -20
+          pip install --quiet --break-system-packages minidump
+          python3 scripts/why-the-emulator-ended.py /tmp/android-runner "$HOME/.android" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -134,7 +136,9 @@ jobs:
         run: |
           pgrep -a qemu || echo "the emulator itself is gone"
           free -m
-          sudo dmesg | tail -40
+          grep -iE "graphics|gpu|swift|angle" emulator.log | head -20
+          pip install --quiet --break-system-packages minidump
+          python3 scripts/why-the-emulator-ended.py /tmp/android-runner "$HOME/.android" || true
       - name: What the service wrote
         if: failure()
         run: docker logs --tail 80 supabase_edge_runtime_bm || docker ps -a

@@ -10,8 +10,9 @@ mkdir -p "$ANDROID_AVD_HOME"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$phone" > /dev/null
 echo no | "$tools/avdmanager" create avd --name phone --package "$phone" --device pixel_5
+"$ANDROID_HOME/emulator/emulator" -help-gpu || true
 echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${PHONE_GPU:-swangle_indirect}" -memory 3072 > emulator.log 2>&1 &
 export PATH="$PATH:$ANDROID_HOME/platform-tools"
 timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
 adb shell settings put global window_animation_scale 0
