@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts an emulated Android phone on a GitHub runner, and waits for it.
 set -euo pipefail
-phone="system-images;android-34;google_apis;x86_64"
+phone="system-images;android-${ANDROID_API:-34};google_apis;x86_64"
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
