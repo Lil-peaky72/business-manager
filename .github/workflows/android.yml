@@ -81,6 +81,12 @@ jobs:
           bash scripts/sign-phone-app.sh trial.apk check.p12 finished.apk
       - name: Use the app as a shop does
         run: node scripts/try-phone.mjs finished.apk pictures "bm-check-${{ github.run_id }}"
+      - name: What became of the emulated phone
+        if: failure()
+        run: |
+          pgrep -a qemu || echo "the emulator itself is gone"
+          free -m
+          sudo dmesg | tail -40
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -123,6 +129,12 @@ jobs:
           bash scripts/sign-phone-app.sh trial.apk check.p12 finished.apk
       - name: Join, sell in the other branch, and look at all branches
         run: node scripts/try-joining.mjs finished.apk pictures http://127.0.0.1:54321/functions/v1/bm "$SETUP_CODE"
+      - name: What became of the emulated phone
+        if: failure()
+        run: |
+          pgrep -a qemu || echo "the emulator itself is gone"
+          free -m
+          sudo dmesg | tail -40
       - name: What the service wrote
         if: failure()
         run: docker logs --tail 80 supabase_edge_runtime_bm || docker ps -a
