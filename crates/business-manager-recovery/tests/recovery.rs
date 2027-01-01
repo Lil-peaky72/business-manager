@@ -571,7 +571,7 @@ fn every_record_can_be_taken_out_without_secrets() {
     let data = s.data().to_owned();
     let folder = s.drive.path().to_string_lossy().into_owned();
     let done = export_everything(&mut s.w.db, &s.w.owner, &data, &folder).unwrap();
-    assert_eq!(done.files, 56);
+    assert_eq!(done.files, 58);
     let made = Path::new(&done.folder);
     assert!(made.join(WORKBOOK).is_file());
     let read = |name: &str| fs::read_to_string(made.join(COMPLETE_COPY).join(name)).unwrap();
