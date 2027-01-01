@@ -75,9 +75,7 @@ jobs:
         env:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          node -e '
-            const n = require("./release-notes.json"), list = (l) => l.map((t) => `- ${t}`).join("\n");
-            require("fs").writeFileSync("notes.md", `**New customers:** on a Windows computer download \`Business-Manager-${n.version}-setup.exe\`; on an Android phone the file that ends in \`.apk\`. Everyone else gets this version inside the program.\n\n${list(n.en)}\n\n${list(n.sw)}\n`);'
+          node scripts/release-notes.mjs notes.md
           files=("out/Business-Manager-$VERSION-setup.exe" "out/Business-Manager-$VERSION-update.exe" out/latest.json)
           # A draft that was not published yet gets the newest files.
           if gh release view "v$VERSION" > /dev/null 2>&1; then

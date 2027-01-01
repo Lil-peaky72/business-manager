@@ -51,6 +51,20 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
+      # The same program without the part of Windows that shows pages, for
+      # customers who have it already. scripts/finish-release.sh signs it.
+      - name: Small update
+        shell: bash
+        run: |
+          rm src-tauri/target/release/bundle/nsis/*.exe
+          npx tauri bundle --bundles nsis --config src-tauri/update.conf.json --config src-tauri/unfilled.conf.json
+          ls -l src-tauri/target/release/bundle/nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: business-manager-windows-update-unsigned
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
 
   # The developer's own program. It holds no key: that is made on first use.
   licence-manager:
