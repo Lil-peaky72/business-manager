@@ -80,6 +80,25 @@ try {
   await page.run("document.querySelector('dialog[open]')?.close()");
   say("sold and printed without internet");
 
+  // The money of that sale is in the till, and an expense takes some out. A new
+  // business has kinds of expense to choose from without making them first.
+  await page.press("More", "document.querySelector('.phone-tabs')");
+  await page.press("Cash & Expenses", "document.querySelector('.sidebar')");
+  await page.sees("TZS 13,500");
+  await picture("money-after-the-sale");
+  await page.press("Expenses", "document.querySelector('.module-tabs')");
+  await page.press("＋ Record expense");
+  const rent = (await page.call("list_expense_categories")).find((row) => row.name === "Rent");
+  await page.type("What was it for?", rent.id);
+  await page.type("Amount", "1000");
+  await picture("expense");
+  need(await page.fits(), "the expense fits the width of the phone");
+  await page.press("Record", "document.querySelector('.form-panel')");
+  await page.sees("EXP-000001");
+  await page.press("Accounts", "document.querySelector('.module-tabs')");
+  await page.sees("TZS 12,500");
+  say("the balance followed the sale and the expense");
+
   // The phone's own back button goes to the page before, and does not close the app.
   await page.reload();
   const goesBack = async () => {

@@ -868,7 +868,8 @@ fn cash(session: &Session<'_>, range: &Range) -> Result<Table> {
          FROM money_account a JOIN branch b ON b.business_id=a.business_id AND b.id=a.branch_id
          LEFT JOIN cash_entry e ON e.business_id=a.business_id AND e.account_id=a.id AND e.business_date<=?5
          WHERE a.business_id=?1 AND (?2 OR a.branch_id IN (SELECT value FROM json_each(?3)))
-         GROUP BY a.id ORDER BY lower(b.name),a.kind<>'cash',lower(a.name)",
+         GROUP BY a.id HAVING ?6 IS NULL OR a.branch_id=?6 OR count(e.id)>0
+         ORDER BY lower(b.name),a.kind<>'cash',lower(a.name)",
     )?;
     let rows = statement
         .query_map(
@@ -877,7 +878,8 @@ fn cash(session: &Session<'_>, range: &Range) -> Result<Table> {
                 range.all,
                 range.branches,
                 range.from,
-                range.to
+                range.to,
+                session.money_branch()
             ],
             |row| {
                 let (opening, money_in, money_out): (i64, i64, i64) =

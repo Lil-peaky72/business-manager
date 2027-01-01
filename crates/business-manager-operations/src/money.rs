@@ -319,9 +319,16 @@ fn accounts(session: &Session<'_>, only: Option<&str>) -> Result<Vec<Account>> {
          JOIN branch b ON b.business_id=a.business_id AND b.id=a.branch_id
          JOIN money_account_balance k ON k.business_id=a.business_id AND k.account_id=a.id
          WHERE a.business_id=?1 AND (?2 OR a.branch_id IN (SELECT value FROM json_each(?3))) AND (?4 IS NULL OR a.id=?4)
+           AND (?5 IS NULL OR a.branch_id=?5)
          ORDER BY lower(b.name),a.is_active DESC,a.kind<>'cash',a.is_default DESC,lower(a.name)",
     )?;
-    let mut rows = statement.query(params![session.business_id, all, branches, only])?;
+    let mut rows = statement.query(params![
+        session.business_id,
+        all,
+        branches,
+        only,
+        session.money_branch()
+    ])?;
     let mut accounts = Vec::new();
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
@@ -539,6 +546,57 @@ pub fn list_expense_categories(db: &Database, actor: &Actor) -> Result<Vec<Expen
         }
         categories(session)
     })
+}
+
+/// What most shops pay for. The owner may stop using any of them, and add others.
+const STARTING_CATEGORIES: [&str; 12] = [
+    "Rent",
+    "Wages",
+    "Transport",
+    "Electricity",
+    "Water",
+    "Airtime and internet",
+    "Repairs",
+    "Packaging",
+    "Cleaning",
+    "Security",
+    "Bank and mobile money charges",
+    "Other",
+];
+
+/// Gives a business without any expense categories the usual ones, because
+/// nobody can record an expense before there is one to choose.
+///
+/// Only the owner, on the first computer. The other branches receive the same
+/// records from there; made twice, they would clash.
+pub fn start_expense_categories(db: &mut Database, actor: &Actor) -> Result<bool> {
+    let needed = context::read(db, actor, |session| {
+        Ok(session.is_owner
+            && session.connection().query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM expense_category WHERE business_id=?1)
+                    AND NOT EXISTS(SELECT 1 FROM audit_log WHERE business_id=?1 AND action='sync.joined')",
+                [&session.business_id],
+                |row| row.get(0),
+            )?)
+    })?;
+    if !needed {
+        return Ok(false);
+    }
+    context::write(db, actor, "Start expense categories", |session| {
+        for name in STARTING_CATEGORIES {
+            session.connection().execute(
+                "INSERT INTO expense_category(id,business_id,name,is_active,created_at,updated_at) VALUES (?1,?2,?3,1,?4,?4)",
+                params![new_id()?, session.business_id, name, session.now],
+            )?;
+        }
+        session.audit_event(
+            "expense.categories_started",
+            "business",
+            Some(&session.business_id),
+            Some(json!({"names": STARTING_CATEGORIES})),
+        )
+    })?;
+    Ok(true)
 }
 
 pub fn save_expense_category(
@@ -1580,13 +1638,20 @@ pub fn cash_position(
                     COALESCE((SELECT sum(amount_minor) FROM cash_entry e WHERE e.business_id=a.business_id AND e.account_id=a.id AND e.business_date<?4),0)
              FROM money_account a JOIN branch b ON b.business_id=a.business_id AND b.id=a.branch_id
              WHERE a.business_id=?1 AND (?2 OR a.branch_id IN (SELECT value FROM json_each(?3)))
+               AND (?5 IS NULL OR a.branch_id=?5 OR EXISTS(SELECT 1 FROM cash_entry e WHERE e.business_id=a.business_id AND e.account_id=a.id))
              ORDER BY lower(b.name),a.kind<>'cash',lower(a.name)",
         )?;
         let mut by_type = session.connection().prepare(
             "SELECT entry_type,sum(amount_minor),sum(max(amount_minor,0)),sum(min(amount_minor,0)) FROM cash_entry
              WHERE business_id=?1 AND account_id=?2 AND business_date BETWEEN ?3 AND ?4 GROUP BY entry_type ORDER BY entry_type",
         )?;
-        let mut rows = statement.query(params![session.business_id, all, branches, date_from])?;
+        let mut rows = statement.query(params![
+            session.business_id,
+            all,
+            branches,
+            date_from,
+            session.money_branch()
+        ])?;
         let (mut total_opening, mut total_closing) = (0_i64, 0_i64);
         let mut accounts = Vec::new();
         while let Some(row) = rows.next()? {
