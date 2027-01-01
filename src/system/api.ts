@@ -58,6 +58,12 @@ export type SignInPlace = { businessName: string; branchName: string | null; tak
 export type RecoveryReport = { recovered: number; resent: number; completeUntil: string | null; numberPrefix: string };
 export type BranchRow = { branchId: string; name: string; isHere: boolean; sales: number; sold: string; returned: string; net: string; cash: string; bank: string; mobileMoney: string; lastSaleAt: string | null; lastSeenAt: string | null };
 /** Added up by the central service; only for the owner, on the first computer. */
+/** The service adds up every branch only for the owner, on the computer that first connected. */
+export async function overseesBranches(isOwner: boolean): Promise<boolean> {
+  if (!isOwner) return false;
+  const { state, joined } = await syncStatus();
+  return !joined && !["local_only", "revoked"].includes(state);
+}
 export const allBranches = (dateFrom: string, dateTo: string) => invoke<{ currency: string; branches: BranchRow[]; total: BranchRow }>("all_branches", { dateFrom, dateTo });
 export const stockEverywhere = (search: string) => invoke<{ branches: { id: string; name: string }[]; products: { productId: string; sku: string; name: string; unit: string; quantities: string[]; total: string }[]; more: boolean }>("stock_everywhere", { search });
 export const syncStatus = () => invoke<SyncStatus>("sync_status");

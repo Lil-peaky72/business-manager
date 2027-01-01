@@ -170,6 +170,12 @@ impl<'c> Session<'c> {
         self.connection_status.is_some()
     }
 
+    /// The only branch whose money is kept on this computer, once each branch has
+    /// its own. The accounts of the others are here without what moved them.
+    pub(crate) fn money_branch(&self) -> Option<&str> {
+        self.is_connected().then_some(&self.device_branch_id[..])
+    }
+
     /// Marks the session as changing records, which a computer being restored or
     /// cut off by the owner may not do.
     fn for_writing(mut self) -> Result<Self> {

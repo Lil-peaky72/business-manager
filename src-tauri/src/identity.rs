@@ -9,7 +9,7 @@ use business_manager_identity::{
     staff::{self, Account, AccountInput},
     BusinessProfile, Identity, IdentityError, Registration, Secret, SessionInfo,
 };
-use business_manager_operations::OpsError;
+use business_manager_operations::{money, OpsError};
 use tauri::State;
 
 use crate::database::EncryptedDatabase;
@@ -43,10 +43,16 @@ pub async fn register_business(
 #[tauri::command]
 pub async fn login(
     state: State<'_, IdentityState>,
+    database: State<'_, Arc<EncryptedDatabase>>,
     login: String,
     password: Secret,
 ) -> Result<SessionInfo, IdentityError> {
-    run(state, move |s| s.login(&login, password)).await
+    let session = run(state.clone(), move |s| s.login(&login, password)).await?;
+    if session.is_owner {
+        // Signing in does not depend on this. It is tried again the next time.
+        let _ = manage(state, database, money::start_expense_categories).await;
+    }
+    Ok(session)
 }
 
 #[tauri::command]

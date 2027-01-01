@@ -1,15 +1,11 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "en": [
-    "Each branch can have its own manager, who adds the employees of that branch and sees only that branch.",
-    "Employees and branches join with one message and choose their own password.",
-    "A notice board on the dashboard: for the whole business, a branch or one employee.",
-    "If you connected your branches before: update your central service first. Help and support can show you how."
+    "Expenses: the usual kinds, such as Rent, Wages and Transport, are ready to choose. The owner can add another one in the same form.",
+    "Cash & Expenses shows the owner the money of each branch, as the branch last sent it."
   ],
   "sw": [
-    "Kila tawi linaweza kuwa na meneja wake, anayeongeza wafanyakazi wa tawi hilo na kuona tawi hilo tu.",
-    "Wafanyakazi na matawi wanajiunga kwa ujumbe mmoja na kuchagua nenosiri lao wenyewe.",
-    "Ubao wa matangazo kwenye dashibodi: kwa biashara yote, tawi au mfanyakazi mmoja.",
-    "Kama uliunganisha matawi yako awali: sasisha kwanza huduma yako kuu. Msaada unaweza kukuonyesha jinsi."
+    "Matumizi: aina za kawaida, kama Kodi ya pango, Mishahara na Usafiri, ziko tayari kuchaguliwa. Mmiliki anaweza kuongeza nyingine kwenye fomu hiyo hiyo.",
+    "Fedha na matumizi inamwonyesha mmiliki fedha za kila tawi, kama tawi lilivyozituma mara ya mwisho."
   ]
 }

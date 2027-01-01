@@ -99,10 +99,11 @@ fn identity_commands_work_over_ipc_and_never_echo_secrets() {
         .unwrap();
     let service: IdentityState =
         Arc::new(business_manager_identity::Identity::new(database.clone()).unwrap());
-    let app = business_manager_lib::configure(mock_builder(), database)
+    let app = business_manager_lib::configure(mock_builder(), database.clone())
         .build(mock_context(noop_assets()))
         .unwrap();
     app.manage(service);
+    app.manage(database);
     let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
@@ -151,6 +152,13 @@ fn identity_commands_work_over_ipc_and_never_echo_secrets() {
         call("business_profile", none()).unwrap()["name"],
         "Test Traders"
     );
+    // The owner can record an expense at once: there are kinds to choose from.
+    let kinds = call("list_expense_categories", none()).unwrap();
+    assert!(kinds
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|kind| kind["name"] == "Rent"));
     call("logout", none()).unwrap();
     assert!(call("current_session", none()).is_err());
 }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Field, FormError, FormPanel, Loaded, Pill, useLoad, useSubmit, type Tone } from "../ui";
 import { newRequestId } from "../operations/api";
 import { AccountSelect } from "../purchasing/shared";
-import { listExpenseCategories, openShift, recordMoney, submitCount, type Account, type MoneyRecord, type RecordType } from "./api";
+import { listExpenseCategories, openShift, recordMoney, saveExpenseCategory, submitCount, type Account, type MoneyRecord, type RecordType } from "./api";
 import { t, word } from "../i18n";
 
 export const recordNames: Record<RecordType, string> = { opening: t("Opening balance"), expense: t("Expense"), transfer: t("Move between accounts"), contribution: t("Owner put money in"), drawing: t("Owner took money out") };
@@ -21,22 +21,34 @@ const texts: Record<RecordType, string> = {
   expense: t("Rent, transport, wages and other costs that are not goods for sale."), transfer: t("For example banking the day's cash. It creates no income."), contribution: t("The owner's own money added to the business. It is not a sale."),
   drawing: t("Money the owner takes for personal use. It is not an expense."), opening: t("What an account really held when you started using this program. Recorded once for each account."),
 };
-/** Records one movement of money. */
-export function RecordForm({ type, accounts, currency, inCharge, startAccount = "", onClose, onDone }: { type: RecordType; accounts: Account[]; currency: string; inCharge: boolean; startAccount?: string; onClose: () => void; onDone: (record: MoneyRecord) => void }) {
+/** The choice to write a kind of expense that is not in the list yet. */
+const ANOTHER = "another";
+/** Records one movement of money. `addsKinds`: may also add a kind of expense. */
+export function RecordForm({ type, accounts, currency, inCharge, addsKinds = false, startAccount = "", onClose, onDone }: { type: RecordType; accounts: Account[]; currency: string; inCharge: boolean; addsKinds?: boolean; startAccount?: string; onClose: () => void; onDone: (record: MoneyRecord) => void }) {
   const [requestId] = useState(newRequestId);
   const usable = accounts.filter((row) => row.isActive && (type !== "opening" || !row.hasOpening));
-  const [form, setForm] = useState({ accountId: startAccount || (usable.find((row) => row.isDefault) ?? usable[0])?.id || "", toAccountId: "", categoryId: "", amount: "", payee: "", reference: "", note: "" });
+  const [form, setForm] = useState({ accountId: startAccount || (usable.find((row) => row.isDefault) ?? usable[0])?.id || "", toAccountId: "", categoryId: "", newKind: "", amount: "", payee: "", reference: "", note: "" });
   const categories = useLoad(async () => (type === "expense" ? (await listExpenseCategories()).filter((row) => row.isActive) : []), [type]);
   const { busy, failure, submit, errorFor } = useSubmit();
   const set = (patch: Partial<typeof form>) => setForm((old) => ({ ...old, ...patch }));
   const from = accounts.find((row) => row.id === form.accountId);
   const targets = accounts.filter((row) => row.isActive && row.branchId === from?.branchId && row.id !== from?.id);
+  const kind = async () => {
+    if (type !== "expense" || form.categoryId !== ANOTHER) return form.categoryId || null;
+    const name = form.newKind.trim().replace(/\s+/g, " ");
+    const id = (await saveExpenseCategory(null, name, true)).find((row) => row.name === name)?.id ?? null;
+    // Chosen from now on, so that a mistake elsewhere in the form does not add it twice.
+    await categories.reload();
+    set({ categoryId: id ?? "", newKind: "" });
+    return id;
+  };
   const save = () => submit(async () => onDone(await recordMoney(requestId, {
-    docType: type, accountId: form.accountId, toAccountId: type === "transfer" ? form.toAccountId || null : null, categoryId: type === "expense" ? form.categoryId || null : null, amount: form.amount.trim(),
+    docType: type, accountId: form.accountId, toAccountId: type === "transfer" ? form.toAccountId || null : null, categoryId: type === "expense" ? await kind() : null, amount: form.amount.trim(),
     payee: type === "expense" ? form.payee.trim() || null : null, reference: form.reference.trim() || null, note: form.note.trim() || null, postNow: type !== "expense" || inCharge,
   })));
   return <FormPanel title={recordNames[type]} text={texts[type]} onClose={onClose}><Loaded from={categories}>{(kinds) => <form className="employee-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    {type === "expense" && <Field label={t("What was it for?")} error={errorFor("categoryId")} hint={kinds.length ? undefined : t("Add a kind of expense first, with the Kinds of expense button.")}><select required value={form.categoryId} onChange={(event) => set({ categoryId: event.target.value })}><option value="">{t("Choose")}</option>{kinds.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
+    {type === "expense" && <Field label={t("What was it for?")} error={errorFor("categoryId")} hint={kinds.length || addsKinds ? undefined : t("The owner has to add kinds of expense first.")}><select required value={form.categoryId} onChange={(event) => set({ categoryId: event.target.value })}><option value="">{t("Choose")}</option>{kinds.map((row) => <option key={row.id} value={row.id}>{word(row.name)}</option>)}{addsKinds && <option value={ANOTHER}>{t("Something else…")}</option>}</select></Field>}
+    {type === "expense" && form.categoryId === ANOTHER && <Field label={t("Name of the new kind")} error={errorFor("name")} hint={t("It stays in the list for the next time.")}><input required autoFocus maxLength={80} placeholder={t("e.g. Fuel")} value={form.newKind} onChange={(event) => set({ newKind: event.target.value })} /></Field>}
     <Field label={type === "transfer" || type === "expense" || type === "drawing" ? t("From account") : t("Account")} error={errorFor("accountId")}><AccountSelect accounts={usable} value={form.accountId} onChange={(accountId) => set({ accountId, toAccountId: "" })} /></Field>
     {type === "transfer" && <Field label={t("To account")} error={errorFor("toAccountId")}><AccountSelect accounts={targets} value={form.toAccountId} onChange={(toAccountId) => set({ toAccountId })} /></Field>}
     <Field label={t("Amount ({0})", currency)} error={errorFor("amount")}><input inputMode="decimal" required value={form.amount} onChange={(event) => set({ amount: event.target.value })} /></Field>
@@ -44,7 +56,7 @@ export function RecordForm({ type, accounts, currency, inCharge, startAccount = 
     {type !== "opening" && <Field label={t("Receipt or reference number (optional)")} error={errorFor("reference")}><input value={form.reference} maxLength={80} onChange={(event) => set({ reference: event.target.value })} /></Field>}
     <Field label={t("Note (optional)")} error={errorFor("note")}><input value={form.note} maxLength={500} onChange={(event) => set({ note: event.target.value })} /></Field>
     {type === "expense" && !inCharge && <p className="inline-note">{t("Someone else approves this before the money leaves the account.")}</p>}
-    <FormError failure={failure} shown={["categoryId", "accountId", "toAccountId", "amount", "payee", "reference", "note"]} />
+    <FormError failure={failure} shown={["categoryId", "name", "accountId", "toAccountId", "amount", "payee", "reference", "note"]} />
     <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>{t("Cancel")}</button><button className="button primary" disabled={busy || !form.accountId}>{busy ? t("Recording…") : type === "expense" && !inCharge ? t("Ask for approval") : t("Record")}</button></div>
   </form>}</Loaded></FormPanel>;
 }

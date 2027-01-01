@@ -16,7 +16,9 @@ use business_manager_operations::sales::{
     self, PostSaleInput, Sale, SaleInput, SaleLineInput, SalePayment,
 };
 use business_manager_operations::stock::{self, DocumentType};
-use business_manager_operations::{OpsError, context, customers, insight, locations, payments};
+use business_manager_operations::{
+    OpsError, audit, context, customers, insight, locations, payments,
+};
 use common::*;
 
 struct Till {
@@ -76,6 +78,104 @@ fn till() -> Till {
         today,
         fuel,
     }
+}
+
+#[test]
+fn a_new_business_can_choose_what_an_expense_was_for() {
+    let mut w = world();
+    let owner = w.owner.clone();
+    let seller = w.staff("Neema", "Cashier", None);
+    assert!(
+        money::list_expense_categories(&w.db, &seller)
+            .unwrap()
+            .is_empty()
+    );
+    // Only the owner's sign-in makes the list, and only once.
+    assert!(!money::start_expense_categories(&mut w.db, &seller).unwrap());
+    assert!(money::start_expense_categories(&mut w.db, &owner).unwrap());
+    assert!(!money::start_expense_categories(&mut w.db, &owner).unwrap());
+    let kinds = money::list_expense_categories(&w.db, &seller).unwrap();
+    assert!(kinds.len() == 12 && kinds.iter().all(|kind| kind.is_active));
+    assert_eq!(w.audit_count("expense.categories_started"), 1);
+
+    // What the owner stops using does not come back.
+    let rent = kinds.iter().find(|kind| kind.name == "Rent").unwrap();
+    let stopped = Some((&rent.id[..], rent.version));
+    money::save_expense_category(&mut w.db, &owner, stopped, "Rent", false).unwrap();
+    assert!(!money::start_expense_categories(&mut w.db, &owner).unwrap());
+    let kinds = money::list_expense_categories(&w.db, &owner).unwrap();
+    assert!(
+        !kinds
+            .iter()
+            .find(|kind| kind.name == "Rent")
+            .unwrap()
+            .is_active
+    );
+}
+
+#[test]
+fn a_business_with_its_own_kinds_of_expense_keeps_only_those() {
+    let mut till = till();
+    let owner = till.owner.clone();
+    assert!(!money::start_expense_categories(&mut till.w.db, &owner).unwrap());
+    let kinds = money::list_expense_categories(&till.w.db, &owner).unwrap();
+    assert_eq!(
+        kinds.iter().map(|kind| &kind.name[..]).collect::<Vec<_>>(),
+        ["Fuel"]
+    );
+}
+
+#[test]
+fn a_branch_waits_for_the_kinds_of_expense_of_the_first_computer() {
+    let mut w = world();
+    let owner = w.owner.clone();
+    w.db.transaction(|tx| {
+        let device = tx.query_row("SELECT id FROM device", [], |row| row.get::<_, String>(0))?;
+        audit::append(
+            tx,
+            &audit::Entry {
+                id: "joined",
+                business_id: &owner.business_id,
+                branch_id: None,
+                device_id: &device,
+                actor_user_id: &owner.user_id,
+                action: "sync.joined",
+                entity_type: "device",
+                entity_id: Some(&device),
+                occurred_at: "2026-01-01T00:00:00Z",
+                reason: None,
+                before_json: None,
+                after_json: None,
+            },
+        )
+    })
+    .unwrap();
+    assert!(!money::start_expense_categories(&mut w.db, &owner).unwrap());
+}
+
+#[test]
+fn a_connected_computer_shows_only_the_money_that_it_keeps() {
+    let mut t = till();
+    let owner = t.owner.clone();
+    let today = t.today.clone();
+    // Made while every branch was on this computer, so it has accounts here.
+    locations::create_branch(&mut t.w.db, &owner, "ARUSHA", "Arusha").unwrap();
+    assert_eq!(money::list_accounts(&t.w.db, &owner).unwrap().len(), 6);
+    t.w.db
+        .transaction(|tx| {
+            tx.execute(
+                "INSERT INTO sync_connection(id,business_id,device_id,epoch,server_url,server_key,enrolled_at)
+                 SELECT 1,business_id,id,1,'https://example.test',zeroblob(32),'2026-01-01T00:00:00Z' FROM device",
+                [],
+            )
+        })
+        .unwrap();
+    // From now on the other branch keeps its own money, and its balance would
+    // never move here.
+    let here = money::list_accounts(&t.w.db, &owner).unwrap();
+    assert!(here.len() == 3 && here.iter().all(|a| a.branch_id == t.branch));
+    let position = money::cash_position(&t.w.db, &owner, &today, &today).unwrap();
+    assert_eq!(position.accounts.len(), 3);
 }
 
 fn tender(method: Method, account: Option<&str>) -> Tender {

@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Banknote, Landmark, Smartphone, type LucideIcon } from "lucide-react";
 import type { ScreenProps } from "../access";
-import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Pill, longDate, textOf, useLoad, useSubmit, type Ask } from "../ui";
+import { ConfirmDialog, Empty, Field, FormError, FormPanel, Loaded, PageIntro, Pill, longDate, textOf, timeAgo, useLoad, useSubmit, type Ask } from "../ui";
 import { listBranches, type Branch } from "../operations/api";
+import { allBranches, overseesBranches } from "../system/api";
 import { cashPosition, listAccounts, saveAccount, setAccountActive, type Account, type Kind, type RecordType } from "./api";
 import { RecordForm, entryName, recordNames } from "./shared";
 import { t, word } from "../i18n";
@@ -15,6 +16,7 @@ export function AccountsScreen({ access, notify }: ScreenProps) {
   const [dates, setDates] = useState({ from: today, to: today });
   const accounts = useLoad(listAccounts, []);
   const position = useLoad(async () => (access.can("cash.view") ? cashPosition(dates.from, dates.to) : null), [dates]);
+  const others = useLoad(async () => (await overseesBranches(access.me.isOwner)) && (await listBranches()).length > 1, []);
   const [doing, setDoing] = useState<RecordType | null>(null);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -22,7 +24,7 @@ export function AccountsScreen({ access, notify }: ScreenProps) {
   const { currency, inCharge } = access.me;
   const manage = access.can("cash.account.manage");
   return <section className="page-stack">
-    <PageIntro title={t("Money accounts")} subtitle={t("Every sale, refund, supplier payment and expense moves one of these balances.")} action={<div className="toolbar-actions">{actions.filter(([, needs]) => access.can(needs)).map(([type]) => <button key={type} className={type === "transfer" ? "button primary" : "button secondary"} onClick={() => { setEditing(null); setDoing(type); }}>{type === "transfer" ? t("Move money") : recordNames[type]}</button>)}</div>} />
+    <PageIntro title={t("Money accounts")} subtitle={t("They change when money is received or paid. A sale on credit changes them when the customer pays.")} action={<div className="toolbar-actions">{actions.filter(([, needs]) => access.can(needs)).map(([type]) => <button key={type} className={type === "transfer" ? "button primary" : "button secondary"} onClick={() => { setEditing(null); setDoing(type); }}>{type === "transfer" ? t("Move money") : recordNames[type]}</button>)}</div>} />
     <Loaded from={accounts}>{(rows) => <>
       {doing && <RecordForm key={doing} type={doing} accounts={rows} currency={currency} inCharge={inCharge} onClose={() => setDoing(null)} onDone={async (record) => { setDoing(null); await reload(); notify(t("{0}: {1} {2} recorded.", record.number, record.currency, record.amount)); }} />}
       {editing && <AccountForm key={editing === "new" ? "new" : editing.id} account={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={async (text) => { setEditing(null); await reload(); notify(text); }} />}
@@ -36,8 +38,19 @@ export function AccountsScreen({ access, notify }: ScreenProps) {
     {access.can("cash.view") && <div className="panel"><div className="panel-heading"><div><h3>{t("Cash position")}</h3><p>{t("What each account held before, what moved, and what it holds after")}</p></div><div className="toolbar-actions"><input className="search-input" type="date" aria-label={t("From date")} value={dates.from} onChange={(event) => setDates({ ...dates, from: event.target.value })} /><input className="search-input" type="date" aria-label={t("To date")} value={dates.to} onChange={(event) => setDates({ ...dates, to: event.target.value })} /></div></div>
       <Loaded from={position}>{(data) => data ? <><div className="table-wrap"><table><thead><tr><th>{t("Account")}</th><th className="number">{t("Before {0}", longDate(data.dateFrom))}</th><th className="number">{t("In")}</th><th className="number">{t("Out")}</th><th className="number">{t("After {0}", longDate(data.dateTo))}</th></tr></thead><tbody>{data.accounts.map((row) => <tr key={row.accountId}><td><strong>{word(row.accountName)}</strong><small>{row.movements.length ? row.movements.map((move) => `${entryName(move.entryType)} ${move.amount}`).join(" · ") : row.branchName}</small></td><td className="number">{row.opening}</td><td className="number change-in">{row.moneyIn}</td><td className="number change-out">{row.moneyOut}</td><td className="number"><strong>{row.closing}</strong></td></tr>)}</tbody><tfoot><tr><td>{t("Total ({0})", data.currency)}</td><td className="number">{data.opening}</td><td /><td /><td className="number">{data.closing}</td></tr></tfoot></table></div>
         {data.pendingExpenses !== "0" && <p className="inline-note table-note">{t("Expenses of {0} {1} are waiting for approval and are not in these figures.", data.currency, data.pendingExpenses)}</p>}</> : null}</Loaded></div>}
+    {others.data && <OtherBranches today={today} />}
     {ask && <ConfirmDialog ask={ask} onClose={() => setAsk(null)} />}
   </section>;
+}
+
+/** What the other branches hold. Each keeps its money on its own computer, and sends it. */
+function OtherBranches({ today }: { today: string }) {
+  const branches = useLoad(async () => { const { currency, branches } = await allBranches(today, today); return { currency, rows: branches.filter((row) => !row.isHere) }; }, [today]);
+  const { reload } = branches;
+  useEffect(() => { const timer = setInterval(() => void reload(), 60_000); return () => clearInterval(timer); }, [reload]);
+  return <div className="panel"><div className="panel-heading"><div><h3>{t("Money in your other branches")}</h3><p>{t("Each branch keeps its money on its own phone or computer. This is what they last sent.")}</p></div></div>
+    <Loaded from={branches}>{({ currency, rows }) => <div className="table-wrap"><table><thead><tr><th>{t("Branch")}</th><th className="number">{t("Cash")}</th><th className="number">{t("Bank")}</th><th className="number">{t("Mobile money")}</th><th>{t("Last heard from")}</th></tr></thead>
+      <tbody>{rows.map((row) => <tr key={row.branchId}><td><strong>{row.name}</strong><small>{currency}</small></td><td className="number">{row.cash}</td><td className="number">{row.bank}</td><td className="number">{row.mobileMoney}</td><td>{row.lastSeenAt ? timeAgo(row.lastSeenAt) : t("Never")}</td></tr>)}</tbody></table></div>}</Loaded></div>;
 }
 
 function AccountForm({ account, onClose, onSaved }: { account: Account | null; onClose: () => void; onSaved: (text: string) => Promise<void> }) {
